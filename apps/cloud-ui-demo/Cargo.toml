@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "cloud-ui-demo"
 description = "cloud-ui 独立窗口示例：普通 Win32 窗口 + Document 渲染"
 version.workspace = true

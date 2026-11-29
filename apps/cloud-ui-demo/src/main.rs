@@ -1,4 +1,4 @@
-﻿//! `cloud-ui` 的最小独立窗口示例：普通 Win32 窗口、消息循环、Document 渲染。
+//! `cloud-ui` 的最小独立窗口示例：普通 Win32 窗口、消息循环、Document 渲染。
 //!
 //! release 编成 GUI 子系统，避免独立应用弹控制台；debug 保留控制台看 `tracing` 警告。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
