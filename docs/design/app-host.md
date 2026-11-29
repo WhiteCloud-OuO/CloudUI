@@ -175,8 +175,8 @@ pub trait Application {
 - 控件：`label`、`text_block`（多行；`auto_text_wrapping` 按控件宽度折行，`max_lines` / `ellipsis`
   限制行数与省略号）、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、
   `drop_down_button`、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
-- 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `panel` /
-  `scrollable_page`；
+- 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `table`
+  （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
   节点尺寸 / 伸缩用 `set_width` / `set_width_percent` / `set_height` / `set_grow` / `set_shrink` /
   `set_align_self` / `set_min_width` / `set_max_width` 等调整（点；百分比相对父容器内容宽高；
