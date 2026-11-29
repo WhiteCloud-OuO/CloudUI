@@ -48,6 +48,9 @@ pub struct Document {
 
     /// 子页面实例元数据：控件名 → 它属于哪个实例；普通控件没有条目。
     pub instances: HashMap<String, InstanceInfo>,
+
+    /// 这一帧之后还有动画没结束；窗口壳据此在 16ms 后安排下一帧。
+    pub animating: bool,
 }
 
 /// 一个子页面实例的上下文。
@@ -412,6 +415,7 @@ impl Document {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: HashMap::new(),
+            animating: false,
         }
     }
 
@@ -1672,6 +1676,7 @@ mod tests {
                 },
             ],
             instances: Default::default(),
+            animating: false,
         };
         assert!(document.update_static_content(
             "hint",

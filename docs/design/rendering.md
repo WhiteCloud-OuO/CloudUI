@@ -24,6 +24,8 @@ pub struct Document {
     pub elements: Vec<Element>,
     pub regions: Vec<Region>,
     pub text_hosts: Vec<TextHost>,
+    /// 这一帧之后还有动画没结束；窗口壳据此安排下一帧。
+    pub animating: bool,
 }
 
 pub struct Rendered {

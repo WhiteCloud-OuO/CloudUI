@@ -48,6 +48,7 @@ pub trait Application {
 | `min_size` | `Some((320, 240))` | 最小客户区尺寸；`None` = 不限 |
 | `decorations` | `Decorations::System` | 系统边框 / 标题栏，或完全自绘的无边框分层窗口 |
 | `top_most` | `false` | 置顶 |
+| `movable` | `true` | 是否允许用户拖动 / 缩放窗口；`false` 时忽略标题栏拖动与系统菜单移动 |
 | `shadow` | `true` | 无边框时在内容四周画阴影白边 |
 | `corner_radius` | `12.0` | 无边框时的圆角（点），同时写进主题 |
 | `caption_height` | `None` | 无边框自绘标题栏的拖动区高度（点） |
@@ -60,6 +61,8 @@ pub trait Application {
 `Context` 是 `update` / `view` 期间能碰的那点东西：
 
 - `size()` / `dpi()` / `is_maximized()`、`measure_text(text, slot, size)`；
+- `shadow_margin()`：内容区四周的阴影留白（物理像素）；
+- `region_screen_rect(name)`：上一帧某个区域在屏幕上的矩形（物理像素），辅助窗口定位用；
 - `request_redraw()`、`close()`、`minimize()`、`toggle_maximize()`；
 - `show()` / `hide()`（托盘「显示 / 隐藏」用）；
 - `set_mask(Option<WindowMask>)`；
@@ -73,9 +76,15 @@ pub trait Application {
 | 事件 | 意思 |
 |---|---|
 | `Resized { width, height }` | 客户区尺寸变化（点） |
+| `Moved` | 窗口在屏幕上移动了；辅助窗口重新锚定用 |
 | `MouseMoved { x, y }` / `MouseLeft` | 指针移动 / 离开客户区 |
 | `MouseButton { button, pressed, x, y }` | 左 / 右 / 中键按下或抬起 |
-| `RegionClicked(name)` | 左键在 `View` 的区域里按下并松开；`name` 是按钮 / 行 / 区域名 |
+| `RegionClicked(name)` | 左键在 `View` 的区域里触发；普通按钮按下并松开，单选 / 复选 / 开关 / 下拉按钮按下即派 |
+| `RadioButtonChanged { name, group, value }` | 原来未选中的单选按钮被按下 |
+| `CheckBoxChanged { name, value }` | 复选框被按下，`value` 是取反后的新值 |
+| `SwitchChanged { name, value }` | 开关被按下，`value` 是取反后的新值 |
+| `SlideRailChanged { name, value }` | 数值滑轨拖动中 / 松开时的 `i64` 新值 |
+| `DropDownButtonChanged { name, expanded }` | 下拉按钮非编辑区被按下，`expanded` 是切换后的状态 |
 | `MouseWheel { delta }` | 滚轮，`120` 为一格 |
 | `Key { vk, pressed }` | 虚拟键按下 / 抬起（Win32 键码） |
 | `Text(String)` | 字符输入 |
@@ -163,14 +172,19 @@ pub trait Application {
 `View` 是控件树：
 
 - 容器分两类：**控件容器**（`panel`、`scrollable_page`）与**子页面容器**（`list_box`，通用 `SubpageContainer` 预留）；
-- 控件：`label`、`button`、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
+- 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、
+  `drop_down_button`、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
+  有动画时 `Document.animating = true`，窗口壳每 16ms 重绘一帧；
 - 主题：`view::Theme` 提供颜色、字号、圆角、按钮高度等，`dark()` / `light()` 两套缺省；
-  派生 `title()` / `label()` / `muted()` / `button()` / `panel()` / `list_box(h)` / `text_edit()` /
-  `text_box(h)` / `scrollable_page(h)` 等样式。
+  派生 `title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` /
+  `switch()` / `numeric_slide_rail()` / `drop_down_button()` / `panel()` / `list_box(h)` /
+  `text_edit()` / `text_box(h)` / `scrollable_page(h)` 等样式。
 
-容器与列表盒的细节见 [`container.md`](container.md)、[`list-box.md`](list-box.md)、[`ui-layout.md`](ui-layout.md)。
+容器与列表盒的细节见 [`container.md`](container.md)、[`list-box.md`](list-box.md)、
+[`ui-layout.md`](ui-layout.md)；单选 / 复选 / 开关 / 滑轨 / 下拉按钮与下拉式列表见
+[`view-controls.md`](view-controls.md)。
 
 ### 8.1 界面文件（JSON）与 Rust 逻辑分离
 

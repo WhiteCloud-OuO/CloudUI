@@ -415,6 +415,7 @@ impl Painter {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            animating: false,
         };
         let mut theme = self.theme.clone();
         theme.colors.background = background;

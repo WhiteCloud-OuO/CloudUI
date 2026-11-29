@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use cloud_ui_render::{Color, Document, Element, FontSlot, Pixmap, Region, Shadow, TextBoxScroll};
+use cloud_ui_render::{
+    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, Shadow, TextBoxScroll,
+};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
@@ -39,19 +41,21 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT, HTTRANSPARENT, IDC_ARROW,
-    IsIconic, IsWindowVisible, IsZoomed, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
-    PostQuitMessage, RegisterWindowMessageW, SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    ShowWindow, TranslateMessage, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WNDCLASSEXW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_OVERLAPPEDWINDOW, WS_POPUP,
+    IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
+    PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -74,6 +78,9 @@ pub use tray::{TrayEvent, TrayMenuItem, TrayOptions};
 
 /// 托盘图标的回调消息。
 const WM_TRAY_ICON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50;
+
+/// 动画帧定时器：`Document.animating` 时每 16ms 重绘一帧。
+const ANIMATION_TIMER_ID: usize = 1;
 
 thread_local! {
     /// 同一个 UI 线程上所有应用窗口，按 HWND 找；窗口过程只碰自己那块。
@@ -114,6 +121,9 @@ pub struct WindowOptions {
     /// 是否置顶；缺省 false。
     pub top_most: bool,
 
+    /// 是否允许用户拖动 / 缩放窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
+    pub movable: bool,
+
     /// 无边框时是否在窗口外画一圈阴影；缺省 true。
     pub shadow: bool,
 
@@ -144,6 +154,7 @@ impl Default for WindowOptions {
             min_size: Some((320.0, 240.0)),
             decorations: Decorations::System,
             top_most: false,
+            movable: true,
             shadow: true,
             corner_radius: 12.0,
             caption_height: None,
@@ -160,6 +171,9 @@ pub enum AppEvent {
     /// 客户区尺寸变化（点）。
     Resized { width: f32, height: f32 },
 
+    /// 窗口在屏幕上移动了；辅助窗口需要重新锚定。
+    Moved,
+
     /// 鼠标移动（点）。
     MouseMoved { x: f32, y: f32 },
 
@@ -174,8 +188,31 @@ pub enum AppEvent {
         y: f32,
     },
 
-    /// 左键在某个 `View` 按钮 / 区域里按下并松开；`name` 是 `View::button` 的名字。
+    /// 左键在某个 `View` 按钮 / 区域里触发；`name` 是 `View::button` 的名字。
+    ///
+    /// 普通按钮 / 区域在按下并松开时派；单选按钮、复选框、开关、下拉按钮在按下时就派。
     RegionClicked(String),
+
+    /// 单选按钮被点击、而且原来未选中（`value` 变成 `true`）。
+    ///
+    /// 同组其他按钮的 `false` 由应用在收到本事件后自己设置；只点击已经选中的按钮不会触发。
+    RadioButtonChanged {
+        name: String,
+        group: String,
+        value: bool,
+    },
+
+    /// 复选框被按下；`value` 是切换后的新值（在原来状态上取反）。
+    CheckBoxChanged { name: String, value: bool },
+
+    /// 开关被按下；`value` 是切换后的新值（在原来状态上取反）。
+    SwitchChanged { name: String, value: bool },
+
+    /// 数值滑轨的滑块被拖动；`value` 是夹在 `minimum..=maximum` 之间的新值。
+    SlideRailChanged { name: String, value: i64 },
+
+    /// 下拉式按钮的非编辑区域被按下；`expanded` 是切换后的状态。
+    DropDownButtonChanged { name: String, expanded: bool },
 
     /// 滚轮；`delta` 以 120 为一格。
     MouseWheel { delta: f32 },
@@ -240,6 +277,10 @@ pub struct Context {
     size: (f32, f32),
     dpi: u32,
     hwnd: HWND,
+    /// 上一帧的命中区域；`update` 里给辅助窗口定位用。
+    regions: Vec<Region>,
+    /// 内容区四周的阴影留白（客户区像素）。
+    margin: i32,
     close: Cell<bool>,
     command: Cell<Option<WindowCommand>>,
     mask: Cell<Option<WindowMask>>,
@@ -255,6 +296,37 @@ impl Context {
     /// 客户区尺寸（点）。
     pub fn size(&self) -> (f32, f32) {
         self.size
+    }
+
+    /// 内容区四周的阴影留白（客户区像素）；无边框窗口的辅助窗口定位要用。
+    pub fn shadow_margin(&self) -> i32 {
+        self.margin
+    }
+
+    /// 上一帧某个区域在屏幕上的矩形（物理像素）；找不到返回 `None`。
+    ///
+    /// 区域坐标是内容点，这里按 DPI / 阴影留白换算成屏幕像素，给辅助窗口定位用。
+    pub fn region_screen_rect(&self, name: &str) -> Option<(i32, i32, i32, i32)> {
+        let region = self
+            .regions
+            .iter()
+            .rev()
+            .find(|region| region.name == name)?;
+        let bounds = shape_bounds(&region.shape)?;
+        let scale = self.dpi as f32 / 96.0;
+        let mut origin = POINT {
+            x: self.margin,
+            y: self.margin,
+        };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut origin);
+        }
+        Some((
+            origin.x + (bounds.0 * scale).round() as i32,
+            origin.y + (bounds.1 * scale).round() as i32,
+            (bounds.2 * scale).round() as i32,
+            (bounds.3 * scale).round() as i32,
+        ))
     }
 
     /// 当前窗口 DPI（96 = 100%）。
@@ -349,6 +421,11 @@ pub struct WindowId(isize);
 impl WindowId {
     fn hwnd(self) -> HWND {
         HWND(self.0 as *mut _)
+    }
+
+    /// 原生窗口句柄的数值（给外部 `SetWindowPos` 这类调用用）。
+    pub fn raw(self) -> isize {
+        self.0
     }
 
     /// 窗口是否还开着。
@@ -544,6 +621,7 @@ fn create_window(
         shadow,
         shadow_margin,
         top_most: options.top_most,
+        movable: options.movable,
         caption_height: options.caption_height,
         pending_command: None,
         edits: Vec::new(),
@@ -553,6 +631,7 @@ fn create_window(
         mask_window: None,
         corner_radius: options.corner_radius,
         last_pointer: None,
+        slide_drag: None,
     }));
     window.borrow_mut().sync_mask(hwnd);
     Ok((hwnd, window))
@@ -570,6 +649,8 @@ struct AppWindow {
     shadow: bool,
     shadow_margin: i32,
     top_most: bool,
+    /// 是否允许用户拖动 / 缩放窗口。
+    movable: bool,
     caption_height: Option<f32>,
     pending_command: Option<WindowCommand>,
     edits: Vec<EditHost>,
@@ -582,6 +663,34 @@ struct AppWindow {
     corner_radius: f32,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
+    /// 正在拖的数值滑轨。
+    slide_drag: Option<SlideDrag>,
+}
+
+/// 正在拖的数值滑轨：名字、滑块中心可移动的绝对 x 范围、按下时抓住的偏移、数值范围。
+struct SlideDrag {
+    name: String,
+    left: f32,
+    right: f32,
+    grab: f32,
+    minimum: i64,
+    maximum: i64,
+}
+
+/// 把滑块中心 x 换成夹在 `minimum..=maximum` 之间的整数。
+fn slide_rail_value(center_x: f32, left: f32, right: f32, minimum: i64, maximum: i64) -> i64 {
+    let (minimum, maximum) = if minimum <= maximum {
+        (minimum, maximum)
+    } else {
+        (maximum, minimum)
+    };
+    if right <= left || maximum == minimum {
+        return minimum;
+    }
+    let fraction = ((center_x - left) / (right - left)).clamp(0.0, 1.0) as f64;
+    let span = maximum as i128 - minimum as i128;
+    let value = minimum as i128 + (span as f64 * fraction).round() as i128;
+    value.clamp(minimum as i128, maximum as i128) as i64
 }
 
 /// 一个 `View::text_edit` 对应的 RichEdit 宿主。
@@ -715,6 +824,11 @@ fn scroll_state(info: ScrollInfo) -> TextBoxScroll {
 impl AppWindow {
     fn push(&mut self, hwnd: HWND, event: AppEvent) {
         self.events.push(event);
+        self.redraw(hwnd);
+    }
+
+    /// 重画一帧；滑轨拖拽只更新值，不往应用派额外的鼠标事件。
+    fn redraw(&self, hwnd: HWND) {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
@@ -736,6 +850,8 @@ impl AppWindow {
             size: (width as f32 / scale, height as f32 / scale),
             dpi,
             hwnd,
+            regions: self.regions.clone(),
+            margin,
             close: Cell::new(false),
             command: Cell::new(None),
             mask: Cell::new(self.mask),
@@ -797,6 +913,15 @@ impl AppWindow {
             .and_then(|painter| painter.render_document(&document, dpi, false, true))
         {
             blit(hdc, &rendered.rendered.pixmap, width, height);
+        }
+        if document.animating {
+            unsafe {
+                let _ = SetTimer(Some(hwnd), ANIMATION_TIMER_ID, 16, None);
+            }
+        } else {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), ANIMATION_TIMER_ID);
+            }
         }
     }
 
@@ -892,6 +1017,8 @@ impl AppWindow {
             ),
             dpi,
             hwnd,
+            regions: self.regions.clone(),
+            margin,
             close: Cell::new(false),
             command: Cell::new(None),
             mask: Cell::new(self.mask),
@@ -1236,6 +1363,10 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wparam.0 == ANIMATION_TIMER_ID => {
+            with_window(hwnd, |window| window.redraw(hwnd));
+            LRESULT(0)
+        }
         WM_SIZE => {
             let (width, height) = (loword(lparam.0), hiword(lparam.0));
             let minimized = wparam.0 == SIZE_MINIMIZED as usize;
@@ -1329,6 +1460,19 @@ unsafe extern "system" fn wndproc(
                     return;
                 }
                 window.last_pointer = Some((x, y));
+                if let Some(drag) = &window.slide_drag {
+                    let name = drag.name.clone();
+                    let value = slide_rail_value(
+                        x - drag.grab,
+                        drag.left,
+                        drag.right,
+                        drag.minimum,
+                        drag.maximum,
+                    );
+                    window.push(hwnd, AppEvent::SlideRailChanged { name, value });
+                    window.redraw(hwnd);
+                    return;
+                }
                 window.push(hwnd, AppEvent::MouseMoved { x, y });
             });
             LRESULT(0)
@@ -1350,15 +1494,194 @@ unsafe extern "system" fn wndproc(
                 _ => MouseButton::Right,
             };
             let pressed = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+            let mut release_capture = false;
             with_window(hwnd, |window| {
-                let hit = window
+                if message == WM_LBUTTONUP
+                    && let Some(drag) = window.slide_drag.take()
+                {
+                    // 松开时补最后一帧，保证停在最终指针位置。
+                    let value = slide_rail_value(
+                        x - drag.grab,
+                        drag.left,
+                        drag.right,
+                        drag.minimum,
+                        drag.maximum,
+                    );
+                    window.push(
+                        hwnd,
+                        AppEvent::SlideRailChanged {
+                            name: drag.name,
+                            value,
+                        },
+                    );
+                    release_capture = true;
+                    window.redraw(hwnd);
+                    return;
+                }
+
+                let hit_region = window
                     .regions
                     .iter()
                     .rev()
-                    .find(|region| region.contains(x, y))
-                    .map(|region| region.name.clone());
-                if message == WM_LBUTTONDOWN {
-                    window.pressed_region = hit;
+                    .find(|region| region.contains(x, y));
+                let disabled = hit_region.is_some_and(|region| {
+                    region.handlers.iter().any(|(event, _)| event == "disabled")
+                });
+                let hit = hit_region.map(|region| region.name.clone());
+                if disabled {
+                    // 禁用的控件吞掉这次点击，不派 RegionClicked / Changed，
+                    // 也不把点击透传给下层区域。
+                    window.pressed_region = None;
+                } else if message == WM_LBUTTONDOWN {
+                    // 数值滑轨只有滑块有区域：按在滑块上就进入拖动，不派 RegionClicked。
+                    let slide = hit.as_ref().and_then(|name| {
+                        window
+                            .regions
+                            .iter()
+                            .rev()
+                            .find(|region| region.name == *name)
+                            .and_then(|region| {
+                                let text = region
+                                    .handlers
+                                    .iter()
+                                    .find(|(event, _)| event == "slide_rail_track")
+                                    .map(|(_, value)| value.clone())?;
+                                let mut parts = text.split(',');
+                                let left = parts.next()?.parse::<f32>().ok()?;
+                                let right = parts.next()?.parse::<f32>().ok()?;
+                                let center = parts.next()?.parse::<f32>().ok()?;
+                                let minimum = parts.next()?.parse::<i64>().ok()?;
+                                let maximum = parts.next()?.parse::<i64>().ok()?;
+                                Some((name.clone(), left, right, x - center, minimum, maximum))
+                            })
+                    });
+                    if let Some((name, left, right, grab, minimum, maximum)) = slide {
+                        window.slide_drag = Some(SlideDrag {
+                            name,
+                            left,
+                            right,
+                            grab,
+                            minimum,
+                            maximum,
+                        });
+                        window.pressed_region = None;
+                        let _ = unsafe { SetCapture(hwnd) };
+                        window.redraw(hwnd);
+                    } else {
+                        // 单选按钮 / 复选框 / 开关 / 下拉按钮都按「按下即切换」：在 down 就派各自的
+                        // Changed 事件，不再等 up；普通按钮仍按「按下 + 松开」才触发。
+                        let drop_down = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let expanded = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "drop_down_toggle")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), expanded))
+                                })
+                        });
+                        let radio = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let group = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "radio_changed")
+                                        .map(|(_, group)| group.clone())?;
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "radio_value")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), group, value))
+                                })
+                        });
+                        let check_box = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "check_box_value")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), value))
+                                })
+                        });
+                        let switch = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "switch_value")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), value))
+                                })
+                        });
+                        if let Some((name, expanded)) = drop_down {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            window.push(
+                                hwnd,
+                                AppEvent::DropDownButtonChanged {
+                                    name,
+                                    expanded: !expanded,
+                                },
+                            );
+                            window.pressed_region = None;
+                        } else if let Some((name, group, value)) = radio {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            if !value {
+                                window.push(
+                                    hwnd,
+                                    AppEvent::RadioButtonChanged {
+                                        name,
+                                        group,
+                                        value: true,
+                                    },
+                                );
+                            }
+                            window.pressed_region = None;
+                        } else if let Some((name, value)) = check_box {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            window.push(
+                                hwnd,
+                                AppEvent::CheckBoxChanged {
+                                    name,
+                                    value: !value,
+                                },
+                            );
+                            window.pressed_region = None;
+                        } else if let Some((name, value)) = switch {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            window.push(
+                                hwnd,
+                                AppEvent::SwitchChanged {
+                                    name,
+                                    value: !value,
+                                },
+                            );
+                            window.pressed_region = None;
+                        } else {
+                            window.pressed_region = hit;
+                        }
+                    }
                 } else if message == WM_LBUTTONUP
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
@@ -1374,6 +1697,18 @@ unsafe extern "system" fn wndproc(
                         y,
                     },
                 )
+            });
+            if release_capture {
+                let _ = unsafe { ReleaseCapture() };
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            // 捕获被系统或别的窗口拿走时，拖拽不会再收到松开消息，直接结束。
+            with_window(hwnd, |window| {
+                if window.slide_drag.take().is_some() {
+                    window.redraw(hwnd);
+                }
             });
             LRESULT(0)
         }
@@ -1408,12 +1743,22 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_MOVE => {
-            // 编辑框宿主按客户区坐标摆位，窗口移动后要重画一帧把它们挪过去。
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            with_window(hwnd, |window| window.sync_mask(hwnd));
+            // 编辑框宿主按客户区坐标摆位，窗口移动后要重画一帧把它们挪过去；
+            // 应用还能用 `RegionScreenRect` 重新摆放下拉列表这类辅助窗口。
+            with_window(hwnd, |window| {
+                window.push(hwnd, AppEvent::Moved);
+                window.sync_mask(hwnd);
+            });
             LRESULT(0)
+        }
+        WM_SYSCOMMAND => {
+            let command = (wparam.0 & 0xFFF0) as u32;
+            let movable = with_window_value(hwnd, |window| window.movable).unwrap_or(true);
+            if !movable && (command == SC_MOVE || command == SC_SIZE) {
+                LRESULT(0)
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
         }
         WM_NCHITTEST => {
             if layered(hwnd) {
@@ -1425,9 +1770,10 @@ unsafe extern "system" fn wndproc(
                     let _ = ScreenToClient(hwnd, &mut point);
                 }
                 let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-                let (margin, caption) =
-                    with_window_value(hwnd, |window| (window.margin(hwnd), window.caption_height))
-                        .unwrap_or((0, None));
+                let (margin, caption, movable) = with_window_value(hwnd, |window| {
+                    (window.margin(hwnd), window.caption_height, window.movable)
+                })
+                .unwrap_or((0, None, true));
                 let mut client = RECT::default();
                 unsafe {
                     let _ = GetClientRect(hwnd, &mut client);
@@ -1454,7 +1800,7 @@ unsafe extern "system" fn wndproc(
                             .any(|region| region.contains(content.0, content.1))
                     })
                     .unwrap_or(false);
-                    if over_region {
+                    if over_region || !movable {
                         LRESULT(HTCLIENT as isize)
                     } else {
                         LRESULT(HTCAPTION as isize)
@@ -1467,8 +1813,10 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_NCLBUTTONDBLCLK => {
-            let caption =
-                with_window_value(hwnd, |window| window.caption_height.is_some()).unwrap_or(false);
+            let caption = with_window_value(hwnd, |window| {
+                window.caption_height.is_some() && window.movable
+            })
+            .unwrap_or(false);
             if caption && wparam.0 as i32 == HTCAPTION as i32 {
                 apply_window_command(hwnd, WindowCommand::ToggleMaximize);
                 LRESULT(0)
@@ -1568,6 +1916,49 @@ unsafe extern "system" fn wndproc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// 区域命中形状的外接矩形（内容点）。
+fn shape_bounds(shape: &HitShape) -> Option<(f32, f32, f32, f32)> {
+    match shape {
+        HitShape::Rect(rect) => Some((rect.x, rect.y, rect.width, rect.height)),
+        HitShape::RoundRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => Some((*x, *y, *width, *height)),
+        HitShape::Circle { cx, cy, radius } => {
+            Some((cx - radius, cy - radius, radius * 2.0, radius * 2.0))
+        }
+        HitShape::Segment {
+            from,
+            to,
+            thickness,
+        } => {
+            let half = thickness * 0.5;
+            Some((
+                from.0.min(to.0) - half,
+                from.1.min(to.1) - half,
+                (from.0 - to.0).abs() + thickness,
+                (from.1 - to.1).abs() + thickness,
+            ))
+        }
+        HitShape::Path { contours } => {
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = f32::MIN;
+            let mut max_y = f32::MIN;
+            for (x, y) in contours.iter().flatten() {
+                min_x = min_x.min(*x);
+                min_y = min_y.min(*y);
+                max_x = max_x.max(*x);
+                max_y = max_y.max(*y);
+            }
+            (min_x <= max_x).then_some((min_x, min_y, max_x - min_x, max_y - min_y))
+        }
     }
 }
 

@@ -24,6 +24,7 @@
 | [design/app-layout.md](design/app-layout.md) | 应用布局文件：前端 JSON + 后端 Rust 的分离、文件结构、节点、数据绑定与加载 API |
 | [design/dialog.md](design/dialog.md) | 内置对话框：类与属性、消息对话框、文本输入对话框、同步模态、拖拽与输入屏蔽 |
 | [design/text-edit.md](design/text-edit.md) | 文本编辑宿主：windowless RichEdit、几何 / DPI、单行与多行、事件、焦点与屏蔽 |
+| [design/view-controls.md](design/view-controls.md) | View 控件：单选、复选、开关、数值滑轨、下拉按钮与下拉式列表复合控件 |
 | [design/self-drawing-panel.md](design/self-drawing-panel.md) | 自绘面板（`self_drawing_panel`）：draw / children / 局部 regions、尺寸测量、更新接口与渲染模型 |
 | [design/ui-layout.md](design/ui-layout.md) | 页面树：节点模型、linear / flex / grid / responsive 布局、尺寸测量、子页面实例化与旧格式兼容 |
 | [design/container.md](design/container.md) | 容器：控件容器（panel 等）与子页面容器的职责、子节点约束、视觉与布局规则 |

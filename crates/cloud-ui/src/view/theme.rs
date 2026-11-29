@@ -6,7 +6,8 @@
 use cloud_ui_render::{Color, FontSlot};
 
 use super::{
-    ButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle, ScrollablePageStyle,
+    ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle,
+    NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageStyle, SwitchStyle,
     TextEditStyle, TitleBarStyle,
 };
 
@@ -140,6 +141,67 @@ impl Theme {
             radius: self.radius.min(8.0),
             padding_x: 16.0,
             height: self.button_height,
+        }
+    }
+
+    /// 单选按钮（group / value 由调用方填）。
+    pub fn radio_button(&self) -> RadioButtonStyle {
+        RadioButtonStyle {
+            group: String::new(),
+            index: 0,
+            value: false,
+            enabled: true,
+            fore_color: self.accent,
+            back_color: self.surface_alt,
+            diameter: 18.0,
+        }
+    }
+
+    /// 复选框（value 由调用方填）。
+    pub fn check_box(&self) -> CheckBoxStyle {
+        CheckBoxStyle {
+            value: false,
+            enabled: true,
+            fore_color: self.accent,
+            back_color: self.surface_alt,
+            line_color: self.accent_text,
+            check_thickness: 1.0,
+            size: 18.0,
+            radius: 8.0,
+        }
+    }
+
+    /// 开关（value 由调用方填）。
+    pub fn switch(&self) -> SwitchStyle {
+        SwitchStyle::new(self.accent, self.surface_alt)
+    }
+
+    /// 数值滑轨（value 由调用方填）。
+    pub fn numeric_slide_rail(&self) -> NumericSlideRailStyle {
+        NumericSlideRailStyle {
+            value: 0,
+            minimum: 0,
+            maximum: 100,
+            enabled: true,
+            width: 120.0,
+            sliding_slot_color: self.border,
+            slider_color: self.accent,
+        }
+    }
+
+    /// 下拉式按钮（text / editable / expanded 由调用方填）。
+    pub fn drop_down_button(&self) -> DropDownButtonStyle {
+        DropDownButtonStyle {
+            text: String::new(),
+            editable: false,
+            expanded: false,
+            width: 220.0,
+            height: 32.0,
+            radius: self.radius.min(8.0),
+            background: self.surface_alt,
+            text_color: self.text,
+            chevron_color: self.muted,
+            size: self.font_size,
         }
     }
 

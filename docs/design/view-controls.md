@@ -1,0 +1,272 @@
+# View 控件：单选、复选、开关、滑轨与下拉按钮
+
+状态：已实现。
+
+本文描述 `View` 里 5 个带物理像素尺寸 / 动画的控件，以及由 `drop_down_button` 搭出的复合控件
+「下拉式列表」。容器、列表盒与布局本身见 [`container.md`](container.md)、
+[`list-box.md`](list-box.md)、[`ui-layout.md`](ui-layout.md)。
+
+## 1. 共同约定
+
+- **物理像素**：控件的边框、直径、圆角、线宽等尺寸都按物理像素写；`View::set_dpi(ctx.dpi())`
+  把它们换算成点。不调用时按系统 DPI（`GetDpiForSystem`）。
+- **尺寸吸附**：复选框、开关、滑轨、下拉按钮在绘制前把坐标与长度吸附到设备像素网格，
+  1px 边框不会被抗锯齿摊成两列。
+- **禁用态**：`enabled == false` 时整体按亮度转灰阶并压到一半不透明度。滑轨的圆形滑块例外，
+  固定为 `0xff888888`。命中区域带 `disabled` 处理器，窗口壳命中后吞掉这次点击，
+  不派 `RegionClicked` / `*Changed`，也不透传给下层区域。
+- **按下即切换**：单选按钮、复选框、开关、下拉按钮在 `WM_LBUTTONDOWN` 就派事件；
+  普通按钮仍是「按下 + 在同一点松开」才派 `RegionClicked`。
+- **动画帧**：`View::build` 把这一帧是否还有动画写进 `Document.animating`；
+  `cloud-ui` 窗口壳为 true 时每 16ms 重绘一帧，动画结束自动停。
+  动画状态按控件名存在 UI 线程的 `thread_local!` 表里，跨帧接续。
+
+## 2. radio_button（单选按钮）
+
+```rust
+pub struct RadioButtonStyle {
+    pub group: String,
+    pub index: u64,
+    pub value: bool,
+    pub enabled: bool,
+    pub fore_color: Color,
+    pub back_color: Color,
+    pub diameter: f32, // 物理像素，缺省 18
+}
+```
+
+`View::radio_button(name, style)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `diameter`）。
+
+- 绘制三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个填充圆。
+  边框固定 1 物理像素；填充圆直径比边框小 6 物理像素。
+- 填充动画 80ms：`false → true` 时半径从 0 长到 `(diameter - 6) / 2`，不透明度 0 → 255；
+  `true → false` 反向收缩。首次显示就选中时不播入场动画。
+- 命中区域是圆；处理器：
+  - `radio_changed` → `group`；
+  - `radio_value` → `"true"` / `"false"`；
+  - 禁用时追加 `disabled`。
+- 按下时派 `AppEvent::RegionClicked(name)`；如果按下前 `value == false`，再派
+  `AppEvent::RadioButtonChanged { name, group, value: true }`。点击已选中的按钮不重复派。
+- 同组互斥由应用维护：收到 `RadioButtonChanged` 后把同组其他按钮置 false。
+- `View::radio_group_get_value(group) -> i64`：返回组内 `value == true` 的 `index`，全 false 返回 `-1`。
+- `View::radio_group_set_value(group, index) -> bool`：把该组 `index` 置 true、其他置 false，
+  状态变化时启动 80ms 动画；找不到 group / index 返回 false。
+- 同一 group 里 `index` 重复时 `radio_button` 直接 panic。`radio_group_get_value` / `set_value`
+  要在这一组按钮都加进 `View` 之后调用。
+
+## 3. check_box（复选框）
+
+```rust
+pub struct CheckBoxStyle {
+    pub value: bool,
+    pub enabled: bool,
+    pub fore_color: Color,
+    pub back_color: Color,
+    pub line_color: Color,
+    pub check_thickness: f32, // 物理像素，缺省 1
+    pub size: f32,            // 物理像素，缺省 18
+    pub radius: f32,          // 物理像素，缺省 8
+}
+```
+
+`View::check_box(name, style)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `size`）。
+
+- 形状是**连续曲率圆角矩形**：四角为指数 4 的超椭圆象限，在切点处曲率为 0，与直边平滑相接。
+  `radius` 是视觉圆角（45° 切角与同半径圆弧一致），实际角区沿直边延伸到约 `1.84 × radius`，
+  最多到边长的一半；再大就退化成整块超椭圆。这样小半径也能看出圆润，不会被直边吃掉。
+- 未选中：外圈 `fore_color`，内圈同形 `back_color` 抠出空白；边框固定 1 物理像素。
+- 选中：整块只画一次 `fore_color`（边框与填充合并，避免两条抗锯齿边之间出现暗缝），
+  再画 `line_color` 的对勾。对勾是两条互相垂直、端点相接的直线，短段约 `0.275 × size`、
+  长段约 `0.425 × size`，线宽 `check_thickness`。
+- 动画 80ms：填充块从中心长大 / 收缩，不透明度同步渐变；对勾随同一进度淡入 / 淡出。
+  首次显示就选中时直接满格。
+- 命中区域是圆角矩形；处理器：`check_box_value` → `"true"` / `"false"`，禁用时追加 `disabled`。
+- 按下时派 `AppEvent::RegionClicked(name)`，并派
+  `AppEvent::CheckBoxChanged { name, value }`，`value` 是取反后的新值。
+- 复选框没有分组 / 序号，也没有按组读写接口。
+
+## 4. switch（开关）
+
+```rust
+pub struct SwitchStyle {
+    pub value: bool,
+    pub enabled: bool,
+    pub border_color: Color,
+    pub back_color: Color,
+    pub fill_color: Color,
+    pub on_slider_color: Color,
+    pub off_slider_color: Color,
+    pub width: f32,  // 物理像素，缺省 45
+    pub height: f32, // 物理像素，缺省 18
+}
+```
+
+`View::switch(name, style)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `width × height`）。
+
+- **颜色缺省关系**：`SwitchStyle::new(border, back)` 和 `sync_colors()` 把
+  `fill_color = border_color`、`on_slider_color = back_color`、`off_slider_color = border_color`。
+  需要独立配色时直接改字段，不要调 `sync_colors()`。
+- 胶囊轨道：圆角半径 = 高度 / 2；外圈永远 `border_color`；关闭时内圈铺 `back_color`，
+  打开时铺 `fill_color`。填充色与边框色相同时不再叠内圈，避免交界暗缝。
+- 圆形滑块直径 = 高度 - 6 物理像素，圆心在左右两个圆头中心之间；
+  `false` 在左端用 `off_slider_color`，`true` 在右端用 `on_slider_color`。
+- 动画 240ms：填充不透明度线性 0 ↔ 255；滑块位置走 ease-out（初速最快、末速 0），
+  滑块颜色按 R / G / B / A 分量分别插值：`false → true` 是 off → on，`true → false` 反向。
+- 命中区域是胶囊；处理器：`switch_value` → `"true"` / `"false"`，禁用时追加 `disabled`。
+- 按下时派 `AppEvent::RegionClicked(name)` 和
+  `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值。
+
+## 5. numeric_slide_rail（数值滑轨）
+
+```rust
+pub struct NumericSlideRailStyle {
+    pub value: i64,
+    pub minimum: i64,
+    pub maximum: i64,
+    pub enabled: bool,
+    pub width: f32, // 物理像素，缺省 120
+    pub sliding_slot_color: Color,
+    pub slider_color: Color,
+}
+```
+
+`View::numeric_slide_rail(name, style)` 是叶子控件（`NodeKind::Control`，尺寸 `width × 18`）。
+
+- `value` 夹在 `[min(minimum, maximum), max(minimum, maximum)]` 之间。
+- 底层滑槽：胶囊矩形，高度固定 6 物理像素、圆角 3，垂直居中。
+- 顶层滑块：圆，直径 18 物理像素，圆心在 `[9, width - 9]` 之间按
+  `(value - minimum) / (maximum - minimum)` 线性移动；`minimum == maximum` 时停在最左端。
+- **只有滑块写命中区域**，滑槽不响应鼠标。区域处理器 `slide_rail_track` 的载荷是
+  `left,right,center,min,max`（绝对文档 x、当前滑块中心、数值范围），窗口壳用它算拖拽。
+- 在滑块上按下：窗口壳进入 `SlideDrag`，`SetCapture` 捕获鼠标，不再派 `RegionClicked`；
+  `WM_MOUSEMOVE` 按 `x - grab` 换算新值并派 `AppEvent::SlideRailChanged { name, value }`；
+  松开时补最后一帧；`WM_CAPTURECHANGED` 直接结束拖拽。移出控件也能继续拖。
+- 禁用时滑槽灰阶半透明，圆形滑块固定 `0xff888888`；区域带 `disabled`，点击被吞掉。
+
+## 6. drop_down_button（下拉式按钮）
+
+```rust
+pub struct DropDownButtonStyle {
+    pub text: String,
+    pub editable: bool,
+    pub expanded: bool,
+    pub width: f32,  // 物理像素，缺省 220
+    pub height: f32, // 物理像素，缺省 32
+    pub radius: f32, // 物理像素，缺省 8
+    pub background: Color,
+    pub text_color: Color,
+    pub chevron_color: Color,
+    pub size: f32, // 字号（点）
+}
+```
+
+`View::drop_down_button(name, style)` 是叶子控件（`NodeKind::Control`，尺寸 `width × height`）。
+
+- 结构：圆角矩形底色；中间的标签或 windowless edit；右侧两条**等长、互相垂直、端点相接**的
+  1 物理像素直线，单条长 7.5 物理像素。
+- `editable == true`：生成 `Element::TextEdit`，名字是 `name/edit`，由 RichEdit 宿主承载；
+  文字变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用写回 `text`。
+  `editable == false`：生成 `Element::Text` 标签，超宽时按字符截断并补 `…`；
+  edit 模式保留完整文本，由 RichEdit 自己裁剪 / 滚动。
+- 箭头：`expanded == true` 朝上（／＼），`false` 朝下（＼／）。
+- 命中区域是整块圆角矩形；`editable == true` 时把 edit 的宿主矩形从区域里**剪除**
+  （`Region.pruned`），点编辑区不会切换展开。
+- 按下非编辑区派 `AppEvent::RegionClicked(name)` 和
+  `AppEvent::DropDownButtonChanged { name, expanded }`，`expanded` 是切换后的状态。
+
+## 7. drop_down_list（下拉式列表，复合控件）
+
+下拉式列表不是 `View` 里的单个 widget，而是 **`drop_down_button` + 一个独立列表窗口** 组成的
+复合控件。框架不提供资产模板，复用方按本节自己搭。
+
+### 7.1 组成
+
+- **按钮**：`View::drop_down_button(name, style)`；应用自己保存 `text` 与 `expanded`。
+- **列表窗口**：`Context::open_window(WindowOptions, app)` 创建的普通独立窗口；
+  内容只放一个列表盒（`View::list_box`）。它**不是** `AuxiliaryWindowTemplate` 资产，
+  没有资产克隆 / 焦点桥接那套生命周期。
+- **选择通道**：UI 线程共享的 `Rc<RefCell<Option<String>>>`。列表窗口点行写入，
+  主窗口在 `update` 里取走并写回按钮的 `text`。
+- **生命周期**：主窗口保存 `Option<WindowId>`；`Rc<Cell<bool>>` 防止重复打开。
+  列表窗口的 `Drop` 复位打开标记。
+
+### 7.2 打开流程
+
+1. 应用收到 `AppEvent::DropDownButtonChanged { name, expanded: true }`；
+2. 在 `update` 里用 `Context::region_screen_rect(name)` 取按钮**上一帧**的屏幕矩形
+   （内容点 → 屏幕物理像素）。区域快照来自上一帧，所以这里必须用 `update`，`view` 里拿不到；
+3. 建列表窗口：
+
+   ```rust
+   WindowOptions {
+       decorations: Decorations::None,
+       top_most: true,
+       movable: false,
+       shadow: true,
+       corner_radius: 8.0,
+       size: (按钮宽度点, 列表高度点),
+       ..WindowOptions::default()
+   }
+   ```
+
+4. 保存返回的 `WindowId`，用 `WindowId::raw()` 调外部 `SetWindowPos`，把列表窗口的
+   **客户区左上角**放到按钮左下角下方：
+
+   - `x = 按钮屏幕 left - ctx.shadow_margin()`
+   - `y = 按钮屏幕 bottom + 8 - ctx.shadow_margin()`
+
+   阴影留白必须从外框坐标里减掉，否则分层窗口的可见内容会比按钮低一截。
+   间隔 8 是**物理像素**；`region_screen_rect` 返回的也是物理像素，不再乘 DPI。
+5. 列表窗口的 `view` 只放列表盒：
+
+   - 行名规则是 `列表名#原下标`（`ListItem::action` 自己写）；
+   - `ListBoxStyle::border_width = 0.0`，与窗口圆角背景融为一体，不要列表边框；
+   - 列表窗口自己记 `MouseMoved` / `MouseLeft`，每帧 `view.pointer(x, y)`，
+     行用 `hover` 色高亮；
+   - 点行时把文本写进共享选择通道，对主窗口句柄 `InvalidateRect(owner_hwnd, None, false)`
+     唤醒主窗口，再 `ctx.close()` 关掉自己。
+
+### 7.3 收起、移动与主题
+
+- **收起**：收到 `DropDownButtonChanged { expanded: false }` 时调用保存的
+  `WindowId::close()`，清掉 `WindowId` / 打开标记；列表窗口的 `Drop` 也会复位打开标记。
+  按钮点自己一下不会自动关列表，收起由应用统一处理。
+- **跟随主窗口移动**：主窗口 `WM_MOVE` 派 `AppEvent::Moved`；应用收到后重新用
+  `region_screen_rect` + 8px 间隔 `SetWindowPos` 列表窗口。
+- **禁止拖动 / 缩放**：列表窗口 `movable = false`。窗口壳的 `WM_NCHITTEST` 不返回
+  `HTCAPTION`，并在 `WM_SYSCOMMAND` 里吞掉 `SC_MOVE` / `SC_SIZE`。
+- **无标题 / 无列表边框**：`Decorations::None` + `caption_height: None`，
+  列表盒 `border_width = 0`，窗口圆角和阴影负责外轮廓。
+- **topmost**：列表窗口 `top_most: true`，确保盖在按钮所在窗口上方。
+- **主题**：共享一个 `Rc<Cell<bool>>` 浅色标记；主窗口换主题时更新标记并对列表窗口
+  `InvalidateRect`，列表窗口按标记选 `Theme::light()` / `dark()`，背景 / 文字 / 悬停色一起变。
+- **窗口尺寸变化**：若按钮所在布局随窗口尺寸变化，还要在 `Resized` 后重排列表窗口；
+  移动由 `Moved` 负责。
+
+### 7.4 和 windowless edit 的关系
+
+- `editable == true` 时按钮里的 edit 名字是 `name/edit`；`TextChanged` 把新文本写回 `text`；
+- 列表选中的文本也写回同一个 `text`，所以标签模式和编辑模式看到的内容一致；
+- 按钮命中区域已经把 edit 宿主区域剪掉，点编辑文字不会展开列表。
+
+### 7.5 复用时要注意
+
+- 这是应用级复合实现，框架没有单独的 `drop_down_list` widget；
+- 列表窗口是普通独立窗口，用 `Context::open_window` 创建；要并入 IME 辅助窗口体系，
+  需要换成 `AuxiliaryWindowTemplate` 的模态 / 焦点管理；
+- 列表窗口是 `top_most`，主窗口不一定是分层窗口；
+- `WindowOptions::movable` 缺省 `true`，列表窗口显式设 `false`。
+
+## 8. 主题
+
+`view::Theme` 派生这 5 个控件的样式：
+
+| 方法 | 说明 |
+|---|---|
+| `radio_button()` | 强调色边框 / 填充，`surface_alt` 底色，直径 18 |
+| `check_box()` | 强调色边框 / 填充，`surface_alt` 空白，`accent_text` 对勾 |
+| `switch()` | `SwitchStyle::new(accent, surface_alt)` |
+| `numeric_slide_rail()` | `border` 滑槽，`accent` 滑块，宽度 120 |
+| `drop_down_button()` | `surface_alt` 背景，`text` 文字，`muted` 箭头 |
+
+换主题 = 换一本 `Theme` 再重建一帧，控件样式跟着走；动画状态按控件名保留。

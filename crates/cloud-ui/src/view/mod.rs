@@ -21,12 +21,16 @@ use cloud_ui_core::{
 };
 use cloud_ui_render::{Color, Document, Element, FontSlot, HitShape, Region, WindowGlyph};
 
+mod controls;
 mod list_box;
 mod scrollable_page;
 pub(crate) mod text_edit;
 mod theme;
 mod title_bar;
 
+pub use controls::{
+    CheckBoxStyle, DropDownButtonStyle, NumericSlideRailStyle, RadioButtonStyle, SwitchStyle,
+};
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
 pub use text_edit::TextEditStyle;
@@ -152,6 +156,30 @@ enum Widget {
         text: String,
         style: ButtonStyle,
     },
+    RadioButton {
+        name: String,
+        style: RadioButtonStyle,
+        progress: f32,
+    },
+    CheckBox {
+        name: String,
+        style: CheckBoxStyle,
+        progress: f32,
+    },
+    Switch {
+        name: String,
+        style: SwitchStyle,
+        progress: f32,
+        position: f32,
+    },
+    NumericSlideRail {
+        name: String,
+        style: NumericSlideRailStyle,
+    },
+    DropDownButton {
+        name: String,
+        style: DropDownButtonStyle,
+    },
     Panel {
         style: PanelStyle,
     },
@@ -199,6 +227,11 @@ pub struct View {
     background: Option<(Color, f32)>,
     pointer: Option<(f32, f32)>,
     pages: HashMap<String, ScrollablePageMetrics>,
+    /// 当前窗口的 DPI 缩放（96 = 1.0）；控件的物理像素尺寸按它换算成点。
+    scale: f32,
+
+    /// 本次构建里按 group 收集的单选按钮：`(index, value, node)`。
+    radio_groups: HashMap<String, Vec<(u64, bool, NodeId)>>,
 }
 
 /// 一次 emit 的目标容器。
@@ -229,6 +262,7 @@ impl View {
         root.width = SizeSpec::Fixed(width.max(1.0));
         root.height = SizeSpec::Fixed(height.max(1.0));
         let tree = PageTree::new(root);
+        controls::reset_animating();
         Self {
             tree,
             widgets: HashMap::new(),
@@ -238,6 +272,8 @@ impl View {
             background: None,
             pointer: None,
             pages: HashMap::new(),
+            scale: controls::default_scale(),
+            radio_groups: HashMap::new(),
         }
     }
 
@@ -410,6 +446,7 @@ impl View {
             let mut adapter = MeasureAdapter {
                 widgets: &self.widgets,
                 measure: &mut measure,
+                scale: self.scale,
             };
             layout(&self.tree, constraints, &mut adapter)
         };
@@ -443,6 +480,7 @@ impl View {
             );
         }
         self.pages = pages;
+        document.animating = controls::animating();
         document
     }
 
@@ -549,6 +587,74 @@ impl View {
                 style,
                 measure,
             ),
+            Some(Widget::RadioButton {
+                name,
+                style,
+                progress,
+            }) => controls::add_radio_button(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                *progress,
+                self.scale,
+            ),
+            Some(Widget::CheckBox {
+                name,
+                style,
+                progress,
+            }) => controls::add_check_box(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                *progress,
+                self.scale,
+            ),
+            Some(Widget::Switch {
+                name,
+                style,
+                progress,
+                position,
+            }) => controls::add_switch(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                *progress,
+                *position,
+                self.scale,
+            ),
+            Some(Widget::NumericSlideRail { name, style }) => controls::add_numeric_slide_rail(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                self.scale,
+            ),
+            Some(Widget::DropDownButton { name, style }) => controls::add_drop_down_button(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                measure,
+                self.scale,
+            ),
             Some(Widget::ListBox {
                 name,
                 items,
@@ -622,6 +728,7 @@ impl View {
 struct MeasureAdapter<'a, F> {
     widgets: &'a HashMap<NodeId, Widget>,
     measure: &'a mut F,
+    scale: f32,
 }
 
 impl<F> Measure for MeasureAdapter<'_, F>
@@ -645,6 +752,41 @@ where
                 Size::new(
                     (width + style.padding_x * 2.0).min(constraints.max_width),
                     style.height.min(constraints.max_height).max(height),
+                )
+            }
+            Widget::RadioButton { style, .. } => {
+                let size = controls::radio_size(style, self.scale);
+                Size::new(
+                    size.min(constraints.max_width),
+                    size.min(constraints.max_height),
+                )
+            }
+            Widget::CheckBox { style, .. } => {
+                let size = controls::check_box_size(style, self.scale);
+                Size::new(
+                    size.min(constraints.max_width),
+                    size.min(constraints.max_height),
+                )
+            }
+            Widget::Switch { style, .. } => {
+                let (width, height) = controls::switch_size(style, self.scale);
+                Size::new(
+                    width.min(constraints.max_width),
+                    height.min(constraints.max_height),
+                )
+            }
+            Widget::NumericSlideRail { style, .. } => {
+                let (width, height) = controls::slide_rail_size(style, self.scale);
+                Size::new(
+                    width.min(constraints.max_width),
+                    height.min(constraints.max_height),
+                )
+            }
+            Widget::DropDownButton { style, .. } => {
+                let (width, height) = controls::drop_down_size(style, self.scale);
+                Size::new(
+                    width.min(constraints.max_width),
+                    height.min(constraints.max_height),
                 )
             }
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
