@@ -201,7 +201,8 @@ pub trait Application {
   跟随、焦点 / 点回主窗口时收起、取回列表选择；
 - `combo.view(&mut view)` 画按钮（显示选中项 / 过滤串 / placeholder）；
 - `combo.take_changed()` 返回一次新下标；
-- `set_enabled(false)` 变灰且不响应；`set_items` 在展开期间也会刷新已打开的列表；
+- `set_enabled(false)` 变灰且不响应；`set_items` 在展开期间默认**锁住列表快照**（`lock_items = true`），
+  外部改 `items` 不影响已打开的列表；`set_lock_items(false)` 时改 `items` 会立即刷新；
 - `ComboBoxStyle.button.editable = true` 时按钮变成 windowless edit：输入内容作为过滤串传给
   `text_list`，打字会展开列表，选中后清空过滤串显示整项；
 - 列表窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点，
