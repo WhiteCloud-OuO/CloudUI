@@ -94,11 +94,12 @@ Page（主页面，一窗口一棵）
 ### 3.3 网格布局 `grid`
 
 - 仍是“轨道 + 单元格”模型，不改用流式。
-- 列 / 行支持固定值、百分比、`fr`、`auto`、`minmax`。
-- 子节点可指定 `row` / `column` / `row_span` / `column_span`；未指定时自动流。
-- 支持 `gap` 和宿主 `padding`；不允许子节点 margin。
+- 列 / 行支持固定值、百分比、`fr`、`auto`（`minmax` 暂未实现）。
+- 子节点可指定 `row` / `column` / `row_span` / `column_span`；未指定时按行优先自动流，自动流会跳过已占用的格子。
+- `gap` 同时给行、列间距；`row_gap` / `column_gap` 可单独覆盖。
+- 跨行 / 跨列内容超出覆盖的轨道总和时，差额平摊到这些轨道。
+- 支持宿主 `padding`；不允许子节点 margin。
 - 一个单元格建议只放一个节点；多个节点用 `Stem` / 控件容器包成一组。
-- 自动行高、`auto` 轨道和内容测量的具体算法在实现时按第 4 节的两阶段测量确定。
 
 ### 3.4 响应式布局 `responsive`
 
@@ -149,7 +150,7 @@ Page（主页面，一窗口一棵）
 - 百分比：相对父节点 content box；
 - `auto`：由内容 / 子节点测量；
 - flex 的 `grow` / `shrink` / `basis`；
-- grid 轨道的 `fr` / `minmax`；
+- grid 轨道的 `fr`（`minmax` 暂未实现）；
 - `min_width` / `max_width` / `min_height` / `max_height`；
 - `aspect_ratio`。
 

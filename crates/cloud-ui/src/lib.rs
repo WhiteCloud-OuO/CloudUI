@@ -72,9 +72,9 @@ pub use mask::WindowMask;
 pub use render_settings::RenderSettings;
 #[cfg(windows)]
 pub use view::{
-    ButtonStyle, CLOSE_ACTION, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle,
-    ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle,
-    PanelStyle, RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
-    StackStyle, SwitchStyle, TextBlockStyle, TextEditStyle, TextListState, Theme, TitleBarIcons,
-    TitleBarStyle, View,
+    ButtonStyle, CLOSE_ACTION, CheckBoxStyle, DropDownButtonStyle, GridStyle, IconButtonStyle,
+    LabelStyle, ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION,
+    NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageMetrics,
+    ScrollablePageState, ScrollablePageStyle, StackStyle, SwitchStyle, TextBlockStyle,
+    TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle, View,
 };
