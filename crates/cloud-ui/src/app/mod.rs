@@ -49,15 +49,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT,
     HTTRANSPARENT, IDC_ARROW, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW,
-    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE,
-    SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SHOWWINDOW,
-    WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE,
+    SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -123,6 +124,11 @@ pub struct WindowOptions {
     /// 是否置顶；缺省 false。
     pub top_most: bool,
 
+    /// 创建后不抢焦点（`WS_EX_NOACTIVATE` + 点击不激活）；缺省 false。
+    ///
+    /// 弹出列表 / 工具面板用：点它时键盘焦点留在原窗口。
+    pub no_activate: bool,
+
     /// 是否允许用户拖动 / 缩放窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
     pub movable: bool,
 
@@ -156,6 +162,7 @@ impl Default for WindowOptions {
             min_size: Some((320.0, 240.0)),
             decorations: Decorations::System,
             top_most: false,
+            no_activate: false,
             movable: true,
             shadow: true,
             corner_radius: 12.0,
@@ -445,6 +452,15 @@ impl WindowId {
         self.0
     }
 
+    /// 让这块窗口重画一帧；`WM_PAINT` 会重新跑 `Application::update` / `view`。
+    pub fn request_redraw(self) {
+        if self.is_open() {
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd()), None, false);
+            }
+        }
+    }
+
     /// 窗口是否还开着。
     pub fn is_open(self) -> bool {
         WINDOWS.with(|windows| windows.borrow().contains_key(&self.0))
@@ -486,10 +502,16 @@ where
     // TSF / RichEdit 需要 STA；已经初始化成别的 apartment 时不让启动失败，窗口本身照常能跑。
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 
+    let no_activate = options.no_activate;
     let (hwnd, window) = create_window(options, Box::new(app), None)?;
     WINDOWS.with(|windows| windows.borrow_mut().insert(hwnd.0 as isize, window));
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        if no_activate {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
         let _ = UpdateWindow(hwnd);
     }
 
@@ -568,6 +590,9 @@ fn create_window(
     if options.top_most {
         ex_style |= WS_EX_TOPMOST;
     }
+    if options.no_activate {
+        ex_style |= WS_EX_NOACTIVATE;
+    }
 
     let mut rect = RECT {
         left: 0,
@@ -639,6 +664,7 @@ fn create_window(
         shadow,
         shadow_margin,
         top_most: options.top_most,
+        no_activate: options.no_activate,
         movable: options.movable,
         caption_height: options.caption_height,
         pending_command: None,
@@ -669,6 +695,8 @@ struct AppWindow {
     shadow: bool,
     shadow_margin: i32,
     top_most: bool,
+    /// 是否不抢焦点（`WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE` 不激活）。
+    no_activate: bool,
     /// 是否允许用户拖动 / 缩放窗口。
     movable: bool,
     caption_height: Option<f32>,
@@ -2032,6 +2060,14 @@ unsafe extern "system" fn wndproc(
             }
             LRESULT(0)
         }
+        WM_MOUSEACTIVATE => {
+            let no_activate = with_window_value(hwnd, |window| window.no_activate).unwrap_or(false);
+            if no_activate {
+                LRESULT(MA_NOACTIVATE as isize)
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let focused = message == WM_SETFOCUS;
             with_window(hwnd, |window| window.push(hwnd, AppEvent::Focused(focused)));
@@ -2383,9 +2419,15 @@ fn flush_pending_show() {
             continue;
         }
         let hwnd = HWND(id as *mut _);
+        let no_activate = with_window_value(hwnd, |window| window.no_activate).unwrap_or(false);
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
+            if no_activate {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
             let _ = UpdateWindow(hwnd);
         }
     }
