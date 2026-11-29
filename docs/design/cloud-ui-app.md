@@ -1,0 +1,88 @@
+# cloud-ui 独立应用（2026-11-29）
+
+本文描述 `cloud-ui` 作为 **Windows 专用应用 UI 层** 的当前形态：它负责窗口、布局、控件、命中测试、文本编辑与贴图，不依赖输入法运行时，也不依赖 Lua 脚本运行时。
+
+## 分层
+
+```text
+cloud-ui-core     页面树 + measure / arrange / flex / grid
+cloud-ui-types    与平台无关的 UI 数据类型（LayoutMode、ThemeFile 等）
+cloud-ui-render   Document -> 位图（字体、主题、SVG、图片、面板、文本列表）
+cloud-ui          Windows 窗口壳：app / view / dialog / painter / text_edit /
+                  layered / mask / auxiliary_window_template / app_layout
+apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
+```
+
+`cloud-ui` 只依赖 `cloud-ui-core` / `cloud-ui-types` / `cloud-ui-render`；不依赖 `cloudime-platform`、`cloudime-script` 或任何 IME / Server crate。
+
+## 应用入口
+
+`run_native(WindowOptions, app)` 在 UI 线程上建窗口并跑消息循环：
+
+- `Application`：`update(&mut Context)` + `view(&Context) -> Document`；
+- `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、`region_screen_rect(name)`、`shadow_margin()`；
+- `AppEvent`：尺寸 / 移动 / 鼠标 / 滚轮 / 键盘 / 字符 / 焦点 / 文本编辑 / 托盘 / 各控件事件；
+- `WindowOptions`：尺寸、最小时尺寸、系统或无边框、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
+
+每个窗口一份 `AppWindow`，按 HWND 存在线程本地表里；`Context::open_window` 可以再开一个普通窗口，共用同一个消息循环。
+
+## 控件层
+
+`View` 用 `column` / `row` / `panel` / `scrollable_page` / `title_bar` / `label` / `button` / `list_box` / `text_list` / `text_edit` / `text_box` 搭页面，`build` 后转成 `Document`，按钮 / 控件同时写 `Document.regions`。
+
+新增控件集中在：
+
+- `radio_button`（单选按钮，group / index / value / enabled，80ms 填充动画）；
+- `check_box`（复选框，连续曲率圆角、对勾、80ms 填充 / 对勾动画）；
+- `switch`（开关，240ms 填充淡入淡出 + ease-out 滑块平移）；
+- `numeric_slide_rail`（数值滑轨，i64 值域、只有滑块有命中区域）；
+- `drop_down_button`（下拉式按钮，标签 / windowless edit、展开箭头）。
+
+属性、绘制、事件和「下拉式列表」复合控件的实现原理见
+[view-controls.md](view-controls.md)。
+
+`View::build` 返回的 `Document.animating` 为 true 时，窗口壳用 16ms `SetTimer` 持续重绘，动画结束自动停。
+
+## 窗口与贴图
+
+- `Decorations::System`：普通系统边框窗口，`StretchDIBits` 贴客户区；
+- `Decorations::None`：`WS_POPUP | WS_EX_LAYERED`，四周按 `Shadow::panel().margin()` 留透明边，`UpdateLayeredWindow` 整块贴图；隐藏区域 `WM_NCHITTEST` 返回 `HTTRANSPARENT`；
+- `shadow` / `corner_radius` 控制无边框阴影和可见圆角；
+- `caption_height` 决定自绘标题栏拖动区；`TitleBar` 提供最小化 / 最大化 / 关闭按钮；
+- `WindowOptions::movable = false` 时 `WM_NCHITTEST` 不返回 `HTCAPTION`，并吞掉 `WM_SYSCOMMAND` 的 `SC_MOVE` / `SC_SIZE`，用来做不可拖动的弹出列表；
+- `mask`（`WindowMask`）是一块跟住客户区的分层蒙版窗，用于调暗 / 屏蔽下层；
+- `WM_MOVE` 派 `AppEvent::Moved`，供辅助窗口按 `region_screen_rect` 重新锚定。
+
+## 文本编辑
+
+`view::text_edit` / `view::text_box` 只生成 `Element::TextEdit` / `TextBox`；窗口壳为每块编辑框建 windowless RichEdit 宿主，文字、选区、插入符、滚动条由宿主负责，应用只保存文本并通过 `AppEvent::TextChanged` / `TextFocusChanged` / `TextKey` 接收状态。
+
+单行编辑框支持拖选到边缘时自动横向滚动；多行编辑框的滚动范围由宿主排版后回写，窗口壳画滚动条。
+
+## 对话框与辅助窗口
+
+- 内置对话框：`MessageDialog`、`TextInputDialog`、`TextListDialog`，都是类 + 同步 `show()`；
+- 对话框 / 辅助窗口共用 `AuxiliaryWindowTemplate`，所有权、焦点、模态、拖拽、蒙版由模板管理；
+- `auxiliary` 资产模型、`independent_window_template` 的资产 / 焦点桥接保留通用部分；本仓库没有 IME 的键位映射 / 候选窗资产；
+- 辅助窗口可以 `Asset::set_document` 换内容，也可以作为下拉式列表的独立列表窗口（见 `view-controls.md`）。
+
+## 应用布局
+
+`app_layout` 把 JSON 布局转成 `View` 控件树：前端只写节点 / 数据绑定，Rust 侧提供数据与事件；适合设置页、工具面板这类静态页面。纯 Rust 代码也可以直接搭 `View`，不需要 JSON。
+
+## 示例与安装包
+
+`apps/cloud-ui-demo` 是最小回归示例：
+
+```bash
+cargo run --release -p cloud-ui-demo
+```
+
+它覆盖控件、列表盒、文本列表、文本编辑、对话框、托盘、蒙版、子窗口、下拉式列表等；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
+
+## 边界
+
+- 本文档和 `cloud-ui` 只描述通用 Windows 应用 UI；
+- 不包含输入法候选窗 / 状态条 / 键位映射 / TSF / 输入方案等业务；
+- 不包含 Lua 脚本窗口；脚本相关能力不在本仓库；
+- 需要输入法能力的宿主应把 IME 逻辑放在自己的仓库，复用这里通用的窗口 / 布局 / 渲染 / 控件层。
