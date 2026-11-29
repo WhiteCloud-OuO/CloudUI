@@ -29,3 +29,7 @@ cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## 许可
+
+MIT No Attribution（MIT-0），见 [LICENSE](LICENSE)。
