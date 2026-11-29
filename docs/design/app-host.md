@@ -172,9 +172,9 @@ pub trait Application {
 `View` 是控件树：
 
 - 容器分两类：**控件容器**（`panel`、`scrollable_page`）与**子页面容器**（`list_box`，通用 `SubpageContainer` 预留）；
-- 控件：`label`、`text_block`（多行；`auto_text_wrapping` 按控件宽度折行）、`button`、`radio_button`、
-  `check_box`、`switch`、`numeric_slide_rail`、`drop_down_button`、`spacer`、`text_edit`、`text_box`，
-  外加整窗 `background`；
+- 控件：`label`、`text_block`（多行；`auto_text_wrapping` 按控件宽度折行，`max_lines` / `ellipsis`
+  限制行数与省略号）、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、
+  `drop_down_button`、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
   节点尺寸 / 伸缩用 `set_width` / `set_width_percent` / `set_height` / `set_grow` / `set_shrink` /
   `set_align_self` / `set_min_width` / `set_max_width` 等调整（点；百分比相对父容器内容宽高；
