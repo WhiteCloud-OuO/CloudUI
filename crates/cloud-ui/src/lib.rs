@@ -11,7 +11,7 @@
 //! - [`text_edit`]：windowless RichEdit 宿主（独立应用与对话框的文本编辑共用）；
 //! - [`auxiliary`] / [`independent_window_template`] / [`auxiliary_window_template`]：
 //!   独立窗口与资产窗口的所有权 / 焦点 / 桥接模型；
-//! - [`dialog`]：同步模态对话框（消息 / 文本输入），共用布局与阻塞宿主。
+//! - [`dialog`]：同步模态对话框（消息 / 文本输入 / 文本列表），共用布局与阻塞宿主。
 //!
 //! **线程**：窗口相关类型都在 UI 线程上使用（`Rc` / `RefCell` / `thread_local!`），不实现 `Send`；
 //! [`RenderSettings`] 只是数据，可跨线程传递。
@@ -40,6 +40,7 @@ pub mod monitor;
 pub mod painter;
 #[cfg(windows)]
 pub(crate) mod text_edit;
+mod text_list;
 #[cfg(windows)]
 pub mod view;
 #[cfg(windows)]
@@ -66,7 +67,7 @@ pub use cloud_ui_types::{
     TipTheme,
 };
 #[cfg(windows)]
-pub use dialog::{DialogStyle, MessageDialog, TextInputDialog};
+pub use dialog::{DialogStyle, MessageDialog, TextInputDialog, TextListDialog};
 pub use mask::WindowMask;
 pub use render_settings::RenderSettings;
 #[cfg(windows)]
@@ -74,5 +75,6 @@ pub use view::{
     ButtonStyle, CLOSE_ACTION, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle,
     ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle,
     PanelStyle, RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
-    StackStyle, SwitchStyle, TextEditStyle, Theme, TitleBarIcons, TitleBarStyle, View,
+    StackStyle, SwitchStyle, TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle,
+    View,
 };

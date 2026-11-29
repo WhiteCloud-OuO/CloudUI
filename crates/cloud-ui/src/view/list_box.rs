@@ -7,6 +7,7 @@
 
 use cloud_ui_render::{
     Color, Element, FontSlot, HitRect, HitShape, ListBox, ListBoxAlign, ListBoxRow, Region,
+    RowBackground, ScrollHandle,
 };
 
 use super::View;
@@ -143,13 +144,19 @@ impl ListBoxStyle {
 }
 
 /// 列表盒的每帧状态。
-#[derive(Debug, Clone, Copy, Default)]
+///
+/// 两个滚动偏移都是 [`ScrollHandle`]：建一次、跨帧持有，每帧把 `clone()` 传给
+/// [`View::list_box`]。窗口壳拖动滚动条 / 滚轮时直接写句柄，应用不用自己接鼠标。
+#[derive(Debug, Clone, Default)]
 pub struct ListBoxState {
     /// 选中行（0 起）；`None` = 没有选中。
     pub selected: Option<usize>,
 
-    /// 滚动偏移（点）；会被内容高度夹住。
-    pub scroll_offset: f32,
+    /// 滚动偏移句柄（点）；超出内容范围时由 `build` 夹紧。
+    pub scroll: ScrollHandle,
+
+    /// 水平滚动偏移句柄（点）；行内容超宽时出现底部水平滚动条。
+    pub h_scroll: ScrollHandle,
 }
 
 pub(super) struct ListBoxInput<'a> {
@@ -192,30 +199,36 @@ pub(super) fn build<F>(
     let content_height = input.items.len() as f32 * stride;
     let scrollbar = content_height > viewport + 0.01;
     let available = (rect.width - (edge + gap) * 2.0 - if scrollbar { 12.0 } else { 0.0 }).max(1.0);
-    let row_width = available;
+
+    // 行内容超宽时给底部水平滚动条：宽度按标题 + 右侧说明 + 左右留白量一遍。
+    let mut content_width: f32 = 0.0;
+    for item in input.items {
+        let (title_width, _) = measure(&item.title, style.font, style.size);
+        let detail_width = item.detail.as_deref().map_or(0.0, |detail| {
+            measure(detail, style.font, style.muted_size).0
+        });
+        let width = style.padding_x * 2.0
+            + title_width
+            + if detail_width > 0.0 {
+                16.0 + detail_width
+            } else {
+                0.0
+            };
+        content_width = content_width.max(width);
+    }
+    let row_width = available.max(content_width);
 
     let selected = state.selected.filter(|index| *index < input.items.len());
-    let scroll_offset = state
-        .scroll_offset
-        .clamp(0.0, (content_height - viewport).max(0.0));
+    let scroll_offset = state.scroll.get();
 
     let mut rows = Vec::with_capacity(input.items.len());
     for (index, item) in input.items.iter().enumerate() {
-        let normal = row_elements(
-            &style,
-            item,
-            row_width,
-            None,
-            style.text,
-            style.muted,
-            measure,
-        );
+        let normal = row_elements(&style, item, row_width, style.text, style.muted, measure);
         let selected_elements = if selected == Some(index) {
             row_elements(
                 &style,
                 item,
                 row_width,
-                Some(style.selection),
                 style.selection_text,
                 style.selection_text,
                 measure,
@@ -223,15 +236,8 @@ pub(super) fn build<F>(
         } else {
             Vec::new()
         };
-        let hovered_elements = row_elements(
-            &style,
-            item,
-            row_width,
-            Some(style.hover),
-            style.text,
-            style.muted,
-            measure,
-        );
+        let hovered_elements =
+            row_elements(&style, item, row_width, style.text, style.muted, measure);
         rows.push(ListBoxRow {
             index,
             top: index as f32 * stride,
@@ -242,6 +248,15 @@ pub(super) fn build<F>(
             selected_elements,
             hovered_elements,
             hits: Vec::new(),
+            background: None,
+            selected_background: Some(RowBackground {
+                color: style.selection,
+                radius: style.row_radius,
+            }),
+            hovered_background: Some(RowBackground {
+                color: style.hover,
+                radius: style.row_radius,
+            }),
         });
     }
 
@@ -261,6 +276,8 @@ pub(super) fn build<F>(
         rows,
         row_count: input.items.len(),
         scroll_offset,
+        content_width,
+        h_scroll_offset: state.h_scroll.get(),
         content_height,
         allow_select: true,
         selected_index: selected.map_or(-1, |index| index as i32),
@@ -268,6 +285,12 @@ pub(super) fn build<F>(
         hovered_index: None,
         region_name: input.name.to_owned(),
     };
+
+    // 夹紧后回写句柄，让应用与窗口壳看到同一个受限偏移。
+    list.scroll_offset = list.clamp_scroll();
+    list.h_scroll_offset = list.clamp_h_scroll();
+    state.scroll.set(list.scroll_offset);
+    state.h_scroll.set(list.h_scroll_offset);
 
     // `pointer` 已经是相对列表盒左上角的坐标，直接和 0..尺寸 比。
     if let Some((x, y)) = pointer
@@ -304,7 +327,7 @@ pub(super) fn build<F>(
             HitShape::Rect(HitRect::new(
                 rect.x + edge + gap,
                 region_top,
-                row_width,
+                available,
                 region_height,
             )),
             drawn,
@@ -320,7 +343,6 @@ fn row_elements<F>(
     style: &ListBoxStyle,
     item: &ListItem,
     width: f32,
-    background: Option<Color>,
     text: Color,
     muted: Color,
     measure: &mut F,
@@ -329,16 +351,6 @@ where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
     let mut elements = Vec::new();
-    if let Some(color) = background {
-        elements.push(Element::Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height: style.row_height,
-            radius: style.row_radius,
-            color,
-        });
-    }
     let (_, title_height) = measure(&item.title, style.font, style.size);
     elements.push(Element::Text {
         x: style.padding_x,
@@ -367,7 +379,8 @@ where
 impl View {
     /// 加一个单列列表盒（子页面容器）；行点击走 `ListItem::action` 的 `RegionClicked`。
     ///
-    /// 滚轮 / 选中状态由应用自己保存，这里只按 `state` 画一帧。
+    /// `state` 每帧传 `clone()`：选中的行由应用更新，滚动偏移是共享句柄，
+    /// 拖动滚动条 / 滚轮由窗口壳直接写，应用不用自己接鼠标。
     /// 指针位置（[`View::pointer`]）用来算行悬停。
     pub fn list_box(
         &mut self,

@@ -23,6 +23,9 @@ pub struct RenderSettings {
     /// u 模式日文假名的补充字体（主字体缺字时用）。
     pub japanese_font: String,
 
+    /// 五笔字根字体（字族名 + TTF 路径）：文件在才填；`None` = 没有字根字体，字根用普通汉字。
+    pub root_font: Option<(String, std::path::PathBuf)>,
+
     /// 候选窗口的最小宽度（物理像素）：竖排、横排都生效。
     pub min_width_pixels: f32,
 
@@ -41,6 +44,12 @@ pub struct RenderSettings {
     /// 候选词右边隔一个空格画上那个候选的辅助码（Core 已经把码填在候选里，见 `Candidate::auxiliary`）。
     pub candidate_auxiliary: bool,
 
+    /// 竖排时，候选窗在光标上方就自动反向排列（拼音行贴近光标在最下）。
+    pub auto_reverse_candidate_order: bool,
+
+    /// 横排时压紧成两行：翻译 Tip 放到拼音行右侧、页码放到候选行右侧。
+    pub compact_candidate_window: bool,
+
     /// 当前主题（`Themes\` 里那份的三个窗口配色）；读不到就是缺省主题。
     pub theme: ThemeFile,
 }
@@ -54,11 +63,14 @@ impl Default for RenderSettings {
             translate_font: (String::new(), 11.0),
             symbol_font: String::new(),
             japanese_font: String::new(),
+            root_font: None,
             min_width_pixels: 0.0,
             item_number_style: ItemNumberStyle::default(),
             scale: None,
             max_cell_width: 0.0,
             candidate_auxiliary: false,
+            auto_reverse_candidate_order: false,
+            compact_candidate_window: false,
             theme: Default::default(),
         }
     }

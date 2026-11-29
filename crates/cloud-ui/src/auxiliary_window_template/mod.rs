@@ -37,10 +37,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect, HTCLIENT,
     HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW, IsWindow, LoadCursorW,
-    MA_NOACTIVATE, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetCursor, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    MA_NOACTIVATE, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetCursor, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
+    WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -410,7 +411,7 @@ impl AuxiliaryWindowTemplate {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
         }
     }
@@ -459,6 +460,21 @@ impl AuxiliaryWindowTemplate {
         *self.control_names.borrow_mut() = document.control_names.clone();
         *self.content.borrow_mut() = Content::Document(document);
         self.revision.set(self.revision.get() + 1);
+    }
+
+    /// 整块替换一个 `text_list`；选中项由调用方算好，滚动偏移保留并夹到新范围。
+    pub fn set_text_list(&self, name: &str, list: cloud_ui_render::ListBox) -> bool {
+        let mut content = self.content.borrow_mut();
+        let Content::Document(document) = &mut *content else {
+            tracing::warn!("辅助窗口：只有文档内容才能替换文本列表");
+            return false;
+        };
+        if !crate::text_list::replace(document, name, list) {
+            tracing::warn!(control = name, "辅助窗口：text_list 名字不匹配");
+            return false;
+        }
+        self.revision.set(self.revision.get() + 1);
+        true
     }
 
     /// 更新静态 `label` / `text_block` 的文字；只影响内容，不重建窗口。

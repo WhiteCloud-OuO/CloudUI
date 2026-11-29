@@ -1,7 +1,7 @@
 //! `View` 的主题：一组颜色、圆角与字号，外加从它派生的控件样式。
 //!
-//! 主题只影响 `View` 生成的控件；IME 那套候选窗 / 状态条主题仍是
-//! `cloudime-platform` 的 `ThemeFile`，两者互不替换。
+//! 主题只影响 `View` 生成的控件；候选窗 / 状态条主题仍是
+//! `cloud_ui_types` 的 `ThemeFile`，两者互不替换。
 
 use cloud_ui_render::{Color, FontSlot};
 
@@ -239,6 +239,32 @@ impl Theme {
         }
     }
 
+    /// 文本列表（高度按行数自动算）。
+    pub fn text_list(&self) -> cloud_ui_render::TextListStyle {
+        cloud_ui_render::TextListStyle {
+            width: None,
+            height: None,
+            auto_height: true,
+            row_height: self.row_height,
+            gap: 2.0,
+            content_gap: 4.0,
+            radius: self.radius.min(8.0),
+            fill: Some(self.surface),
+            edge_color: self.border,
+            edge_width: 1.0,
+            show_border: true,
+            padding_x: 10.0,
+            row_radius: 5.0,
+            size: 14.0,
+            font: FontSlot::Candidate,
+            text: self.text,
+            selection: self.accent,
+            selection_text: self.accent_text,
+            hover: self.surface_alt,
+            allow_text_wrapping: true,
+        }
+    }
+
     /// 单行文本编辑框。
     pub fn text_edit(&self) -> TextEditStyle {
         TextEditStyle {
@@ -254,6 +280,7 @@ impl Theme {
             size: 14.0,
             font: FontSlot::Candidate,
             read_only: false,
+            auto_line_wrap: true,
         }
     }
 

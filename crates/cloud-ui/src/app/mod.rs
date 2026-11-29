@@ -28,7 +28,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use cloud_ui_render::{
-    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, Shadow, TextBoxScroll,
+    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollHandle,
+    ScrollTarget, Shadow, TextBox, TextBoxScroll,
 };
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -45,17 +46,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT, HTTRANSPARENT, IDC_ARROW,
-    IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
-    PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE,
-    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    AdjustWindowRectEx, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT,
+    HTTRANSPARENT, IDC_ARROW, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW,
+    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE,
+    SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SHOWWINDOW,
+    WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -79,7 +81,7 @@ pub use tray::{TrayEvent, TrayMenuItem, TrayOptions};
 /// 托盘图标的回调消息。
 const WM_TRAY_ICON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50;
 
-/// 动画帧定时器：`Document.animating` 时每 16ms 重绘一帧。
+/// `Document.animating` 时每 16ms 触发一次的动画定时器。
 const ANIMATION_TIMER_ID: usize = 1;
 
 thread_local! {
@@ -190,7 +192,7 @@ pub enum AppEvent {
 
     /// 左键在某个 `View` 按钮 / 区域里触发；`name` 是 `View::button` 的名字。
     ///
-    /// 普通按钮 / 区域在按下并松开时派；单选按钮、复选框、开关、下拉按钮在按下时就派。
+    /// 普通按钮 / 区域在按下并松开时派；单选按钮、复选框、开关在按下时就派。
     RegionClicked(String),
 
     /// 单选按钮被点击、而且原来未选中（`value` 变成 `true`）。
@@ -213,6 +215,10 @@ pub enum AppEvent {
 
     /// 下拉式按钮的非编辑区域被按下；`expanded` 是切换后的状态。
     DropDownButtonChanged { name: String, expanded: bool },
+
+    /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
+    /// （文本列表的可见行是 `名字#原下标`）。
+    RegionDoubleClicked(String),
 
     /// 滚轮；`delta` 以 120 为一格。
     MouseWheel { delta: f32 },
@@ -283,6 +289,7 @@ pub struct Context {
     margin: i32,
     close: Cell<bool>,
     command: Cell<Option<WindowCommand>>,
+    focus_text: Cell<Option<&'static str>>,
     mask: Cell<Option<WindowMask>>,
     painter: SharedPainter,
 }
@@ -353,6 +360,16 @@ impl Context {
     /// 请求关闭窗口。
     pub fn close(&self) {
         self.close.set(true);
+    }
+
+    /// 把焦点交给某个文本编辑框（`region_name`）；这一帧同步宿主之后执行。
+    pub fn focus_text(&self, name: &'static str) {
+        self.focus_text.set(Some(name));
+    }
+
+    /// 窗口句柄（`SetForegroundWindow` 这类调用自己用）。
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
     }
 
     /// 窗口是否最大化 / 还原态。
@@ -513,6 +530,7 @@ fn create_window(
 ) -> Result<(HWND, Rc<RefCell<AppWindow>>)> {
     let class_name = w!("CloudUIAppWindow");
     CLASS.ensure(|| WNDCLASSEXW {
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(wndproc),
         hInstance: module_handle(),
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
@@ -631,6 +649,8 @@ fn create_window(
         mask_window: None,
         corner_radius: options.corner_radius,
         last_pointer: None,
+        scroll_targets: Vec::new(),
+        scroll_drag: None,
         slide_drag: None,
     }));
     window.borrow_mut().sync_mask(hwnd);
@@ -663,6 +683,10 @@ struct AppWindow {
     corner_radius: f32,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
+    /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
+    scroll_targets: Vec<ShellScrollTarget>,
+    /// 正在拖的滚动条：命中项（几何按下时快照）与抓住位置。
+    scroll_drag: Option<ScrollDrag>,
     /// 正在拖的数值滑轨。
     slide_drag: Option<SlideDrag>,
 }
@@ -693,11 +717,98 @@ fn slide_rail_value(center_x: f32, left: f32, right: f32, minimum: i64, maximum:
     value.clamp(minimum as i128, maximum as i128) as i64
 }
 
+/// 窗口壳里的一条可拖 / 可滚滚动条。
+///
+/// 几何与范围来自 `Document.scroll_targets`（列表盒 / 文本列表 / 可滚动页面），
+/// 或多行编辑框宿主排版后的滚动范围；偏移写到哪由 `edit` 决定。
+#[derive(Clone)]
+struct ShellScrollTarget {
+    target: ScrollTarget,
+
+    /// 多行编辑框：偏移要经过 RichEdit 宿主；`None` = 直接写 `target.handle`。
+    edit: Option<EditScrollOwner>,
+}
+
+/// 多行编辑框的滚动偏移写成 RichEdit 的滚动位置。
+#[derive(Clone)]
+struct EditScrollOwner {
+    host: Rc<TextHostWindow>,
+
+    /// RichEdit 滚动范围起点；`target.handle` 存的是 `value - min`。
+    min: f32,
+}
+
+impl ShellScrollTarget {
+    fn from_document(target: ScrollTarget) -> Self {
+        Self { target, edit: None }
+    }
+
+    fn axis(&self) -> ScrollAxis {
+        self.target.axis
+    }
+
+    fn contains(&self, x: f32, y: f32) -> bool {
+        self.target.contains(x, y)
+    }
+
+    fn hits_track(&self, x: f32, y: f32) -> bool {
+        self.target.hits_track(x, y)
+    }
+
+    fn grab(&self, x: f32, y: f32) -> f32 {
+        self.target.grab(x, y)
+    }
+
+    fn offset_for(&self, x: f32, y: f32, grab: f32) -> f32 {
+        self.target.offset_for(x, y, grab)
+    }
+
+    /// 写入偏移；多行编辑框同时通过宿主滚动 RichEdit。
+    fn set_offset(&self, offset: f32) {
+        let offset = offset.clamp(0.0, self.target.max);
+        self.target.handle.set(offset);
+        if let Some(edit) = &self.edit {
+            edit.apply(self.target.axis, offset, self.target.max);
+        }
+    }
+
+    /// 滚轮一格后的偏移；`delta` 正数向上滚。
+    fn wheel_offset(&self, delta: f32) -> f32 {
+        (self.target.handle.get() - delta * self.target.step).clamp(0.0, self.target.max)
+    }
+}
+
+impl EditScrollOwner {
+    /// 把偏移写成 RichEdit 的滚动位置；只动这条轴，另一条轴保持原值。
+    fn apply(&self, axis: ScrollAxis, offset: f32, max: f32) {
+        let value = self.min + offset.clamp(0.0, max);
+        if !(0.0..=i32::MAX as f32).contains(&value) {
+            return;
+        }
+        let value = value.round() as i32;
+        let (horizontal, vertical) = self.host.scroll_info();
+        let (x, y) = match axis {
+            ScrollAxis::Horizontal => (value, vertical.pos),
+            ScrollAxis::Vertical => (horizontal.pos, value),
+        };
+        self.host.set_scroll(x, y);
+    }
+}
+
+/// 一次滚动条拖拽：几何用按下时的快照，指针移动只换偏移。
+struct ScrollDrag {
+    target: ShellScrollTarget,
+    grab: f32,
+}
+
 /// 一个 `View::text_edit` 对应的 RichEdit 宿主。
 struct EditHost {
     name: String,
     host: Rc<TextHostWindow>,
     colors: EditColors,
+    /// 最近一次排版后的滚动范围（多行编辑框滚轮 / 宿主让位用）。
+    h_scroll: TextBoxScroll,
+    v_scroll: TextBoxScroll,
 }
 
 /// 宿主建窗时用的颜色；主题切换后颜色对不上就重建宿主。
@@ -805,6 +916,12 @@ fn edit_specs(document: &Document) -> Vec<EditSpec> {
     specs
 }
 
+/// RichEdit 内部用 `\r\n` 存换行、应用文本可能只有 `\n`：比较前统一，
+/// 避免每帧都 `set_text` 把滚动位置和插入点重置掉。
+fn same_text(left: &str, right: &str) -> bool {
+    left.replace("\r\n", "\n") == right.replace("\r\n", "\n")
+}
+
 /// RichEdit 的滚动范围转成渲染器画滚动条用的状态。
 fn scroll_state(info: ScrollInfo) -> TextBoxScroll {
     let min = info.min.max(0) as u64;
@@ -827,11 +944,29 @@ impl AppWindow {
         self.redraw(hwnd);
     }
 
-    /// 重画一帧；滑轨拖拽只更新值，不往应用派额外的鼠标事件。
+    /// 重画一帧；滚动条拖拽只改共享句柄，不往应用派鼠标事件。
     fn redraw(&self, hwnd: HWND) {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
+    }
+
+    /// 指针落在哪条滚动条的轨道上（从后往前找，和命中测试顺序一致）。
+    fn scroll_target_at(&self, x: f32, y: f32) -> Option<ShellScrollTarget> {
+        self.scroll_targets
+            .iter()
+            .rev()
+            .find(|target| target.contains(x, y) && target.hits_track(x, y))
+            .cloned()
+    }
+
+    /// 滚轮只滚纵向：指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
+    fn scroll_target_for_wheel(&self, x: f32, y: f32) -> Option<ShellScrollTarget> {
+        self.scroll_targets
+            .iter()
+            .rev()
+            .find(|target| target.axis() == ScrollAxis::Vertical && target.contains(x, y))
+            .cloned()
     }
 
     fn paint(&mut self, hwnd: HWND, hdc: HDC) {
@@ -854,6 +989,7 @@ impl AppWindow {
             margin,
             close: Cell::new(false),
             command: Cell::new(None),
+            focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
             painter: self.painter.clone(),
         };
@@ -877,6 +1013,13 @@ impl AppWindow {
         );
         self.app.update(&mut ctx);
         let mut document = self.app.view(&ctx);
+        // 这一帧的滚动条几何交给窗口壳，鼠标拖拽 / 滚轮直接用。
+        self.scroll_targets = document
+            .scroll_targets
+            .iter()
+            .cloned()
+            .map(ShellScrollTarget::from_document)
+            .collect();
         crate::current::set_background(document_background(&document));
         drop(current);
         if ctx.close.get() {
@@ -888,6 +1031,9 @@ impl AppWindow {
         self.regions = document.regions.clone();
         self.mask = ctx.mask.get();
         self.sync_text_edits(hwnd, &mut document, dpi);
+        if let Some(name) = ctx.focus_text.take() {
+            self.focus_edit(name);
+        }
         self.sync_mask(hwnd);
         if self.layered {
             let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
@@ -1021,6 +1167,7 @@ impl AppWindow {
             margin,
             close: Cell::new(false),
             command: Cell::new(None),
+            focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
             painter: self.painter.clone(),
         };
@@ -1080,6 +1227,13 @@ impl AppWindow {
     }
 
     /// 按当前 `Document` 摆放 / 增删 RichEdit 宿主（`View::text_edit` / `text_box`）。
+    /// 把焦点交给名字匹配的文本宿主。
+    fn focus_edit(&self, name: &str) {
+        if let Some(edit) = self.edits.iter().find(|edit| edit.name == name) {
+            edit.host.focus();
+        }
+    }
+
     fn sync_text_edits(&mut self, hwnd: HWND, document: &mut Document, dpi: u32) {
         let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
         // 蒙版在上面时不要再把宿主抬到蒙版之上，否则每帧 z-order 来回切会让编辑框背景闪。
@@ -1091,17 +1245,24 @@ impl AppWindow {
         let mut next = Vec::new();
         for spec in specs {
             let (family, size, colors) = self.edit_settings(&spec);
-            let (host, created) = match old
+            let (host, created, previous) = match old
                 .iter()
                 .position(|item| item.name == spec.name && item.colors == colors)
             {
-                Some(index) => (old.swap_remove(index).host, false),
+                Some(index) => {
+                    let item = old.swap_remove(index);
+                    (item.host, false, (item.h_scroll, item.v_scroll))
+                }
                 None => match self.create_text_host(hwnd, &spec, family, size, colors, dpi) {
-                    Some(host) => (host, true),
+                    Some(host) => (
+                        host,
+                        true,
+                        (TextBoxScroll::default(), TextBoxScroll::default()),
+                    ),
                     None => continue,
                 },
             };
-            if host.text_string() != spec.text {
+            if !same_text(&host.text_string(), &spec.text) {
                 host.set_text(&spec.text);
             }
             if created
@@ -1125,8 +1286,18 @@ impl AppWindow {
                     name: spec.name.clone(),
                     host,
                     colors,
+                    h_scroll: TextBoxScroll::default(),
+                    v_scroll: TextBoxScroll::default(),
                 });
                 continue;
+            }
+            // 上一帧的滚动条可见性决定宿主让出多少：先套用，`edit_rect` 才会把滚动条区域
+            // 排除在外；否则宿主窗口会盖住滚动条，点击落到 RichEdit 上而不是窗口壳。
+            if spec.multiline
+                && let Some(Element::TextBox(edit)) = document.element_at_path_mut(&spec.path)
+            {
+                edit.h_scroll = previous.0;
+                edit.v_scroll = previous.1;
             }
             let (x, y, width, height) = match document.element_at_path(&spec.path) {
                 Some(Element::TextEdit(edit)) => edit.edit_rect(),
@@ -1137,6 +1308,8 @@ impl AppWindow {
                         name: spec.name.clone(),
                         host,
                         colors,
+                        h_scroll: TextBoxScroll::default(),
+                        v_scroll: TextBoxScroll::default(),
                     });
                     continue;
                 }
@@ -1156,6 +1329,8 @@ impl AppWindow {
                         name: spec.name.clone(),
                         host,
                         colors,
+                        h_scroll: TextBoxScroll::default(),
+                        v_scroll: TextBoxScroll::default(),
                     });
                     continue;
                 }
@@ -1177,28 +1352,102 @@ impl AppWindow {
             if !masked {
                 host.raise();
             }
-            if spec.multiline {
+            let (h_scroll, v_scroll) = if spec.multiline {
                 // 宿主排完版才知道真实滚动范围；写回 Document，渲染器下一帧画滚动条。
                 let (horizontal, vertical) = host.scroll_info();
+                let h_scroll = if spec.auto_line_wrap {
+                    TextBoxScroll::default()
+                } else {
+                    scroll_state(horizontal)
+                };
+                let v_scroll = scroll_state(vertical);
                 if let Some(Element::TextBox(edit)) = document.element_at_path_mut(&spec.path) {
-                    let horizontal = if edit.auto_line_wrap {
-                        TextBoxScroll::default()
-                    } else {
-                        scroll_state(horizontal)
-                    };
-                    edit.h_scroll = horizontal;
-                    edit.v_scroll = scroll_state(vertical);
+                    edit.h_scroll = h_scroll;
+                    edit.v_scroll = v_scroll;
                 }
-            }
+                if let Some(Element::TextBox(edit)) = document.element_at_path(&spec.path) {
+                    self.push_text_box_scroll_targets(&spec, edit, &host);
+                }
+                (h_scroll, v_scroll)
+            } else {
+                (TextBoxScroll::default(), TextBoxScroll::default())
+            };
             next.push(EditHost {
                 name: spec.name.clone(),
                 host,
                 colors,
+                h_scroll,
+                v_scroll,
             });
         }
         self.edits = next;
         // 不在这一帧里的旧宿主先寄存，等 `paint` 的借用结束再析构（析构会碰 TSF / 焦点）。
         self.retired.append(&mut old);
+    }
+
+    /// 多行编辑框的两条滚动条登记到窗口壳；几何用文档坐标，范围用 `TextBoxScroll`。
+    fn push_text_box_scroll_targets(
+        &mut self,
+        spec: &EditSpec,
+        edit: &TextBox,
+        host: &Rc<TextHostWindow>,
+    ) {
+        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
+            let scroll = edit.scroll(axis);
+            if !scroll.visible || scroll.max <= scroll.min {
+                continue;
+            }
+            let (bx, by, bw, bh) = edit.bar_rect(axis);
+            let (tx, ty, tw, th) = edit.thumb_rect(axis);
+            self.scroll_targets.push(ShellScrollTarget {
+                target: ScrollTarget {
+                    name: spec.name.clone(),
+                    axis,
+                    area: (spec.x, spec.y, edit.width, edit.height),
+                    track: (spec.x + bx, spec.y + by, bw, bh),
+                    thumb: (spec.x + tx, spec.y + ty, tw, th),
+                    max: (scroll.max - scroll.min) as f32,
+                    step: (scroll.page.max(16) / 4).max(8) as f32,
+                    handle: ScrollHandle::new(scroll.value.saturating_sub(scroll.min) as f32),
+                },
+                edit: Some(EditScrollOwner {
+                    host: host.clone(),
+                    min: scroll.min as f32,
+                }),
+            });
+        }
+    }
+
+    /// 滚轮落在多行编辑框上：宿主把 delta 转给窗口，这里滚竖向文本。
+    fn text_wheel(&mut self, hwnd: HWND, host_hwnd: HWND, delta: i32) {
+        let Some(index) = self
+            .edits
+            .iter()
+            .position(|edit| edit.host.hwnd() == host_hwnd)
+        else {
+            return;
+        };
+        let (host, mut scroll) = {
+            let edit = &self.edits[index];
+            (edit.host.clone(), edit.v_scroll)
+        };
+        if !scroll.visible || scroll.max <= scroll.min {
+            return;
+        }
+        let step = (scroll.page.max(16) / 4).max(8);
+        let value = if delta > 0 {
+            scroll.value.saturating_sub(step).max(scroll.min)
+        } else {
+            scroll.value.saturating_add(step).min(scroll.max)
+        };
+        if value == scroll.value {
+            return;
+        }
+        scroll.value = value;
+        self.edits[index].v_scroll = scroll;
+        let (horizontal, _) = host.scroll_info();
+        host.set_scroll(horizontal.pos, value.min(i32::MAX as u64) as i32);
+        self.redraw(hwnd);
     }
 
     /// 编辑框宿主需要的字体与颜色（主题切换后颜色变了会触发重建宿主）。
@@ -1460,6 +1709,12 @@ unsafe extern "system" fn wndproc(
                     return;
                 }
                 window.last_pointer = Some((x, y));
+                if let Some(drag) = &window.scroll_drag {
+                    let offset = drag.target.offset_for(x, y, drag.grab);
+                    drag.target.set_offset(offset);
+                    window.redraw(hwnd);
+                    return;
+                }
                 if let Some(drag) = &window.slide_drag {
                     let name = drag.name.clone();
                     let value = slide_rail_value(
@@ -1487,15 +1742,37 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP => {
             let (x, y) = mouse_point(hwnd, lparam.0);
             let button = match message {
-                WM_LBUTTONDOWN | WM_LBUTTONUP => MouseButton::Left,
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => MouseButton::Left,
                 _ => MouseButton::Right,
             };
-            let pressed = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+            let pressed = matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN);
             let mut release_capture = false;
             with_window(hwnd, |window| {
+                // 左键按在滚动条上：窗口壳自己拖，应用既收不到按下也收不到点击。
+                if message == WM_LBUTTONDOWN
+                    && let Some(target) = window.scroll_target_at(x, y)
+                {
+                    let grab = target.grab(x, y);
+                    target.set_offset(target.offset_for(x, y, grab));
+                    window.pressed_region = None;
+                    window.scroll_drag = Some(ScrollDrag { target, grab });
+                    let _ = unsafe { SetCapture(hwnd) };
+                    window.redraw(hwnd);
+                    return;
+                }
+                if message == WM_LBUTTONUP
+                    && let Some(drag) = window.scroll_drag.take()
+                {
+                    // 松开时再按一次，保证停在最终指针位置而不是上一条移动消息。
+                    drag.target
+                        .set_offset(drag.target.offset_for(x, y, drag.grab));
+                    release_capture = true;
+                    window.redraw(hwnd);
+                    return;
+                }
                 if message == WM_LBUTTONUP
                     && let Some(drag) = window.slide_drag.take()
                 {
@@ -1682,6 +1959,11 @@ unsafe extern "system" fn wndproc(
                             window.pressed_region = hit;
                         }
                     }
+                } else if message == WM_LBUTTONDBLCLK {
+                    if let Some(name) = hit.as_ref() {
+                        window.push(hwnd, AppEvent::RegionDoubleClicked(name.clone()));
+                    }
+                    window.pressed_region = hit;
                 } else if message == WM_LBUTTONUP
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
@@ -1706,7 +1988,9 @@ unsafe extern "system" fn wndproc(
         WM_CAPTURECHANGED => {
             // 捕获被系统或别的窗口拿走时，拖拽不会再收到松开消息，直接结束。
             with_window(hwnd, |window| {
-                if window.slide_drag.take().is_some() {
+                let scroll = window.scroll_drag.take().is_some();
+                let slide = window.slide_drag.take().is_some();
+                if scroll || slide {
                     window.redraw(hwnd);
                 }
             });
@@ -1714,9 +1998,20 @@ unsafe extern "system" fn wndproc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32 / 120.0;
+            let (x, y) = wheel_point(hwnd, lparam.0);
+            let mut consumed = false;
             with_window(hwnd, |window| {
-                window.push(hwnd, AppEvent::MouseWheel { delta })
+                if let Some(target) = window.scroll_target_for_wheel(x, y) {
+                    target.set_offset(target.wheel_offset(delta));
+                    window.redraw(hwnd);
+                    consumed = true;
+                }
             });
+            if !consumed {
+                with_window(hwnd, |window| {
+                    window.push(hwnd, AppEvent::MouseWheel { delta })
+                });
+            }
             LRESULT(0)
         }
         WM_KEYDOWN | WM_KEYUP => {
@@ -1743,8 +2038,10 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_MOVE => {
-            // 编辑框宿主按客户区坐标摆位，窗口移动后要重画一帧把它们挪过去；
-            // 应用还能用 `RegionScreenRect` 重新摆放下拉列表这类辅助窗口。
+            // 编辑框宿主按客户区坐标摆位，窗口移动后要重画一帧把它们挪过去。
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             with_window(hwnd, |window| {
                 window.push(hwnd, AppEvent::Moved);
                 window.sync_mask(hwnd);
@@ -1845,11 +2142,18 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
-        WM_TEXT_SCROLL | WM_TEXT_WHEEL => {
+        WM_TEXT_SCROLL => {
             // 多行编辑框内部滚动了：重新取滚动范围并重画。
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
+            LRESULT(0)
+        }
+        WM_TEXT_WHEEL => {
+            // 编辑框宿主把滚轮转给窗口（文本区不在主窗口里），这里滚竖向文本。
+            let host = HWND(wparam.0 as *mut _);
+            let delta = lparam.0 as i32;
+            with_window(hwnd, |window| window.text_wheel(hwnd, host, delta));
             LRESULT(0)
         }
         WM_TRAY_ICON => {
@@ -2007,6 +2311,24 @@ fn mouse_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
     (
         (loword(lparam) - margin) as f32 / scale,
         (hiword(lparam) - margin) as f32 / scale,
+    )
+}
+
+/// 滚轮的 `lparam` 是**屏幕坐标**：先转客户区，再按 DPI / 阴影边换算成内容坐标。
+fn wheel_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
+    let mut point = POINT {
+        x: loword(lparam),
+        y: hiword(lparam),
+    };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut point);
+    }
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let scale = dpi as f32 / 96.0;
+    let margin = with_window_value(hwnd, |window| window.margin(hwnd)).unwrap_or(0);
+    (
+        (point.x - margin) as f32 / scale,
+        (point.y - margin) as f32 / scale,
     )
 }
 

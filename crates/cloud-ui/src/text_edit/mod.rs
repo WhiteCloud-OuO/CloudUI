@@ -1,13 +1,12 @@
 //! Windowless RichEdit 的宿主：每块 `text_edit` 一个**普通**弹出窗，里面不建 `EDIT` 控件，
 //! 而是通过 `Msftedit.dll!CreateTextServices` 拿 `ITextServices`，由我们自己的窗口过程把
-//! 绘制 / 键盘 / 鼠标 / 文本服务消息转给它。
+//! 绘制 / 键盘 / 鼠标 / IME 消息转给它。
 //!
-//! 这样文本编辑、选区、剪贴板、组合输入仍由 RichEdit 引擎负责，但窗口本身、背景、字体、文字绘制和
+//! 这样文本编辑、选区、剪贴板、IME 仍由 RichEdit 引擎负责，但窗口本身、背景、字体、文字绘制和
 //! 位置都由窗口壳控制；文字用宿主自己的 GDI 字体逐 run 绘制，不调用 `TxDraw`，避免 RichEdit
 //! 的 font binding 改写 `…` 等字符的字形。
 
-// 独立应用只走 `set_bounds` / `show` / `set_text` / `raise` 这些入口；
-// 多行、滚动、选区等更全的接口暂时可能没被调用。
+// 独立窗口与对话框用到多行、滚动、选区等更全的接口；这里允许暂时没被调用的项通过检查。
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
@@ -82,22 +81,28 @@ const CLASS_NAME: PCWSTR = w!("CloudIMETextHost");
 /// `WM_TIMER.wParam` 可能不一致，插入符会永远停在显示态。
 const CARET_TIMER_ID: usize = 0x4341_5245;
 
-/// 宿主窗 → 脚本窗口：编辑框文本变了，请重读并派发 `text_changed`。
+/// 拖选到编辑框边缘时自动横向滚动的计时器 ID；与插入符计时器错开。
+const DRAG_TIMER_ID: usize = 0x4452_4147;
+
+/// 自动滚动每次移动的像素数。
+const DRAG_SCROLL_STEP: i32 = 16;
+
+/// 宿主窗 → 应用窗口：编辑框文本变了，请重读并派发 `text_changed`。
 pub(crate) const WM_TEXT_CHANGED: u32 = WM_APP + 0x4A;
 
-/// 宿主窗 → 脚本窗口：编辑框按键按下（`lparam` 低 16 位 key、高 8 位 modifier）。
+/// 宿主窗 → 应用窗口：编辑框按键按下（`lparam` 低 16 位 key、高 8 位 modifier）。
 pub(crate) const WM_TEXT_KEY: u32 = WM_APP + 0x4B;
 
-/// 宿主窗 → 脚本窗口：编辑框获得 / 失去焦点（`lparam` 1 = focused）。
+/// 宿主窗 → 应用窗口：编辑框获得 / 失去焦点（`lparam` 1 = focused）。
 pub(crate) const WM_TEXT_FOCUS: u32 = WM_APP + 0x4C;
 
-/// 宿主 → 脚本窗口：多行编辑框的滚动位置 / 可见范围变了，请刷新内部滚动条。
+/// 宿主 → 应用窗口：多行编辑框的滚动位置 / 可见范围变了，请刷新内部滚动条。
 pub(crate) const WM_TEXT_SCROLL: u32 = WM_APP + 0x4D;
 
-/// 宿主 → 脚本窗口：多行编辑框收到滚轮（`lparam` 为带符号的 delta）。
+/// 宿主 → 应用窗口：多行编辑框收到滚轮（`lparam` 为带符号的 delta）。
 pub(crate) const WM_TEXT_WHEEL: u32 = WM_APP + 0x4E;
 
-/// 宿主 → 脚本窗口：编辑框三击完成（选区已改好）。
+/// 宿主 → 应用窗口：编辑框三击完成（选区已改好）。
 pub(crate) const WM_TEXT_TRIPLE_CLICK: u32 = WM_APP + 0x4F;
 
 /// 多行编辑框的滚动范围（像素）。
@@ -137,7 +142,7 @@ pub(crate) struct TextHostWindow {
     ellipsis_font: HGDIOBJ,
     brush: HBRUSH,
     highlight: Cell<HBRUSH>,
-    /// 与 `TextHost` 共享的选区背景色；脚本可在窗口打开后跟随主题更新。
+    /// 与 `TextHost` 共享的选区背景色；应用可在窗口打开后跟随主题更新。
     selection_background: Rc<Cell<COLORREF>>,
     caret_brush: HBRUSH,
     text_color: COLORREF,
@@ -146,14 +151,21 @@ pub(crate) struct TextHostWindow {
     caret_timer: Cell<usize>,
     /// 横向滚动量（像素，内容向左移）：单行文本超过编辑区时跟随光标。
     scroll_x: Cell<i32>,
-    /// 上次摆位（物理像素）；脚本窗口每帧重画时滚动条拖动只改内部状态，不能反复
+    /// 鼠标拖选的锚点（字符下标）。`EM_GETSEL` 只给正序区间，反向拖选时要知道哪端才是光标，
+    /// 横向滚动才会跟着鼠标往左走。
+    drag_anchor: Cell<Option<usize>>,
+    /// 按住左键拖选时最后一个鼠标客户区坐标（未加滚动量）；到边缘时自动滚动用。
+    drag_point: Cell<Option<(i32, i32)>>,
+    /// 自动滚动计时器的实际 ID（`SetTimer` 可能返回与请求值不同的 ID）。
+    drag_timer: Cell<usize>,
+    /// 上次摆位（物理像素）；窗口壳每帧重画时滚动条拖动只改内部状态，不能反复
     /// SetWindowPos 所有宿主窗，否则多个 RichEdit 会一起闪。
     bounds: Cell<Option<(i32, i32, i32, i32)>>,
     /// 上次显示 / 隐藏状态；同样避免每帧重复 ShowWindow。
     shown: Cell<bool>,
     /// 模态期间被暂时屏蔽输入（鼠标穿透、键盘焦点释放）；整块窗仍然可见。
     blocked: Cell<bool>,
-    /// 多行模式：文字由 RichEdit 自己排版 / 绘制（`TxDraw`），内部滚动条由脚本窗口画。
+    /// 多行模式：文字由 RichEdit 自己排版 / 绘制（`TxDraw`），内部滚动条由窗口壳画。
     multiline: bool,
     /// 密码输入：只影响显示，真实文本仍交给 API。
     passkey: bool,
@@ -163,7 +175,7 @@ pub(crate) struct TextHostWindow {
     last_click: Cell<Option<(Instant, i32, i32, u8)>>,
     /// 三击选行后吞掉随后的左键抬起，避免 RichEdit 从旧锚点继续扩展选区。
     suppress_mouse_up: Cell<bool>,
-    /// 宿主窗是否 topmost：脚本窗口是 topmost，独立应用跟随自己的窗口。
+    /// 宿主窗是否 topmost：窗口壳是 topmost，独立应用跟随自己的窗口。
     top_most: bool,
 }
 
@@ -316,6 +328,9 @@ impl TextHostWindow {
             caret_visible: Cell::new(false),
             caret_timer: Cell::new(0),
             scroll_x: Cell::new(0),
+            drag_anchor: Cell::new(None),
+            drag_point: Cell::new(None),
+            drag_timer: Cell::new(0),
             bounds: Cell::new(None),
             shown: Cell::new(false),
             blocked: Cell::new(false),
@@ -530,7 +545,7 @@ impl TextHostWindow {
         }
     }
 
-    /// 脚本主窗口也是 topmost；点击主窗口后它可能浮到旧宿主上面。
+    /// 主窗口也是 topmost；点击主窗口后它可能浮到旧宿主上面。
     /// 每次同步都把可见宿主重新提到 topmost 顶部，避免编辑框背景还在、文字被主窗口盖住。
     /// 独立应用的宿主跟随自己的窗口：窗口不置顶时也用 `HWND_TOP`，避免编辑框浮在别人上面。
     pub(crate) fn raise(&self) {
@@ -596,7 +611,7 @@ impl TextHostWindow {
         self.refresh();
     }
 
-    /// 改选区背景色（脚本跟随候选高亮色用）；同时重画当前选中文本。
+    /// 改选区背景色（跟随主题高亮色）；同时重画当前选中文本。
     pub(crate) fn set_selection_background(&self, color: COLORREF) {
         self.selection_background.set(color);
         let brush = unsafe { CreateSolidBrush(color) };
@@ -736,7 +751,7 @@ impl TextHostWindow {
         self.caret_visible.set(true);
     }
 
-    /// 宿主窗句柄（脚本窗口的自定义 `text_changed` 消息按它找回控件）。
+    /// 宿主窗句柄（窗口壳的自定义 `text_changed` 消息按它找回控件）。
     pub(crate) fn hwnd(&self) -> HWND {
         self.hwnd
     }
@@ -798,7 +813,7 @@ impl TextHostWindow {
                 &mut result,
             );
             // EM_SETSCROLLPOS 只改 RichEdit 的滚动位置，不保证立刻重画；
-            // 拖拽滚动条时脚本窗口已经重画了，但文字宿主还是旧内容，看起来「不跟手」。
+            // 拖拽滚动条时窗口壳已经重画了，但文字宿主还是旧内容，看起来「不跟手」。
             let _ = InvalidateRect(Some(self.hwnd), None, false);
             let _ = UpdateWindow(self.hwnd);
         }
@@ -827,7 +842,7 @@ impl TextHostWindow {
         }
     }
 
-    /// 通知脚本窗重读文本（`TxNotify(EN_CHANGE)` 与输入消息兜底共用）。
+    /// 通知窗口壳重读文本（`TxNotify(EN_CHANGE)` 与输入消息兜底共用）。
     fn notify_text_changed(&self) {
         unsafe {
             let _ = PostMessageW(
@@ -839,7 +854,7 @@ impl TextHostWindow {
         }
     }
 
-    /// 通知脚本窗有按键按下。
+    /// 通知窗口壳有按键按下。
     fn notify_key_pressed(&self, key: u32, modifier: u8) {
         let packed = ((modifier as isize) << 16) | key as isize;
         unsafe {
@@ -852,7 +867,7 @@ impl TextHostWindow {
         }
     }
 
-    /// 通知脚本窗编辑框获得 / 失去焦点。
+    /// 通知窗口壳编辑框获得 / 失去焦点。
     fn notify_focus(&self, focused: bool) {
         unsafe {
             let _ = PostMessageW(
@@ -864,7 +879,7 @@ impl TextHostWindow {
         }
     }
 
-    /// 当前完整文本（UTF-8；脚本侧 `text_changed` / `get_text` 用）。
+    /// 当前完整文本（UTF-8；应用侧 `text_changed` / `get_text` 用）。
     pub(crate) fn text_string(&self) -> String {
         String::from_utf16_lossy(&self.text())
     }
@@ -878,8 +893,9 @@ impl TextHostWindow {
         }
     }
 
-    /// 脚本 `set_text`：整份替换，光标放到末尾。
+    /// 整份替换文本，光标放到末尾。
     pub(crate) fn set_text(&self, text: &str) {
+        self.drag_anchor.set(None);
         let mut result = LRESULT(0);
         let value = HSTRING::from(text);
         unsafe {
@@ -905,6 +921,7 @@ impl TextHostWindow {
 
     /// 全选；`false` 时把选区收在末尾（取消选择，光标留在原处附近）。
     pub(crate) fn select_all(&self, select: bool) {
+        self.drag_anchor.set(None);
         let length = self.text().len();
         let mut result = LRESULT(0);
         unsafe {
@@ -1080,6 +1097,77 @@ impl TextHostWindow {
         LPARAM((y << 16) | x)
     }
 
+    /// 鼠标位置对应的字符下标（已加横向滚动量）；点在文本外时 RichEdit 会给最近的边界。
+    fn char_index_at(&self, lparam: LPARAM) -> Option<usize> {
+        let x = (lparam.0 & 0xFFFF) as i16 as i32 + self.scroll_x.get();
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        let mut point = POINT { x, y };
+        let index = self
+            .send(
+                EM_CHARFROMPOS,
+                WPARAM(0),
+                LPARAM(&mut point as *mut _ as isize),
+            )
+            .0;
+        (index >= 0).then_some(index as usize)
+    }
+
+    /// 拖选到编辑框边缘时横向滚动，并把鼠标位置重新送给 RichEdit 延长选区。
+    fn auto_scroll_drag(&self) {
+        // 多行 RichEdit 用自己的滚动条，`scroll_x` 只服务单行的自绘横向滚动。
+        if self.multiline {
+            return;
+        }
+        let Some((x, y)) = self.drag_point.get() else {
+            return;
+        };
+        if self.drag_anchor.get().is_none() {
+            return;
+        }
+        let mut client = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut client);
+        }
+        let view = client.right;
+        if view <= 0 {
+            return;
+        }
+        let scroll = self.scroll_x.get();
+        let next = if x < 0 {
+            (scroll - (DRAG_SCROLL_STEP - x)).max(0)
+        } else if x <= 6 && scroll > 0 {
+            (scroll - DRAG_SCROLL_STEP).max(0)
+        } else if x >= view {
+            let hdc = unsafe { GetDC(Some(self.hwnd)) };
+            if hdc.is_invalid() {
+                return;
+            }
+            let text = self.text();
+            let width = self.text_width(hdc, &text);
+            unsafe {
+                let _ = ReleaseDC(Some(self.hwnd), hdc);
+            }
+            if width <= view {
+                return;
+            }
+            let max = (width - view).max(0);
+            (scroll + DRAG_SCROLL_STEP + (x - view)).min(max)
+        } else {
+            return;
+        };
+        if next == scroll {
+            return;
+        }
+        self.scroll_x.set(next);
+        let px = (x + next).clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16 as isize;
+        let py = y.clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16 as isize;
+        // 重新按新滚动量送一次移动：RichEdit 会从锚点扩到新光标位置。
+        self.send(WM_MOUSEMOVE, WPARAM(1), LPARAM((py << 16) | px));
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
     /// 统计左键连续点击次数；使用系统双击间隔和双击矩形范围。
     fn next_click_count(&self, x: i32, y: i32) -> u8 {
         let interval = unsafe { GetDoubleClickTime() }.max(1) as u128;
@@ -1188,8 +1276,13 @@ impl TextHostWindow {
             self.scroll_x.set(0);
             return 0;
         }
-        let (_, end) = self.selection(text.len());
-        let caret = 2 + self.text_width(hdc, &text[..end]);
+        let (start, end) = self.selection(text.len());
+        let caret = match self.drag_anchor.get() {
+            // 反向拖选：锚点在右端，光标在左端，滚动要跟着光标往左。
+            Some(anchor) if anchor >= end && start != end => start,
+            _ => end,
+        };
+        let caret = 2 + self.text_width(hdc, &text[..caret]);
         let mut scroll = self.scroll_x.get();
         if caret - scroll > view {
             scroll = caret - view;
@@ -1254,6 +1347,7 @@ impl TextHostWindow {
             let text = self.display_text(&text);
             let scroll = self.ensure_visible(hdc, &text, client);
             let (start, end) = self.selection(text.len());
+            let (start, end) = (start.min(end), start.max(end));
             if start < end {
                 let first = 2 - scroll + self.text_width(hdc, &text[..start]);
                 let second = 2 - scroll + self.text_width(hdc, &text[..end]);
@@ -1520,7 +1614,7 @@ impl ITextHost_Impl for TextHost_Impl {
     }
 
     fn TxSetCursor(&self, _hcur: windows::Win32::UI::WindowsAndMessaging::HCURSOR, _ftext: BOOL) {
-        // RichEdit 会根据命中的是文字还是空白给 I 型 / 箭头；脚本编辑框一律保持
+        // RichEdit 会根据命中的是文字还是空白给 I 型 / 箭头；编辑框一律保持
         // 文本选择指针（和记事本一致），空白处也应该是 I 型。
         set_ibeam_cursor();
     }
@@ -1854,6 +1948,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return LRESULT(0);
     }
     if msg == WM_TIMER {
+        let drag = with_host(hwnd, |host| host.drag_timer.get()).unwrap_or(0);
+        if drag != 0 && wparam.0 == drag {
+            with_host(hwnd, |host| host.auto_scroll_drag());
+            return LRESULT(0);
+        }
         let ours = with_host(hwnd, |host| {
             host.caret_timer.get() != 0 && wparam.0 == host.caret_timer.get()
         })
@@ -1881,6 +1980,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if msg == WM_LBUTTONUP
         && with_host(hwnd, |host| host.suppress_mouse_up.replace(false)).unwrap_or(false)
     {
+        with_host(hwnd, |host| {
+            let timer = host.drag_timer.replace(0);
+            if timer != 0 {
+                unsafe {
+                    let _ = KillTimer(Some(host.hwnd), timer);
+                }
+            }
+            host.drag_point.set(None);
+        });
         return LRESULT(0);
     }
     if msg == WM_LBUTTONDOWN {
@@ -1893,6 +2001,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if msg == WM_MOUSEMOVE && (wparam.0 as u32 & 0x0001) == 0 {
         return LRESULT(0);
     }
+    let raw_lparam = lparam;
+    if msg == WM_MOUSEMOVE {
+        with_host(hwnd, |host| {
+            host.drag_point.set(Some((
+                (raw_lparam.0 & 0xFFFF) as i16 as i32,
+                ((raw_lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            )));
+        });
+    }
+    if msg == WM_LBUTTONUP {
+        with_host(hwnd, |host| {
+            let timer = host.drag_timer.replace(0);
+            if timer != 0 {
+                unsafe {
+                    let _ = KillTimer(Some(host.hwnd), timer);
+                }
+            }
+            host.drag_point.set(None);
+        });
+    }
     if msg == WM_SETFOCUS {
         with_host(hwnd, |host| {
             host.activate();
@@ -1902,6 +2030,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == WM_KILLFOCUS {
         with_host(hwnd, |host| {
+            let timer = host.drag_timer.replace(0);
+            if timer != 0 {
+                unsafe {
+                    let _ = KillTimer(Some(host.hwnd), timer);
+                }
+            }
+            host.drag_anchor.set(None);
+            host.drag_point.set(None);
             host.deactivate();
             host.notify_focus(false);
         });
@@ -1915,6 +2051,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     } else {
         lparam
     };
+    if msg == WM_LBUTTONDOWN {
+        with_host(hwnd, |host| {
+            host.drag_anchor.set(host.char_index_at(lparam));
+            host.drag_point.set(Some((
+                (raw_lparam.0 & 0xFFFF) as i16 as i32,
+                ((raw_lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            )));
+            unsafe {
+                let timer = SetTimer(Some(host.hwnd), DRAG_TIMER_ID, 20, None);
+                host.drag_timer.set(timer);
+            }
+        });
+    }
+    if matches!(msg, WM_KEYDOWN | WM_CHAR | WM_MOUSEWHEEL) {
+        with_host(hwnd, |host| host.drag_anchor.set(None));
+    }
     if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
         let x = (lparam.0 & 0xFFFF) as i16 as i32;
         let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
