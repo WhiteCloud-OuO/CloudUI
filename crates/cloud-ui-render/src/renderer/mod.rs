@@ -35,7 +35,8 @@ use crate::text::{TextPainter, TextSize, TextStyle};
 use crate::theme::{FontSpec, Theme};
 
 pub use key_map::{
-    KeyCap, KeyMapLayout, draw_key_map, key_map_cell, key_map_pixel_size, key_map_size,
+    KeyCap, KeyMapLayout, draw_key_map, key_map_cell, key_map_cell_for_layout, key_map_pixel_size,
+    key_map_size,
 };
 pub use rendered::{Rendered, RenderedDocument};
 pub use status::{RenderedStatus, StatusCell};
@@ -52,8 +53,8 @@ const INDEX_GAP: f32 = 3.0;
 /// 横排时高亮底色在候选两侧多出的宽度（点）。
 const HIGHLIGHT_INSET: f32 = 5.0;
 
-/// 候选右侧来源角标与候选格右边缘之间的间距（点）。竖排（角标在自己的列里）用它；
-/// 横排改用 [`HORIZONTAL_BADGE_GAP_EMS`] 个候选字宽。
+/// 来源角标与相邻内容的间距（点）：竖排是角标与格右边缘的距离，横排是角标与候选词
+/// （有辅助码时是辅助码）的距离。横排必须小于项间距，否则角标会看着挂到下一项上。
 const BADGE_GAP: f32 = 4.0;
 
 /// 量「一个候选字有多宽」用的样字：一个汉字 ≈ 一个 em。
@@ -66,9 +67,6 @@ const BADGE_CHAR: &str = "造";
 /// 括号自己不带下划线（只有已经敲上的那几位带）。
 const AUXILIARY_OPEN: &str = "[";
 const AUXILIARY_CLOSE: &str = "]";
-
-/// 横排里候选词与来源角标之间的最小间隔（字宽数）。
-const HORIZONTAL_BADGE_GAP_EMS: f32 = 2.0;
 
 /// 横排展开成网格时每格最小宽度里的候选字宽数（另加角标宽度）。
 const HORIZONTAL_CELL_MIN_EMS: f32 = 6.0;
@@ -364,6 +362,7 @@ impl Renderer {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
         };
         let highlight_index = highlight_element_index(&document, theme);
@@ -748,12 +747,6 @@ impl Renderer {
         self.measure(SINGLE_CHAR, &m.text_style()).width
     }
 
-    /// 横排里候选词与来源角标之间的**最小**间隔：两个候选字宽（比原来的 4pt 宽得多，角标不贴词）。
-    /// 竖排的角标在自己的列里，仍用 [`BADGE_GAP`]。
-    pub(super) fn horizontal_badge_gap(&self, m: &Metrics) -> f32 {
-        HORIZONTAL_BADGE_GAP_EMS * self.char_width(m)
-    }
-
     /// 横排展开成网格时每格的**最小**宽度：6 个候选字 + 角标宽度（角标不能把候选词挤没）。
     pub(super) fn horizontal_min_cell_width(&self, m: &Metrics, badge_width: f32) -> f32 {
         HORIZONTAL_CELL_MIN_EMS * self.char_width(m) + badge_width
@@ -765,7 +758,7 @@ impl Renderer {
     }
 
     /// 把来源角标画在 `left` 处（调用方定它在哪：竖排是「格右边缘往里让 `BADGE_GAP`」，
-    /// 横排是「候选文字右边再加 2 个字宽」），与序号一样垂直居中。
+    /// 横排是「候选词 / 辅助码右边再加 `BADGE_GAP`」），与序号一样垂直居中。
     pub(super) fn draw_badge(
         &self,
         render: &mut impl ControlRender,
@@ -1354,7 +1347,7 @@ fn draw_list_box(
     };
     let edge = list.edge_width.max(0.0);
     let gap = list.content_gap.max(0.0);
-    let scrollbar = list.scrollbar_visible();
+    let (vertical, horizontal) = list.scrollbars();
     if let Some(fill) = list.fill {
         layer.round_rect(
             edge + gap,
@@ -1368,16 +1361,34 @@ fn draw_list_box(
     let content_x = edge + gap;
     let content_y = edge + gap;
     let content_width =
-        (list.width * scale - (edge + gap) * 2.0 - if scrollbar { 12.0 * scale } else { 0.0 })
+        (list.width * scale - (edge + gap) * 2.0 - if vertical { 12.0 * scale } else { 0.0 })
             .ceil()
             .max(1.0) as u32;
-    let content_height = (list.height * scale - (edge + gap) * 2.0).ceil().max(1.0) as u32;
+    let content_height =
+        (list.height * scale - (edge + gap) * 2.0 - if horizontal { 12.0 * scale } else { 0.0 })
+            .ceil()
+            .max(1.0) as u32;
     if let Ok(mut content) = Render::new(content_width, content_height, render.text_handle()) {
-        let available = list.content_width(scrollbar);
+        let available = list.content_width(vertical);
+        let h_offset = list.clamp_h_scroll();
         for row in &list.rows {
             let Some(row_y) = list.row_view_top(row) else {
                 continue;
             };
+            let selected = list.selected_index == row.index as i32;
+            let hovered = list.hovered_index == Some(row.index as i32);
+            // 行底色固定在可视区域：横向滚动只移动文字，左右圆角始终完整。
+            if let Some(background) = row.active_background(selected, hovered) {
+                let element = Element::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: available,
+                    height: row.height,
+                    radius: background.radius,
+                    color: background.color,
+                };
+                let _ = draw_element(&mut content, &element, &local, 0.0, (0.0, row_y));
+            }
             let row_width = if row.width > 0.0 {
                 row.width
             } else {
@@ -1387,11 +1398,8 @@ fn draw_list_box(
                 crate::control::ListBoxAlign::Left => 0.0,
                 crate::control::ListBoxAlign::Center => (available - row_width).max(0.0) * 0.5,
                 crate::control::ListBoxAlign::Right => (available - row_width).max(0.0),
-            };
-            let elements = row.active_elements(
-                list.selected_index == row.index as i32,
-                list.hovered_index == Some(row.index as i32),
-            );
+            } - h_offset;
+            let elements = row.active_elements(selected, hovered);
             for element in elements {
                 let _ = draw_element(&mut content, element, &local, 0.0, (row_x, row_y));
             }
@@ -1402,7 +1410,7 @@ fn draw_list_box(
             &content.into_pixmap(),
         );
     }
-    if scrollbar {
+    if vertical {
         let (tx, ty, tw, th) = list.track_rect();
         layer.round_rect(
             tx * scale,
@@ -1420,6 +1428,28 @@ fn draw_list_box(
                 tw * scale,
                 th * scale,
                 tw * scale * 0.5,
+                Color::rgb(0x88, 0x88, 0x88),
+            );
+        }
+    }
+    if horizontal {
+        let (tx, ty, tw, th) = list.h_track_rect();
+        layer.round_rect(
+            tx * scale,
+            ty * scale,
+            tw * scale,
+            th * scale,
+            th * scale * 0.5,
+            Color::rgb(0xC8, 0xC8, 0xC8),
+        );
+        let (tx, ty, tw, th) = list.h_thumb_rect();
+        if tw > 0.0 {
+            layer.round_rect(
+                tx * scale,
+                ty * scale,
+                tw * scale,
+                th * scale,
+                th * scale * 0.5,
                 Color::rgb(0x88, 0x88, 0x88),
             );
         }
@@ -1954,6 +1984,168 @@ mod tests {
         assert_eq!(differing, 0, "页面树候选路径应与横排直接绘制一致");
     }
 
+    /// 横排有拼音行、没有译文时，页码要排在候选行**下面**；同时角标要紧挨自己的候选。
+    #[test]
+    fn horizontal_footer_stays_below_and_badge_stays_with_its_candidate() {
+        use crate::frame::CandidateView;
+
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let mut frame = Frame {
+            preedit: Some(Preedit::plain("jie'tu", 6)),
+            rows: vec![
+                Row {
+                    index: "1".to_owned(),
+                    text: "截图".to_owned(),
+                    annotation: Vec::new(),
+                    badge: None,
+                    auxiliary: None,
+                },
+                Row {
+                    index: "2".to_owned(),
+                    text: "册".to_owned(),
+                    annotation: Vec::new(),
+                    badge: Some("造".to_owned()),
+                    auxiliary: Some(Auxiliary::split("RS", "R")),
+                },
+            ],
+            highlighted: Some(0),
+            footer: Some("1/30".to_owned()),
+            ..Frame::default()
+        };
+        let theme = Theme::new();
+        let direct = renderer
+            .render_direct(&frame, Layout::Horizontal, &theme, 1.0, None)
+            .unwrap();
+        let page_tree = renderer
+            .render_candidate_view(
+                &CandidateView::from(&frame),
+                Layout::Horizontal,
+                &theme,
+                1.0,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            (direct.content_width, direct.content_height),
+            (page_tree.content_width, page_tree.content_height)
+        );
+        assert_eq!(
+            direct
+                .pixmap
+                .pixels()
+                .iter()
+                .zip(page_tree.pixmap.pixels())
+                .filter(|(a, b)| a != b)
+                .count(),
+            0,
+            "拼音行 + 页码的横排应与直接绘制一致（页码不能压到候选行）"
+        );
+
+        // 角标只占 BADGE_GAP + 角标宽；间隔必须比项间距窄，才不会看起来挂到下一项。
+        let metrics = super::Metrics {
+            theme: &theme,
+            scale: 1.0,
+        };
+        let badge = renderer.badge_width(Some("造"), &metrics);
+        frame.rows[1].badge = None;
+        let no_badge = renderer
+            .render_candidate_view(
+                &CandidateView::from(&frame),
+                Layout::Horizontal,
+                &theme,
+                1.0,
+                None,
+            )
+            .unwrap();
+        let gap =
+            page_tree.highlight_rects[1].width() - no_badge.highlight_rects[1].width() - badge;
+        assert!(
+            (gap - super::BADGE_GAP).abs() <= 0.5,
+            "横排角标与自己的候选之间应留 BADGE_GAP，实际 {gap}"
+        );
+        assert!(
+            super::BADGE_GAP < theme.column_gap,
+            "横排角标间距必须小于项间距"
+        );
+    }
+
+    /// 横排紧凑：没有额外内容时少掉「Tip + 页码」那一行；有额外内容时只留额外内容那一行。
+    #[test]
+    fn compact_horizontal_drops_the_tip_line() {
+        use crate::frame::CandidateView;
+
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let mut frame = Frame {
+            preedit: Some(Preedit::plain("nihao", 5)),
+            rows: (0..3)
+                .map(|index| Row {
+                    index: (index + 1).to_string(),
+                    text: format!("候选{index}"),
+                    annotation: Vec::new(),
+                    badge: None,
+                    auxiliary: None,
+                })
+                .collect(),
+            highlighted: Some(0),
+            footer: Some("1/2".to_owned()),
+            tip: Some(vec![TipSegment::new(
+                "int. hello",
+                Tone::TranslateFresh,
+                false,
+            )]),
+            ..Frame::default()
+        };
+        let theme = Theme::new();
+        let normal = renderer
+            .render_candidate_view(
+                &CandidateView::from(&frame),
+                Layout::Horizontal,
+                &theme,
+                1.0,
+                None,
+            )
+            .unwrap();
+        let mut view = CandidateView::from(&frame);
+        view.compact_horizontal = true;
+        let compact = renderer
+            .render_candidate_view(&view, Layout::Horizontal, &theme, 1.0, None)
+            .unwrap();
+        assert!(
+            compact.content_height < normal.content_height,
+            "紧凑横排应少一行：normal={} compact={}",
+            normal.content_height,
+            compact.content_height
+        );
+
+        frame.online = Some(vec![TipSegment::new("online", Tone::Online, false)]);
+        let normal_online = renderer
+            .render_candidate_view(
+                &CandidateView::from(&frame),
+                Layout::Horizontal,
+                &theme,
+                1.0,
+                None,
+            )
+            .unwrap();
+        let mut view = CandidateView::from(&frame);
+        view.compact_horizontal = true;
+        let compact_online = renderer
+            .render_candidate_view(&view, Layout::Horizontal, &theme, 1.0, None)
+            .unwrap();
+        assert!(
+            compact_online.content_height > compact.content_height
+                && compact_online.content_height < normal_online.content_height,
+            "有额外内容时紧凑版只多额外内容那一行：compact={} compact+online={} normal+online={}",
+            compact.content_height,
+            compact_online.content_height,
+            normal_online.content_height
+        );
+    }
+
     #[test]
     fn the_page_tree_candidate_matches_the_matrix_render() {
         use crate::frame::CandidateView;
@@ -2350,6 +2542,7 @@ mod tests {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
             elements: vec![
                 Element::Rect {
@@ -2426,6 +2619,7 @@ mod tests {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
             elements: vec![
                 Element::Panel(Panel {
@@ -2532,6 +2726,7 @@ mod tests {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
         };
         let rendered = renderer
@@ -2592,6 +2787,7 @@ mod tests {
                 regions: Vec::new(),
                 control_names: Vec::new(),
                 instances: Default::default(),
+                scroll_targets: Vec::new(),
                 animating: false,
                 elements: vec![Element::FlatSvgButton(button(state))],
             };
@@ -2680,6 +2876,9 @@ mod tests {
                         radius: 0.0,
                         color: Color::rgb(255, 0, 0),
                     }],
+                    background: None,
+                    selected_background: None,
+                    hovered_background: None,
                 },
                 ListBoxRow {
                     index: 1,
@@ -2691,10 +2890,15 @@ mod tests {
                     selected_elements: Vec::new(),
                     hovered_elements: Vec::new(),
                     elements: Vec::new(),
+                    background: None,
+                    selected_background: None,
+                    hovered_background: None,
                 },
             ],
             row_count: 2,
             scroll_offset: 0.0,
+            content_width: 0.0,
+            h_scroll_offset: 0.0,
             content_height: 80.0,
             allow_select: false,
             selected_index: -2,
@@ -2708,6 +2912,7 @@ mod tests {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
             elements: vec![Element::ListBox(list)],
         };
@@ -2772,6 +2977,7 @@ mod tests {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
             elements: vec![Element::FlatSvgButton(button)],
         };
@@ -2824,6 +3030,7 @@ mod tests {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
             elements: vec![Element::Rect {
                 x: -10.0,

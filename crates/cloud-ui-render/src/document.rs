@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -17,8 +18,8 @@ use tiny_skia::{PathBuilder, Pixmap};
 
 use crate::color::Color;
 use crate::control::{
-    FlatSvgButton, Label, LabelRun, Panel, ScrollBar, StaticImage, StaticShape, TextBlock, TextBox,
-    TextEdit,
+    FlatSvgButton, Label, LabelRun, Panel, ScrollAxis, ScrollBar, StaticImage, StaticShape,
+    TextBlock, TextBox, TextEdit,
 };
 
 /// 一个静态文本控件的新内容：`label` 要带每段颜色的 runs，`text_block` 是整段文字。
@@ -49,6 +50,12 @@ pub struct Document {
     /// 子页面实例元数据：控件名 → 它属于哪个实例；普通控件没有条目。
     pub instances: HashMap<String, InstanceInfo>,
 
+    /// 可拖拽的滚动条：几何 + 写回偏移的共享句柄。
+    ///
+    /// 窗口壳（`cloud_ui::app`）按下 / 拖动 / 滚轮时直接写句柄并重绘，
+    /// 应用下一帧从 `ListBoxState` / `TextListState` 里读到的就是新偏移。
+    pub scroll_targets: Vec<ScrollTarget>,
+
     /// 这一帧之后还有动画没结束；窗口壳据此在 16ms 后安排下一帧。
     pub animating: bool,
 }
@@ -71,7 +78,7 @@ pub struct InstanceInfo {
     /// 实例内控件原名，例如 `title`。
     pub local_name: String,
 
-    /// 子页面脚本的绝对路径（`Scripts/shared/...`）；没有为 `None`。
+    /// 子页面脚本的绝对路径（`Scripts/<脚本>/shared/...`）；没有为 `None`。
     pub script: Option<String>,
 }
 
@@ -415,6 +422,7 @@ impl Document {
             regions: Vec::new(),
             control_names: Vec::new(),
             instances: HashMap::new(),
+            scroll_targets: Vec::new(),
             animating: false,
         }
     }
@@ -788,6 +796,140 @@ pub enum WindowGlyph {
     Minimize,
     Maximize,
     Restore,
+}
+
+/// 滚动偏移的共享句柄：视图层写进 `ListBoxState` / `TextListState`，
+/// 文档带着同一份句柄交给窗口壳，壳拖动滚动条 / 滚轮时直接改它。
+///
+/// `Document` 会从脚本工人线程交给 UI 线程，所以句柄用 `Arc<AtomicU32>`（存 f32 位模式）
+/// 而不是 `Rc<Cell>`；读写都是宽松顺序，只需要共享数值，不需要同步先后。
+#[derive(Clone, Debug, Default)]
+pub struct ScrollHandle {
+    value: Arc<AtomicU32>,
+}
+
+impl ScrollHandle {
+    /// 从初始偏移建一个句柄。
+    pub fn new(value: f32) -> Self {
+        Self {
+            value: Arc::new(AtomicU32::new(value.to_bits())),
+        }
+    }
+
+    /// 当前偏移（点）。
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.value.load(Ordering::Relaxed))
+    }
+
+    /// 写入偏移；夹取范围由调用方按内容高度决定。
+    pub fn set(&self, value: f32) {
+        self.value.store(value.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// 文档里一条可以拖动 / 滚动的滚动条。
+///
+/// 坐标都是**文档坐标**（点），由视图层在 `View::build` 时按列表盒的实际位置算好；
+/// 窗口壳只做命中与换算，不知道控件是怎么搭出来的。
+#[derive(Clone, Debug)]
+pub struct ScrollTarget {
+    /// 列表盒的 `region_name`（同一份内容里唯一）。
+    pub name: String,
+
+    /// 这条滚动条的方向。
+    pub axis: ScrollAxis,
+
+    /// 整个列表盒的矩形（文档坐标）。
+    pub area: (f32, f32, f32, f32),
+
+    /// 轨道矩形（文档坐标）。
+    pub track: (f32, f32, f32, f32),
+
+    /// 滑块矩形（文档坐标）。
+    pub thumb: (f32, f32, f32, f32),
+
+    /// 最大滚动量（点）。
+    pub max: f32,
+
+    /// 滚轮一格滚多远（点）。
+    pub step: f32,
+
+    /// 写回偏移的共享句柄。
+    pub handle: ScrollHandle,
+}
+
+impl ScrollTarget {
+    /// 指针是否落在这个列表盒里。
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        inside_rect(self.area, x, y)
+    }
+
+    /// 指针是否落在轨道上（滑块或空白都算）。
+    pub fn hits_track(&self, x: f32, y: f32) -> bool {
+        inside_rect(self.track, x, y)
+    }
+
+    /// 按下时抓住的位置：点在滑块上按实际位置，点在轨道空白上按滑块中心，
+    /// 这样滑块会跳到指针下而不是整条跳到底。
+    pub fn grab(&self, x: f32, y: f32) -> f32 {
+        let (thumb_start, _thumb_anchor, pointer) =
+            axis_parts(self.axis, self.thumb, self.track, x, y);
+        if inside_rect(self.thumb, x, y) {
+            pointer - thumb_start
+        } else {
+            thumb_length(self.axis, self.thumb) * 0.5
+        }
+    }
+
+    /// 指针在 `(x, y)`、抓住位置为 `grab` 时对应的滚动偏移；夹在 `0..=max`。
+    pub fn offset_for(&self, x: f32, y: f32, grab: f32) -> f32 {
+        let (track_start, _thumb_start, pointer) =
+            axis_parts(self.axis, self.thumb, self.track, x, y);
+        let travel =
+            (track_length(self.axis, self.track) - thumb_length(self.axis, self.thumb)).max(0.0);
+        if travel <= 0.0 {
+            return 0.0;
+        }
+        let ratio = ((pointer - grab - track_start) / travel).clamp(0.0, 1.0);
+        ratio * self.max
+    }
+
+    /// 滚轮一格后的偏移：`delta` 正数是向上滚（偏移减小）。
+    pub fn scroll_by(&self, delta: f32) -> f32 {
+        (self.handle.get() - delta * self.step).clamp(0.0, self.max)
+    }
+}
+
+fn inside_rect(rect: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
+    x >= rect.0 && x <= rect.0 + rect.2 && y >= rect.1 && y <= rect.1 + rect.3
+}
+
+fn track_length(axis: ScrollAxis, track: (f32, f32, f32, f32)) -> f32 {
+    match axis {
+        ScrollAxis::Vertical => track.3,
+        ScrollAxis::Horizontal => track.2,
+    }
+}
+
+fn thumb_length(axis: ScrollAxis, thumb: (f32, f32, f32, f32)) -> f32 {
+    match axis {
+        ScrollAxis::Vertical => thumb.3,
+        ScrollAxis::Horizontal => thumb.2,
+    }
+}
+
+/// 取 `(轨道起点, 滑块起点, 指针位置)`；方向不同只看一个轴。
+fn axis_parts(
+    axis: ScrollAxis,
+    thumb: (f32, f32, f32, f32),
+    track: (f32, f32, f32, f32),
+    x: f32,
+    y: f32,
+) -> (f32, f32, f32) {
+    match axis {
+        ScrollAxis::Vertical => (track.1, thumb.1, y),
+        ScrollAxis::Horizontal => (track.0, thumb.0, x),
+    }
 }
 
 /// 一类元素（坐标 / 尺寸都是**点**）。
@@ -1477,6 +1619,7 @@ impl std::fmt::Debug for Document {
             .field("regions", &self.regions.len())
             .field("control_names", &self.control_names.len())
             .field("instances", &self.instances.len())
+            .field("scroll_targets", &self.scroll_targets.len())
             .finish()
     }
 }
@@ -1484,6 +1627,49 @@ impl std::fmt::Debug for Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 滚动目标能把指针位置换算成偏移，抓住滑块与点轨道空白的语义不同。
+    #[test]
+    fn scroll_target_maps_pointer_to_offset() {
+        let handle = ScrollHandle::new(0.0);
+        let target = ScrollTarget {
+            name: "log".to_owned(),
+            axis: ScrollAxis::Vertical,
+            area: (10.0, 20.0, 100.0, 60.0),
+            track: (84.0, 24.0, 8.0, 52.0),
+            thumb: (84.0, 24.0, 8.0, 13.0),
+            max: 340.0,
+            step: 26.0,
+            handle: handle.clone(),
+        };
+
+        assert!(target.contains(50.0, 50.0));
+        assert!(!target.contains(5.0, 50.0));
+        assert!(target.hits_track(88.0, 70.0));
+        assert!(!target.hits_track(50.0, 50.0), "内容区不算轨道");
+
+        // 按在滑块上，抓住的是滑块里的相对位置。
+        assert!((target.grab(88.0, 28.0) - 4.0).abs() < 0.01);
+        // 按在轨道空白上，滑块中心对到指针。
+        assert!((target.grab(88.0, 70.0) - 6.5).abs() < 0.01);
+
+        let grab = target.grab(88.0, 50.0);
+        let offset = target.offset_for(88.0, 50.0, grab);
+        assert!((offset - 170.0).abs() < 1.0, "{offset}");
+        assert!(
+            (target.offset_for(88.0, f32::MAX, grab) - target.max).abs() < 0.01,
+            "超出轨道夹到最大偏移"
+        );
+
+        // 滚轮一格：向上滚偏移减小，向下滚增大，都夹在范围里。
+        handle.set(100.0);
+        assert!((target.scroll_by(1.0) - 74.0).abs() < 0.01);
+        assert!((target.scroll_by(-1.0) - 126.0).abs() < 0.01);
+        handle.set(0.0);
+        assert_eq!(target.scroll_by(1.0), 0.0);
+        handle.set(target.max);
+        assert!((target.scroll_by(-1.0) - target.max).abs() < 0.01);
+    }
 
     /// 圆角矩形：四个角切掉的那块不算命中，边与中间算。
     #[test]
@@ -1676,6 +1862,7 @@ mod tests {
                 },
             ],
             instances: Default::default(),
+            scroll_targets: Vec::new(),
             animating: false,
         };
         assert!(document.update_static_content(
