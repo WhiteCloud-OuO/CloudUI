@@ -192,6 +192,16 @@ pub trait Application {
 [`ui-layout.md`](ui-layout.md)；单选 / 复选 / 开关 / 滑轨 / 下拉按钮与下拉式列表见
 [`view-controls.md`](view-controls.md)。
 
+### 8.1 下拉选择（ComboBox）
+
+`view::ComboBox` = `drop_down_button` + 一个辅助列表窗口（内置 `text_list`）：
+
+- 状态：`items`、`selected`、`expanded`，滚动句柄跨展开保留；
+- `combo.handle(ctx, event)` 处理按钮展开 / 收起、主窗口 `Moved` 跟随、焦点回来时取回选择；
+- `combo.view(&mut view)` 画按钮（显示选中项 / placeholder）；
+- 选中后 `combo.take_changed()` 返回一次新下标；
+- 列表窗口是 `Context::open_window` 的普通独立窗口，点行 / Esc / 点回主窗口都会收起。
+
 ### 8.1 界面文件（JSON）与 Rust 逻辑分离
 
 界面可以写在 JSON 里，Rust 只保留状态与事件：`AppLayout::load` 读文件，`AppLayout::window()`
