@@ -19,6 +19,9 @@
 //! [`AppLayout`] 持有；应用在 `Application::update` 里每帧调用 [`AppLayout::sync`]，对每个事件调用
 //! [`AppLayout::handle`]，再用 [`AppLayout::take_events`] 取走 [`LayoutEvent`]。
 //!
+//! ComboBox / CalendarBox 的辅助窗口（列表 / 日历面板）布局是控件内置的：JSON 只声明按钮、
+//! 选项 / 日期与必要尺寸，不描述弹窗布局，应用也不需要再手搭一份弹窗 `View`。
+//!
 //! 文本字段支持 `{{path.to.value}}` 数据绑定，值来自每帧传入的 `serde_json::Value`；
 //! 缺失字段记一条警告并按空串处理。
 

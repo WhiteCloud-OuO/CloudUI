@@ -179,6 +179,10 @@ pub struct DropDownButtonStyle {
 下拉式列表不是 `View` 里的单个 widget，而是 **`drop_down_button` + 一个独立列表窗口** 组成的
 复合控件。框架不提供资产模板，复用方按本节自己搭。
 
+> 通过 `view::ComboBox` 或 `AppLayout` 的 `combo_box` 节点使用时，列表窗口的布局由控件内置，
+> 页面 JSON 只需要声明按钮、选项与尺寸，不需要也不应该再定义一份弹窗布局。本节描述的是控件
+> 内部组成，供排障或自建变体参考。
+
 ### 7.1 组成
 
 - **按钮**：`View::drop_down_button(name, style)`；应用自己保存 `text` 与 `expanded`。
@@ -270,6 +274,9 @@ pub struct DropDownButtonStyle {
 `view::CalendarBox` 与下拉式列表同源：`drop_down_button`（强制 `editable = false`）+
 一个 `no_activate` 辅助窗口。窗口内容是一块自绘面板，完整绘制与交互在
 [`app-host.md`](app-host.md) 的「8.2 日期选择」里描述。要点：
+
+> 通过 `AppLayout` 的 `calendar_box` 节点使用时，日历辅助窗口的布局与尺寸由控件内置，
+> 页面 JSON 不描述弹窗布局。下面列的是控件实现要点。
 
 - 状态：`selected` / `expanded` / `enabled` / `placeholder`；`sync()` + `handle(ctx, event)`，
   `take_changed()` 返回一次新日期；

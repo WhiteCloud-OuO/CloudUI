@@ -278,6 +278,8 @@ fn update(&mut self, ctx: &mut Context) {
 - 需要读当前值时用 `list_selected(name)` / `combo_selected(name)` / `combo_text(name)` /
   `calendar_selected(name)`；
 - `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开；
+- **辅助窗口是控件内置布局**：`combo_box` / `calendar_box` 的 JSON 只声明按钮、选项 / 日期与
+  必要尺寸，不写第二份弹窗布局；应用也不需要在 Rust 里再搭一个弹窗 `View`；
 - 多个下拉式辅助窗口互斥由 `AppLayout::handle` 处理，不需要应用自己关另一个。
 
 `Application::view` 仍然只准备数据和调用 `build`：

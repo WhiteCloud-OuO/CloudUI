@@ -176,6 +176,8 @@ pub trait Application {
 - 控件：`label`、`text_block`（多行；`auto_text_wrapping` 按控件宽度折行，`max_lines` / `ellipsis`
   限制行数与省略号）、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、
   `drop_down_button`、`self_drawing_panel`（自绘面板）、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
+- `ComboBox` / `CalendarBox` 的辅助窗口（列表 / 日历）布局由控件内置；应用页面（包括 `AppLayout`
+  的 JSON）只声明控件本身，不需要也不应该再定义一份弹窗布局；
 - 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `table`
   （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
 - `scrollable_page` 的子内容放在**客户区**（Client Area）里：客户区从控件矩形四边内缩
