@@ -1,0 +1,157 @@
+//! P0 控件窗口后端：状态、事件与自绘画布；界面在 `p0.json`。
+
+use cloud_ui::{
+    AppEvent, AppLayout, Application, Context, LayoutError, LayoutEvent, Rect,
+    SelfDrawingPanelStyle, SelfDrawingPanelText, Theme, View, WindowOptions,
+};
+use cloud_ui_render::Document;
+use serde_json::json;
+
+pub(crate) struct P0Demo {
+    layout: AppLayout,
+    numeric: String,
+    combo_status: String,
+    calendar_status: String,
+    canvas_clicks: u32,
+    pointer: Option<(f32, f32)>,
+}
+
+impl P0Demo {
+    pub(crate) fn new() -> Result<Self, LayoutError> {
+        let mut layout = AppLayout::parse(include_str!("p0.json"))?;
+        // 自绘面板是规则允许的 Rust / 画布级例外：JSON 只留位置，绘制由后端注册。
+        layout.register_custom("p0-canvas", |view, theme, _data, name| {
+            let theme = *theme;
+            let canvas = view.self_drawing_panel(
+                name,
+                SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
+                move |panel| {
+                    let height = panel.height();
+                    panel.rect(
+                        Rect::new(8.0, 8.0, 4.0, (height - 16.0).max(1.0)),
+                        2.0,
+                        theme.accent,
+                    );
+                    panel.text_centered(
+                        "自绘面板 · 点我",
+                        Rect::new(0.0, 0.0, panel.width(), height),
+                        SelfDrawingPanelText::new(theme.font_size, theme.text),
+                    );
+                    panel.region(
+                        "p0-canvas/click",
+                        Rect::new(0.0, 0.0, panel.width(), height),
+                    );
+                },
+            );
+            view.set_width_percent(canvas, 1.0);
+            view.set_height(canvas, 72.0);
+            canvas
+        });
+        Ok(Self {
+            layout,
+            numeric: "42".to_owned(),
+            combo_status: "未选择".to_owned(),
+            calendar_status: "2026-11-15".to_owned(),
+            canvas_clicks: 0,
+            pointer: None,
+        })
+    }
+
+    /// P0 窗口的窗口选项；布局文件管标题 / 尺寸 / 边框，最小尺寸归后端。
+    pub(crate) fn window_options(&self) -> WindowOptions {
+        let mut options = self.layout.window();
+        options.min_size = Some((560.0, 480.0));
+        options
+    }
+}
+
+impl Application for P0Demo {
+    fn update(&mut self, ctx: &mut Context) {
+        self.layout.sync(ctx);
+        for event in ctx.events() {
+            self.layout.handle(ctx, event);
+            match event {
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::TextChanged { name, text } if name == "p0-number" => {
+                    self.numeric = text.clone();
+                }
+                AppEvent::RegionClicked(name) if name == "p0-canvas/click" => {
+                    self.canvas_clicks += 1;
+                }
+                AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
+                    if *vk == 0x1B && !self.layout.popup_open() =>
+                {
+                    ctx.close()
+                }
+                _ => {}
+            }
+        }
+        for event in self.layout.take_events() {
+            match event {
+                LayoutEvent::ComboChanged { index, .. } => {
+                    self.combo_status = format!("选中下标 {index}");
+                }
+                LayoutEvent::ComboTextChanged { text, .. } => {
+                    self.combo_status = format!("文字 {text}");
+                }
+                LayoutEvent::CalendarChanged { date, .. } => {
+                    self.calendar_status = date.to_iso();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn view(&mut self, ctx: &Context) -> Document {
+        let (width, height) = ctx.size();
+        let theme = Theme::dark();
+        let data = json!({
+            "combo_status": self.combo_status.clone(),
+            "calendar_status": self.calendar_status.clone(),
+            "numeric": self.numeric.clone(),
+            "numeric_text": format!("值：{}", self.numeric),
+            "page_height": (height - 210.0).max(260.0),
+            "canvas_text": format!("自绘面板点击：{} 次", self.canvas_clicks),
+        });
+
+        let mut view = View::new(width, height);
+        view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
+        self.layout
+            .build(&mut view, &theme, &data, ctx.is_maximized());
+        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn p0_layout_builds() {
+        let mut p0 = P0Demo::new().expect("p0.json");
+        let theme = Theme::dark();
+        let data = json!({
+            "combo_status": "未选择",
+            "calendar_status": "2026-11-15",
+            "numeric": "42",
+            "numeric_text": "值：42",
+            "page_height": 990.0,
+            "canvas_text": "自绘面板点击：0 次",
+        });
+        let mut view = View::new(820.0, 1200.0);
+        p0.layout.build(&mut view, &theme, &data, false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "p0-canvas/click"),
+            "custom 画布应注册命中区域"
+        );
+    }
+}

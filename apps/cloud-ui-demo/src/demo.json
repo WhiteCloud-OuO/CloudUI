@@ -1,0 +1,297 @@
+{
+  "version": 2,
+  "window": {
+    "title": "Cloud UI Demo",
+    "size": [820, 1180],
+    "decorations": "none",
+    "title_bar": true,
+    "caption_height": 36,
+    "corner_radius": 12
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 10, "padding": 24 },
+    "children": [
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 16 },
+        "children": [
+          { "type": "label", "text": "{{dpi_text}}", "style": "muted" },
+          { "type": "flex_spacer" },
+          { "type": "label", "text": "{{dialog_result_text}}", "style": "muted" },
+          { "type": "label", "text": "Esc 关闭窗口", "style": "muted" },
+          { "type": "button", "name": "text_input", "text": "单行" },
+          { "type": "button", "name": "text_box_input", "text": "多行" },
+          { "type": "button", "name": "theme", "text": "{{theme_label}}" },
+          { "type": "button", "name": "p0_demo", "text": "P0 控件" }
+        ]
+      },
+      { "type": "spacer", "height": 6 },
+      { "type": "text_edit", "name": "input", "text": "{{typed}}" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "{{typed_text}}", "style": "muted" },
+          { "type": "label", "text": "{{double_click_text}}", "style": "muted" },
+          { "type": "flex_spacer" },
+          { "type": "button", "name": "notes_wrap", "text": "{{wrap_label}}" }
+        ]
+      },
+      { "type": "spacer", "height": 6 },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "单选按钮：", "style": "muted" },
+          {
+            "type": "radio_button",
+            "name": "radio-0",
+            "group": "demo",
+            "index": 0,
+            "value": "{{radio0}}"
+          },
+          { "type": "label", "text": "A" },
+          {
+            "type": "radio_button",
+            "name": "radio-1",
+            "group": "demo",
+            "index": 1,
+            "value": "{{radio1}}"
+          },
+          { "type": "label", "text": "B" },
+          {
+            "type": "radio_button",
+            "name": "radio-2",
+            "group": "demo",
+            "index": 2,
+            "value": "{{radio2}}"
+          },
+          { "type": "label", "text": "C" },
+          { "type": "label", "text": "{{radio_value_text}}", "style": "muted" },
+          { "type": "label", "text": "{{radio_event_text}}", "style": "muted" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "单选按钮 2：", "style": "muted" },
+          {
+            "type": "radio_button",
+            "name": "radio2-0",
+            "group": "demo2",
+            "index": 0,
+            "value": "{{radio20}}"
+          },
+          { "type": "label", "text": "A" },
+          {
+            "type": "radio_button",
+            "name": "radio2-1",
+            "group": "demo2",
+            "index": 1,
+            "value": "{{radio21}}"
+          },
+          { "type": "label", "text": "B" },
+          {
+            "type": "radio_button",
+            "name": "radio2-2",
+            "group": "demo2",
+            "index": 2,
+            "value": "{{radio22}}"
+          },
+          { "type": "label", "text": "C" },
+          { "type": "label", "text": "{{radio2_value_text}}", "style": "muted" },
+          { "type": "label", "text": "{{radio2_event_text}}", "style": "muted" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "复选框：", "style": "muted" },
+          { "type": "check_box", "name": "check-a", "value": "{{check_a}}" },
+          { "type": "label", "text": "A" },
+          { "type": "check_box", "name": "check-b", "value": "{{check_b}}" },
+          { "type": "label", "text": "B（初始选中）" },
+          { "type": "label", "text": "{{check_event_text}}", "style": "muted" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "开关：", "style": "muted" },
+          { "type": "switch", "name": "switch-a", "value": "{{switch_a}}" },
+          { "type": "label", "text": "关" },
+          { "type": "switch", "name": "switch-b", "value": "{{switch_b}}" },
+          { "type": "label", "text": "开" },
+          { "type": "label", "text": "{{switch_event_text}}", "style": "muted" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "禁用态：", "style": "muted" },
+          {
+            "type": "radio_button",
+            "name": "disabled-radio",
+            "group": "disabled",
+            "index": 0,
+            "value": true,
+            "enabled": false
+          },
+          { "type": "label", "text": "单选" },
+          {
+            "type": "check_box",
+            "name": "disabled-check",
+            "value": true,
+            "enabled": false
+          },
+          { "type": "label", "text": "复选框" },
+          {
+            "type": "switch",
+            "name": "disabled-switch",
+            "value": true,
+            "enabled": false
+          },
+          { "type": "label", "text": "开关" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "数值滑轨：", "style": "muted" },
+          {
+            "type": "numeric_slide_rail",
+            "name": "slide-rail",
+            "width": 160,
+            "minimum": 0,
+            "maximum": 100,
+            "value": "{{slide_value}}"
+          },
+          { "type": "label", "text": "{{slide_text}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "禁用滑轨：", "style": "muted" },
+          {
+            "type": "numeric_slide_rail",
+            "name": "disabled-slide-rail",
+            "width": 160,
+            "minimum": 0,
+            "maximum": 100,
+            "value": 60,
+            "enabled": false
+          },
+          { "type": "label", "text": "60 / 100", "style": "muted" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "label", "text": "下拉按钮：", "style": "muted" },
+          {
+            "type": "drop_down_button",
+            "name": "dropdown-label",
+            "text": "{{dropdown_text}}",
+            "width": 180,
+            "editable": false,
+            "expanded": "{{dropdown_expanded}}"
+          },
+          {
+            "type": "drop_down_button",
+            "name": "dropdown-edit",
+            "text": "{{dropdown_text}}",
+            "width": 180,
+            "editable": true,
+            "expanded": "{{dropdown_expanded_edit}}"
+          }
+        ]
+      },
+      { "type": "spacer", "height": 6 },
+      {
+        "type": "text_box",
+        "name": "notes",
+        "text": "{{notes}}",
+        "height": 80,
+        "auto_wrap": "{{wrap_notes}}"
+      },
+      { "type": "label", "text": "日志列表（滚轮 / 拖动滚动条）：", "style": "muted" },
+      {
+        "type": "list_box",
+        "name": "log",
+        "height": 110,
+        "items": [
+          "日志行 1 · 用于验证滚轮",
+          "日志行 2 · 用于验证滚轮",
+          "日志行 3 · 用于验证滚轮",
+          "日志行 4 · 用于验证滚轮",
+          "日志行 5 · 用于验证滚轮",
+          "日志行 6 · 用于验证滚轮",
+          "日志行 7 · 用于验证滚轮",
+          "日志行 8 · 用于验证滚轮",
+          "日志行 9 · 用于验证滚轮",
+          "日志行 10 · 用于验证滚轮",
+          "日志行 11 · 用于验证滚轮",
+          "日志行 12 · 用于验证滚轮"
+        ]
+      },
+      { "type": "spacer", "height": 10 },
+      { "type": "label", "text": "{{list_selected_text}}" },
+      {
+        "type": "list_box",
+        "name": "list",
+        "height": 170,
+        "items": [
+          { "title": "第 1 项", "detail": "detail 0", "action": "row-0" },
+          { "title": "第 2 项", "detail": "detail 1", "action": "row-1" },
+          {
+            "title": "第 3 项 · 这是一个特别长的标题，用来看列表盒底部的水平滚动条；再补一段文字把宽度撑到超过视口，确保横向滚动条出现。",
+            "detail": "detail 2",
+            "action": "row-2"
+          },
+          { "title": "第 4 项", "detail": "detail 3", "action": "row-3" },
+          { "title": "第 5 项", "detail": "detail 4", "action": "row-4" }
+        ]
+      },
+      { "type": "spacer", "height": 8 },
+      { "type": "label", "text": "可滚动页面（滚轮 / 拖动滚动条）：", "style": "muted" },
+      {
+        "type": "scrollable_page",
+        "name": "page",
+        "height": 110,
+        "children": [
+          { "type": "label", "text": "可滚动行 1 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 2 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 3 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 4 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 5 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 6 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 7 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 8 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 9 · 内容会超出视口" },
+          { "type": "label", "text": "可滚动行 10 · 内容会超出视口" }
+        ]
+      },
+      { "type": "spacer", "height": 8 },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 16 },
+        "children": [
+          { "type": "button", "name": "click", "text": "{{click_text}}" },
+          { "type": "button", "name": "open", "text": "打开子窗口" },
+          { "type": "button", "name": "mask", "text": "{{mask_label}}" },
+          { "type": "button", "name": "dialog", "text": "消息对话框" },
+          { "type": "button", "name": "list_dialog", "text": "{{list_dialog_label}}" },
+          { "type": "button", "name": "hide", "text": "隐藏到托盘" }
+        ]
+      }
+    ]
+  }
+}

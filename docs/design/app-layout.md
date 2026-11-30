@@ -23,7 +23,9 @@ self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
 view.build(|text, slot, size| ctx.measure_text(text, slot, size))
 ```
 
-示例见 `crates/cloud-ui/examples/hello.json` 与 `hello.rs`。
+示例见 `crates/cloud-ui/examples/hello.json` 与 `hello.rs`；完整示例程序
+`apps/cloud-ui-demo` 也按 `demo.json` ↔ `demo.rs`、`p0.json` ↔ `p0.rs`、`child.json` ↔ `child.rs`
+拆分，`main.rs` 只留入口。
 
 ## 1. 加载
 
@@ -94,6 +96,12 @@ run_native(options, App { layout, ... })?;
 { "type": "text_edit", "name": "input", "text": "{{user.name}}" }
 { "type": "text_edit", "name": "count", "text": "42", "numeric_mode": true }
 { "type": "text_box", "name": "notes", "text": "第一行\n第二行", "height": 80 }
+{ "type": "radio_button", "name": "mode-a", "group": "mode", "index": 0, "value": "{{mode_a}}" }
+{ "type": "check_box", "name": "remember", "value": "{{remember}}" }
+{ "type": "switch", "name": "enabled", "value": "{{enabled}}" }
+{ "type": "numeric_slide_rail", "name": "volume", "width": 160, "minimum": 0, "maximum": 100, "value": "{{volume}}" }
+{ "type": "drop_down_button", "name": "menu", "text": "{{menu_text}}", "expanded": "{{menu_open}}" }
+{ "type": "flex_spacer" }
 { "type": "spacer", "height": 12 }
 ```
 
@@ -103,11 +111,19 @@ run_native(options, App { layout, ... })?;
 | `text_block` | `text` | 多行文字；`auto_wrap` 缺省 `true`，`max_lines` 缺省 `0`（不限），`ellipsis` 缺省 `true` |
 | `text_button` / `button` | `name`、`text` | `name` 是 `AppEvent::RegionClicked` 收到的区域名 |
 | `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`numeric_mode` 打开数字输入模式 |
-| `text_box` | `name` | 多行编辑框；`height` 缺省 80 |
+| `text_box` | `name` | 多行编辑框；`height` 缺省 80，`auto_wrap` 可绑定 |
+| `radio_button` | `name` | 单选按钮；`group` / `index` 分组，`value` 是 bool 或 bool 绑定 |
+| `check_box` | `name` | 复选框；`value` 是 bool 或 bool 绑定 |
+| `switch` | `name` | 开关；`value` 是 bool 或 bool 绑定 |
+| `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字 |
+| `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`expanded` 可绑定 bool |
+| `flex_spacer` | — | 把同一行后续控件推到右侧 |
 | `spacer` | — | `width` / `height` 缺省 0 |
 
 样式（颜色、字号、圆角、按钮底色）来自应用当前的 `view::Theme`；JSON 只管结构与内容，
-所以同一份界面可以直接跑深色 / 浅色主题。
+所以同一份界面可以直接跑深色 / 浅色主题。`value` / `expanded` / `auto_wrap` /
+`scrollable_page.height` 这类 bool / 数字字段既可以直接写值，也可以写 `{{path}}` 从每帧
+data 里取；`text` 字段同理。
 
 ### 3.3 列表盒 `list_box`
 
@@ -247,6 +263,16 @@ run_native(options, App { layout, ... })?;
 单元格可以是字符串，也可以是 `{ text, style?, span? }`；表头单元格未写 `style` 时按
 `muted` 绘制，数据单元格未写时按 `normal` 绘制。单元格文字支持 `{{...}}`。
 
+### 3.8 后端扩展节点 `custom`
+
+```json
+{ "type": "custom", "name": "p0-canvas" }
+```
+
+这是画布 / 动态内容的例外：JSON 只留位置与名字，Rust 侧在加载后用
+`AppLayout::register_custom(name, |view, theme, data, name| { ... })` 注册构建器。
+普通控件不要走 `custom`；只有 `self_drawing_panel` 这类无法用 JSON 表达的内容才用它。
+
 ## 4. 复合控件状态与事件
 
 `AppLayout` 自己保存 `list_box` / `scrollable_page` / `combo_box` / `calendar_box` 的跨帧
@@ -292,8 +318,9 @@ self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
 ## 5. 数据绑定
 
 - 文本字段支持 `{{path.to.value}}`，路径按 `.` 取对象字段，数字下标取数组元素；
+- bool / 数字字段（`value` / `expanded` / `auto_wrap` / `scrollable_page.height` 等）也支持同样的绑定；
 - 值来自 `build` 每帧传入的 `serde_json::Value`；
-- 缺失字段记一条 `tracing::warn!` 并按空串处理；
+- 缺失字段记一条 `tracing::warn!` 并按空串 / 缺省值处理；
 - 不支持表达式、函数调用或嵌套 `{{}}`。
 
 按状态切换文字、按钮标签时，由 Rust 改变量再传入 data，不需要改 JSON 结构。
@@ -317,5 +344,6 @@ responsive、子页面、数据上下文、状态值等）见 [`ui-layout.md`](u
 - 布局文件只描述界面，不写事件处理、不写业务状态。
 - 修改 JSON 不需要改 Rust 代码；只有新增节点类型 / 绑定语义才需要扩展加载器。
 - 加载器缺节点类型时补加载器，不要为了绕过一个字段把整页退回 Rust 手搭 `View`。
+- `custom` 节点只用于画布 / 动态内容；普通控件应补成内置节点类型。
 - 例外：库内部控件测试、渲染 / 画布级原型、动态内容暂无法用 JSON 表达的部分；
   例外应尽量局限在测试或临时原型里。

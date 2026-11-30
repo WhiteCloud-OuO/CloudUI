@@ -18,6 +18,8 @@ crates/
   cloud-ui-render    自绘渲染器：Document -> 位图
   cloud-ui           窗口壳、应用宿主、控件层、文本编辑、内置对话框
   cloud-ui/examples  hello.json（前端界面）+ hello.rs（后端逻辑）
+apps/
+  cloud-ui-demo      demo.json / p0.json / child.json（前端）+ 同名 .rs（后端）+ main.rs 入口
 Images/SVG/          自绘标题栏使用的 SVG 图标
 ```
 

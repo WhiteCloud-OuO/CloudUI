@@ -10,8 +10,9 @@
 //!
 //! 这是**应用侧布局文件**的一个稳定子集，不是完整的 v2 页面树引擎：当前支持
 //! `page` / `stem` / `panel` / `text` / `label` / `text_block` / `text_button` / `button` /
-//! `text_edit` / `text_box` / `list_box` / `scrollable_page` / `combo_box` / `calendar_box` /
-//! `table` / `spacer`，布局支持 `flex` 的横 / 纵方向、`gap` 与统一 `padding`。
+//! `text_edit` / `text_box` / `radio_button` / `check_box` / `switch` / `numeric_slide_rail` /
+//! `drop_down_button` / `list_box` / `scrollable_page` / `combo_box` / `calendar_box` / `table` /
+//! `flex_spacer` / `custom` / `spacer`，布局支持 `flex` 的横 / 纵方向、`gap` 与统一 `padding`。
 //! 未识别的节点类型 / 不支持的字段值直接报错，不会静默丢掉界面。完整页面树契约见
 //! `docs/design/ui-layout.md`。
 //!
@@ -23,13 +24,15 @@
 //! 选项 / 日期与必要尺寸，不描述弹窗布局，应用也不需要再手搭一份弹窗 `View`。
 //!
 //! 文本字段支持 `{{path.to.value}}` 数据绑定，值来自每帧传入的 `serde_json::Value`；
-//! 缺失字段记一条警告并按空串处理。
+//! bool / 数字字段（单选、复选、开关、滑轨值、下拉展开态、页面高度等）也支持同样的绑定。
+//! 缺失字段记警告并按缺省值处理。`custom` 节点是画布 / 动态内容的例外：
+//! JSON 只留位置，Rust 侧用 [`AppLayout::register_custom`] 注册构建器。
 
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use cloud_ui_core::{Edges, GridTrack};
+use cloud_ui_core::{Edges, GridTrack, NodeId};
 use serde_json::Value;
 
 use crate::app::{AppEvent, Context, Decorations, WindowOptions};
@@ -47,7 +50,12 @@ pub struct AppLayout {
     window: WindowSpec,
     page: Node,
     state: LayoutState,
+    /// `custom` 节点名 → 后端注册的 Rust 构建器（画布 / 动态控件例外）。
+    custom: HashMap<String, CustomBuilder>,
 }
+
+/// `custom` 节点的 Rust 构建器：前端 JSON 只给位置，后端决定画什么。
+pub type CustomBuilder = Box<dyn Fn(&mut View, &Theme, &Value, &str) -> NodeId>;
 
 impl fmt::Debug for AppLayout {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -135,6 +143,43 @@ enum Node {
         name: String,
         text: String,
         height: f32,
+        auto_wrap: Option<BoolSpec>,
+    },
+    RadioButton {
+        name: String,
+        group: String,
+        index: u64,
+        value: BoolSpec,
+        enabled: bool,
+    },
+    CheckBox {
+        name: String,
+        value: BoolSpec,
+        enabled: bool,
+    },
+    Switch {
+        name: String,
+        value: BoolSpec,
+        enabled: bool,
+    },
+    NumericSlideRail {
+        name: String,
+        width: f32,
+        minimum: i64,
+        maximum: i64,
+        value: NumberSpec,
+        enabled: bool,
+    },
+    DropDownButton {
+        name: String,
+        text: String,
+        width: f32,
+        editable: bool,
+        expanded: BoolSpec,
+    },
+    FlexSpacer,
+    Custom {
+        name: String,
     },
     ListBox {
         name: String,
@@ -144,7 +189,7 @@ enum Node {
     },
     ScrollablePage {
         name: String,
-        height: f32,
+        height: NumberSpec,
         padding: Option<f32>,
         gap: Option<f32>,
         client_gap: Option<f32>,
@@ -180,6 +225,49 @@ struct ListItemSpec {
     title: String,
     detail: Option<String>,
     action: Option<String>,
+}
+
+/// 布尔字段：固定值或 `{{path}}` 数据绑定。
+#[derive(Debug, Clone)]
+enum BoolSpec {
+    Fixed(bool),
+    Binding(String),
+}
+
+impl BoolSpec {
+    fn resolve(&self, data: &Value) -> bool {
+        match self {
+            Self::Fixed(value) => *value,
+            Self::Binding(path) => lookup_value(data, path)
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| {
+                    tracing::warn!(path, "布局布尔字段缺失或不是 bool，按 false 处理");
+                    false
+                }),
+        }
+    }
+}
+
+/// 数字字段：固定值或 `{{path}}` 数据绑定。
+#[derive(Debug, Clone)]
+enum NumberSpec {
+    Fixed(f32),
+    Binding(String),
+}
+
+impl NumberSpec {
+    fn resolve(&self, data: &Value) -> Option<f32> {
+        match self {
+            Self::Fixed(value) => Some(*value),
+            Self::Binding(path) => lookup_value(data, path)
+                .and_then(Value::as_f64)
+                .map(|value| value as f32)
+                .or_else(|| {
+                    tracing::warn!(path, "布局数字字段缺失或不是数字");
+                    None
+                }),
+        }
+    }
 }
 
 /// `table` 的静态配置。
@@ -292,7 +380,20 @@ impl AppLayout {
             window,
             page,
             state,
+            custom: HashMap::new(),
         })
+    }
+
+    /// 注册一个 `custom` 节点的 Rust 构建器。
+    ///
+    /// 这是给画布 / 动态内容留的例外：JSON 只写节点位置与名字，具体绘制由后端提供；
+    /// 普通控件仍应使用内置节点类型。
+    pub fn register_custom(
+        &mut self,
+        name: impl Into<String>,
+        builder: impl Fn(&mut View, &Theme, &Value, &str) -> NodeId + 'static,
+    ) {
+        self.custom.insert(name.into(), Box::new(builder));
     }
 
     /// 文件里的窗口属性，转成 [`WindowOptions`]。
@@ -445,7 +546,7 @@ impl AppLayout {
         if self.window.decorations == Decorations::None && self.window.title_bar {
             view.title_bar(&self.window.title, theme.title_bar(), maximized);
         }
-        build_node(view, theme, data, &self.page, &mut self.state);
+        build_node(view, theme, data, &self.page, &mut self.state, &self.custom);
     }
 }
 
@@ -460,7 +561,14 @@ impl Drop for AppLayout {
     }
 }
 
-fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: &mut LayoutState) {
+fn build_node(
+    view: &mut View,
+    theme: &Theme,
+    data: &Value,
+    node: &Node,
+    state: &mut LayoutState,
+    custom: &HashMap<String, CustomBuilder>,
+) {
     match node {
         Node::Stack {
             direction,
@@ -474,7 +582,7 @@ fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: 
             };
             let add = |ui: &mut View| {
                 for child in children {
-                    build_node(ui, theme, data, child, state);
+                    build_node(ui, theme, data, child, state, custom);
                 }
             };
             match direction {
@@ -493,7 +601,7 @@ fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: 
             }
             view.panel(style, |ui| {
                 for child in children {
-                    build_node(ui, theme, data, child, state);
+                    build_node(ui, theme, data, child, state, custom);
                 }
             });
         }
@@ -538,8 +646,91 @@ fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: 
                 },
             );
         }
-        Node::TextBox { name, text, height } => {
-            view.text_box(name, resolve(text, data), theme.text_box(*height));
+        Node::TextBox {
+            name,
+            text,
+            height,
+            auto_wrap,
+        } => {
+            let mut style = theme.text_box(*height);
+            if let Some(auto_wrap) = auto_wrap {
+                style.auto_line_wrap = auto_wrap.resolve(data);
+            }
+            view.text_box(name, resolve(text, data), style);
+        }
+        Node::RadioButton {
+            name,
+            group,
+            index,
+            value,
+            enabled,
+        } => {
+            let mut style = theme.radio_button();
+            style.group = group.clone();
+            style.index = *index;
+            style.value = value.resolve(data);
+            style.enabled = *enabled;
+            view.radio_button(name, style);
+        }
+        Node::CheckBox {
+            name,
+            value,
+            enabled,
+        } => {
+            let mut style = theme.check_box();
+            style.value = value.resolve(data);
+            style.enabled = *enabled;
+            view.check_box(name, style);
+        }
+        Node::Switch {
+            name,
+            value,
+            enabled,
+        } => {
+            let mut style = theme.switch();
+            style.value = value.resolve(data);
+            style.enabled = *enabled;
+            view.switch(name, style);
+        }
+        Node::NumericSlideRail {
+            name,
+            width,
+            minimum,
+            maximum,
+            value,
+            enabled,
+        } => {
+            let mut style = theme.numeric_slide_rail();
+            style.width = *width;
+            style.minimum = *minimum;
+            style.maximum = *maximum;
+            style.value = value.resolve(data).unwrap_or(*minimum as f32).round() as i64;
+            style.enabled = *enabled;
+            view.numeric_slide_rail(name, style);
+        }
+        Node::DropDownButton {
+            name,
+            text,
+            width,
+            editable,
+            expanded,
+        } => {
+            let mut style = theme.drop_down_button();
+            style.text = resolve(text, data);
+            style.width = *width;
+            style.editable = *editable;
+            style.expanded = expanded.resolve(data);
+            view.drop_down_button(name, style);
+        }
+        Node::FlexSpacer => {
+            view.flex_spacer();
+        }
+        Node::Custom { name } => {
+            if let Some(builder) = custom.get(name) {
+                builder(view, theme, data, name);
+            } else {
+                tracing::warn!(name, "custom 节点没有注册 Rust 构建器，跳过");
+            }
         }
         Node::ListBox {
             name,
@@ -574,7 +765,7 @@ fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: 
             scrollbar,
             children,
         } => {
-            let mut style = theme.scrollable_page(*height);
+            let mut style = theme.scrollable_page(height.resolve(data).unwrap_or(200.0).max(1.0));
             if let Some(padding) = padding {
                 style.padding = Edges::all(*padding);
             }
@@ -590,7 +781,7 @@ fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: 
             let page_state = state.pages.entry(name.clone()).or_default().clone();
             view.scrollable_page(name, style, page_state, |ui| {
                 for child in children {
-                    build_node(ui, theme, data, child, state);
+                    build_node(ui, theme, data, child, state, custom);
                 }
             });
         }
@@ -890,7 +1081,16 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 .map(|value| number(value, "text_box.height"))
                 .transpose()?
                 .unwrap_or(80.0);
-            Ok(Node::TextBox { name, text, height })
+            let auto_wrap = object
+                .get("auto_wrap")
+                .map(|value| parse_bool_spec(value, "text_box.auto_wrap"))
+                .transpose()?;
+            Ok(Node::TextBox {
+                name,
+                text,
+                height,
+                auto_wrap,
+            })
         }
         "text_block" => {
             let text = object
@@ -920,6 +1120,16 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
         "combo_box" | "combobox" | "combo" => parse_combo_box(object),
         "calendar_box" | "calendar" => parse_calendar_box(object),
         "table" => parse_table(object),
+        "radio_button" | "radio" => parse_radio_button(object),
+        "check_box" | "checkbox" => parse_check_box(object),
+        "switch" => parse_switch(object),
+        "numeric_slide_rail" | "slide_rail" => parse_slide_rail(object),
+        "drop_down_button" | "dropdown_button" => parse_drop_down_button(object),
+        "flex_spacer" => Ok(Node::FlexSpacer),
+        "custom" => {
+            let name = required_name(object)?;
+            Ok(Node::Custom { name })
+        }
         "spacer" => {
             let width = object
                 .get("width")
@@ -934,7 +1144,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             Ok(Node::Spacer { width, height })
         }
         other => Err(LayoutError::new(format!(
-            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / list_box / scrollable_page / combo_box / calendar_box / table / spacer）"
+            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / numeric_slide_rail / drop_down_button / list_box / scrollable_page / combo_box / calendar_box / table / flex_spacer / custom / spacer）"
         ))),
     }
 }
@@ -1006,7 +1216,10 @@ fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layou
 
 fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
-    let height = optional_number(object, "height")?.unwrap_or(200.0);
+    let height = match object.get("height") {
+        None => NumberSpec::Fixed(200.0),
+        Some(value) => parse_number_spec(value, "scrollable_page.height")?,
+    };
     let padding = optional_number(object, "padding")?;
     let gap = optional_number(object, "gap")?;
     let client_gap = optional_number(object, "client_gap")?;
@@ -1266,6 +1479,160 @@ fn optional_date(
         .ok_or_else(|| LayoutError::new(format!("{field} 不是合法日期：{text}")))
 }
 
+fn parse_bool_spec(value: &Value, field: &str) -> Result<BoolSpec, LayoutError> {
+    match value {
+        Value::Bool(value) => Ok(BoolSpec::Fixed(*value)),
+        Value::String(text) => {
+            if let Some(path) = binding_path(text) {
+                Ok(BoolSpec::Binding(path.to_owned()))
+            } else if text.eq_ignore_ascii_case("true") {
+                Ok(BoolSpec::Fixed(true))
+            } else if text.eq_ignore_ascii_case("false") {
+                Ok(BoolSpec::Fixed(false))
+            } else {
+                Err(LayoutError::new(format!(
+                    "{field} 必须是 bool 或 {{{{path}}}} 绑定"
+                )))
+            }
+        }
+        _ => Err(LayoutError::new(format!(
+            "{field} 必须是 bool 或 {{{{path}}}} 绑定"
+        ))),
+    }
+}
+
+fn parse_number_spec(value: &Value, field: &str) -> Result<NumberSpec, LayoutError> {
+    if let Some(number) = value.as_f64() {
+        return Ok(NumberSpec::Fixed(number as f32));
+    }
+    if let Some(text) = value.as_str() {
+        if let Some(path) = binding_path(text) {
+            return Ok(NumberSpec::Binding(path.to_owned()));
+        }
+        if let Ok(number) = text.parse::<f32>() {
+            return Ok(NumberSpec::Fixed(number));
+        }
+    }
+    Err(LayoutError::new(format!(
+        "{field} 必须是数字或 {{{{path}}}} 绑定"
+    )))
+}
+
+fn binding_path(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let path = text.strip_prefix("{{")?.strip_suffix("}}")?.trim();
+    (!path.is_empty()).then_some(path)
+}
+
+fn bool_spec_or(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+    default: bool,
+) -> Result<BoolSpec, LayoutError> {
+    object
+        .get(field)
+        .map(|value| parse_bool_spec(value, field))
+        .transpose()
+        .map(|value| value.unwrap_or(BoolSpec::Fixed(default)))
+}
+
+fn parse_radio_button(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let group = object
+        .get("group")
+        .and_then(Value::as_str)
+        .filter(|group| !group.is_empty())
+        .unwrap_or(&name)
+        .to_owned();
+    let index = object.get("index").and_then(Value::as_u64).unwrap_or(0);
+    let value = bool_spec_or(object, "value", false)?;
+    let enabled = object
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    Ok(Node::RadioButton {
+        name,
+        group,
+        index,
+        value,
+        enabled,
+    })
+}
+
+fn parse_check_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let value = bool_spec_or(object, "value", false)?;
+    let enabled = object
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    Ok(Node::CheckBox {
+        name,
+        value,
+        enabled,
+    })
+}
+
+fn parse_switch(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let value = bool_spec_or(object, "value", false)?;
+    let enabled = object
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    Ok(Node::Switch {
+        name,
+        value,
+        enabled,
+    })
+}
+
+fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let width = optional_number(object, "width")?.unwrap_or(160.0);
+    let minimum = object.get("minimum").and_then(Value::as_i64).unwrap_or(0);
+    let maximum = object.get("maximum").and_then(Value::as_i64).unwrap_or(100);
+    let value = object
+        .get("value")
+        .map(|value| parse_number_spec(value, "numeric_slide_rail.value"))
+        .transpose()?
+        .unwrap_or(NumberSpec::Fixed(minimum as f32));
+    let enabled = object
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    Ok(Node::NumericSlideRail {
+        name,
+        width,
+        minimum,
+        maximum,
+        value,
+        enabled,
+    })
+}
+
+fn parse_drop_down_button(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let text = object
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let width = optional_number(object, "width")?.unwrap_or(180.0);
+    let editable = object
+        .get("editable")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let expanded = bool_spec_or(object, "expanded", false)?;
+    Ok(Node::DropDownButton {
+        name,
+        text,
+        width,
+        editable,
+        expanded,
+    })
+}
+
 fn parse_stack(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let layout = object.get("layout").and_then(Value::as_object);
     let direction = match layout
@@ -1366,7 +1733,7 @@ fn resolve(text: &str, data: &Value) -> String {
     output
 }
 
-fn lookup(data: &Value, path: &str) -> Option<String> {
+fn lookup_value<'a>(data: &'a Value, path: &str) -> Option<&'a Value> {
     let mut value = data;
     for part in path.split('.').filter(|part| !part.is_empty()) {
         value = match value {
@@ -1375,6 +1742,11 @@ fn lookup(data: &Value, path: &str) -> Option<String> {
             _ => return None,
         };
     }
+    Some(value)
+}
+
+fn lookup(data: &Value, path: &str) -> Option<String> {
+    let value = lookup_value(data, path)?;
     Some(match value {
         Value::String(text) => text.clone(),
         Value::Null => String::new(),
@@ -1517,6 +1889,52 @@ mod tests {
             layout.calendar_selected("date"),
             CalendarDate::new(2026, 11, 15)
         );
+    }
+
+    #[test]
+    fn parses_data_bound_controls_and_custom_nodes() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "flex_spacer" },
+                    {
+                        "type": "radio_button", "name": "r0", "group": "g", "index": 0,
+                        "value": "{{r0}}"
+                    },
+                    { "type": "check_box", "name": "c0", "value": "{{c0}}" },
+                    { "type": "switch", "name": "s0", "value": "{{s0}}" },
+                    {
+                        "type": "numeric_slide_rail", "name": "slide",
+                        "width": 160, "minimum": 0, "maximum": 100,
+                        "value": "{{slide_value}}"
+                    },
+                    {
+                        "type": "drop_down_button", "name": "dd", "text": "{{dd_text}}",
+                        "width": 180, "expanded": "{{dd_open}}"
+                    },
+                    { "type": "text_box", "name": "box", "height": 80, "auto_wrap": "{{wrap}}" },
+                    { "type": "custom", "name": "canvas" }
+                ] }
+            }"#,
+        )
+        .expect("bound controls");
+        layout.register_custom("canvas", |ui, theme, _data, _name| {
+            ui.label("自定义画布", theme.label())
+        });
+
+        let theme = Theme::dark();
+        let data = serde_json::json!({
+            "r0": true, "c0": false, "s0": true, "slide_value": 42,
+            "dd_text": "打开", "dd_open": false, "wrap": true
+        });
+        let mut view = View::new(400.0, 400.0);
+        layout.build(&mut view, &theme, &data, false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Text { text, .. } if text == "自定义画布"
+        )));
     }
 
     #[test]
