@@ -5432,6 +5432,29 @@ mod tests {
     }
 
     #[test]
+    fn a_row_with_flex_spacer_keeps_its_height() {
+        let mut view = View::new(400.0, 400.0);
+        view.column(StackStyle::gap(10.0), |ui| {
+            ui.row(StackStyle::gap(4.0), |row| {
+                row.label("a", LabelStyle::default());
+                row.flex_spacer();
+                row.label("b", LabelStyle::default());
+            });
+            ui.label("after", LabelStyle::default());
+        });
+        let document = view.build(measure);
+        let after = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { text, y, .. } if text == "after" => Some(*y),
+                _ => None,
+            })
+            .expect("after");
+        assert!(after < 80.0, "after y={after}");
+    }
+
+    #[test]
     fn title_bar_buttons_are_regions() {
         let mut view = View::new(410.0, 100.0);
         view.title_bar("t", TitleBarStyle::default(), false);
