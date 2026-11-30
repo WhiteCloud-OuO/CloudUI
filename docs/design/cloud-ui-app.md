@@ -79,7 +79,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 cargo run --release -p cloud-ui-demo
 ```
 
-它覆盖控件、列表盒、文本列表、文本编辑、对话框、托盘、蒙版、子窗口、下拉式列表等；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
+它覆盖控件、列表盒、文本列表、文本编辑、对话框、托盘、蒙版、子窗口、下拉式列表等；主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、numeric_mode、CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
 ## 边界
 

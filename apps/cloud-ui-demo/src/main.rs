@@ -7,10 +7,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui::{
-    AppEvent, Application, CLOSE_ACTION, Context, Decorations, ListBoxState, ListItem,
-    MAXIMIZE_ACTION, MINIMIZE_ACTION, MessageDialog, ScrollablePageState, StackStyle,
-    TextInputDialog, TextListDialog, TextListState, Theme, TrayEvent, TrayMenuItem, TrayOptions,
-    View, WindowId, WindowMask, WindowOptions, run_native,
+    AppEvent, Application, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle, ComboBox,
+    ComboBoxStyle, Context, Decorations, GridTrack, ListBoxState, ListItem, MAXIMIZE_ACTION,
+    MINIMIZE_ACTION, MessageDialog, Rect, ScrollablePageState, SelfDrawingPanelStyle,
+    SelfDrawingPanelText, StackStyle, TableStyle, TextBlockStyle, TextEditStyle, TextInputDialog,
+    TextListDialog, TextListState, Theme, TrayEvent, TrayMenuItem, TrayOptions, View, WindowId,
+    WindowMask, WindowOptions, run_native,
 };
 use cloud_ui_render::Document;
 use windows::Win32::Foundation::HWND;
@@ -189,6 +191,255 @@ impl Demo {
     }
 }
 
+/// P0 能力演示：尺寸、text_block、table、ComboBox、numeric_mode、CalendarBox、自绘面板。
+struct P0Demo {
+    combo: ComboBox,
+    calendar: CalendarBox,
+    numeric: String,
+    combo_status: String,
+    calendar_status: String,
+    canvas_clicks: u32,
+    scroll: ScrollablePageState,
+    pointer: Option<(f32, f32)>,
+}
+
+impl P0Demo {
+    fn new() -> Self {
+        let theme = Theme::dark();
+        let mut button = theme.drop_down_button();
+        button.width = 220.0;
+        let mut combo = ComboBox::new(
+            "p0-combo",
+            (1..=12).map(|index| format!("候选 {index}")).collect(),
+            ComboBoxStyle {
+                button,
+                list: theme.text_list(),
+                theme,
+                ..ComboBoxStyle::default()
+            },
+        );
+        combo.set_placeholder("请选择");
+        let mut calendar_style = CalendarStyle::from_theme(theme);
+        calendar_style.button.width = 220.0;
+        let mut calendar = CalendarBox::new("p0-calendar", calendar_style);
+        let today = CalendarDate::new(2026, 11, 30).unwrap();
+        calendar.set_today(today);
+        calendar.set_selected(Some(today));
+        Self {
+            combo,
+            calendar,
+            numeric: "42".to_owned(),
+            combo_status: "未选择".to_owned(),
+            calendar_status: today.to_iso(),
+            canvas_clicks: 0,
+            scroll: ScrollablePageState::default(),
+            pointer: None,
+        }
+    }
+}
+
+impl Drop for P0Demo {
+    fn drop(&mut self) {
+        self.combo.set_enabled(false);
+        self.calendar.set_enabled(false);
+    }
+}
+
+impl Application for P0Demo {
+    fn update(&mut self, ctx: &mut Context) {
+        self.combo.sync(ctx);
+        self.calendar.sync();
+        for event in ctx.events() {
+            let popup_open = self.combo.is_expanded() || self.calendar.is_expanded();
+            self.combo.handle(ctx, event);
+            self.calendar.handle(ctx, event);
+            match event {
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::TextChanged { name, text } if name == "p0-number" => {
+                    self.numeric = text.clone();
+                }
+                AppEvent::RegionClicked(name) if name == "p0-canvas/click" => {
+                    self.canvas_clicks += 1;
+                }
+                AppEvent::Key { vk, pressed: true } if *vk == 0x1B && !popup_open => ctx.close(),
+                AppEvent::TextKey { vk, .. } if *vk == 0x1B && !popup_open => ctx.close(),
+                _ => {}
+            }
+        }
+        if let Some(index) = self.combo.take_changed() {
+            self.combo_status = format!("选中下标 {index}");
+        }
+        if let Some(text) = self.combo.take_text_changed() {
+            self.combo_status = format!("文字 {text}");
+        }
+        if let Some(date) = self.calendar.take_changed() {
+            self.calendar_status = date.to_iso();
+        }
+    }
+
+    fn view(&mut self, ctx: &Context) -> Document {
+        let (width, height) = ctx.size();
+        let theme = Theme::dark();
+        let mut view = View::new(width, height);
+        view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
+        view.background(theme.background);
+        view.column(StackStyle::padded(10.0, 16.0), |ui| {
+            ui.label("P0 能力测试（不含 P1）", theme.title());
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("ComboBox：", theme.muted());
+                self.combo.view(row);
+                row.label(self.combo_status.clone(), theme.muted());
+            });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("CalendarBox：", theme.muted());
+                self.calendar.view(row);
+                row.label(self.calendar_status.clone(), theme.muted());
+            });
+            ui.spacer(0.0, 8.0);
+            let page_height = (height - 210.0).max(260.0);
+            ui.scrollable_page(
+                "p0-page",
+                theme.scrollable_page(page_height),
+                self.scroll.clone(),
+                |page| {
+                    page.label("text_block：自动换行 + 最多 3 行 + 省略号", theme.muted());
+                    let text_style = TextBlockStyle {
+                        auto_text_wrapping: true,
+                        max_lines: 3,
+                        ellipsis: true,
+                        ..TextBlockStyle::default()
+                    };
+                    let block = page.text_block(
+                        "这是一段用于测试自动换行的文字。cloud-ui 的 TextBlock 会按控件宽度折行，中文逐字、\
+                         ASCII 按词；超过三行时最后一行补省略号。下面再放一段长英文：The quick brown fox jumps \
+                         over the lazy dog, and this sentence is intentionally long enough to wrap several times.",
+                        text_style,
+                    );
+                    page.set_width_percent(block, 1.0);
+
+                    page.spacer(0.0, 8.0);
+                    page.label("尺寸 API：固定 140 点标签 + 固定 420 点文本块", theme.muted());
+                    page.row(StackStyle::gap(8.0), |row| {
+                        let label = row.label("固定 140 点", theme.label());
+                        row.set_width(label, 140.0);
+                        let block = row.text_block(
+                            "右侧文本块用 set_width 固定为 420 点；超出宽度时由 TextBlock 自己换行。",
+                            TextBlockStyle {
+                                auto_text_wrapping: true,
+                                ..TextBlockStyle::default()
+                            },
+                        );
+                        row.set_width(block, 420.0);
+                    });
+
+                    page.spacer(0.0, 8.0);
+                    page.label("table：表头 + 数据行 + 跨列；列宽 Fixed / Fraction / Fixed", theme.muted());
+                    let table = page.table(
+                        TableStyle {
+                            header_background: Some(theme.surface_alt),
+                            ..TableStyle::new(vec![
+                                GridTrack::Fixed(100.0),
+                                GridTrack::Fraction(1.0),
+                                GridTrack::Fixed(90.0),
+                            ])
+                        },
+                        |table| {
+                            table.header(|row| {
+                                row.label("名称", theme.muted());
+                                row.label("说明", theme.muted());
+                                row.label("状态", theme.muted());
+                            });
+                            table.row(|row| {
+                                row.label("甲", theme.label());
+                                row.label("表格第一行，第二列使用 Fraction", theme.label());
+                                row.label("正常", theme.label());
+                            });
+                            table.row(|row| {
+                                row.label("乙", theme.label());
+                                row.label("表格第二行", theme.label());
+                                row.label("正常", theme.label());
+                            });
+                            table.row(|row| {
+                                row.label("丙", theme.label());
+                                row.label("表格第三行，用来把内容撑高，让外层滚动页面出现滚动条", theme.label());
+                                row.label("正常", theme.label());
+                            });
+                            table.row(|row| {
+                                row.label("丁", theme.label());
+                                row.label("表格第四行", theme.label());
+                                row.label("正常", theme.label());
+                            });
+                            table.row(|row| {
+                                row.label("戊", theme.label());
+                                row.label("表格第五行", theme.label());
+                                row.label("正常", theme.label());
+                            });
+                            table.row(|row| {
+                                row.cell_span(3, |cell| {
+                                    cell.label("跨 3 列的整行内容", theme.label());
+                                });
+                            });
+                        },
+                    );
+                    page.set_width_percent(table, 1.0);
+
+                    page.spacer(0.0, 8.0);
+                    page.row(StackStyle::gap(12.0), |row| {
+                        row.label("numeric_mode：", theme.muted());
+                        let edit = row.text_edit(
+                            "p0-number",
+                            self.numeric.clone(),
+                            TextEditStyle {
+                                numeric_mode: true,
+                                ..theme.text_edit()
+                            },
+                        );
+                        row.set_width(edit, 180.0);
+                        row.label(format!("值：{}", self.numeric), theme.muted());
+                    });
+                    page.label(
+                        "提示：输入数字、最左侧 -、最多一个且左侧有数字的 .；非法粘贴或赋值保持原文本。",
+                        theme.muted(),
+                    );
+
+                    page.spacer(0.0, 8.0);
+                    page.label("self_drawing_panel：自绘背景、文字与命中区域", theme.muted());
+                    let canvas = page.self_drawing_panel(
+                        "p0-canvas",
+                        SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
+                        move |panel| {
+                            let width = panel.width();
+                            let height = panel.height();
+                            panel.rect(
+                                Rect::new(8.0, 8.0, 4.0, (height - 16.0).max(1.0)),
+                                2.0,
+                                theme.accent,
+                            );
+                            panel.text_centered(
+                                "自绘面板 · 点我",
+                                Rect::new(0.0, 0.0, width, height),
+                                SelfDrawingPanelText::new(theme.font_size, theme.text),
+                            );
+                            panel.region("p0-canvas/click", Rect::new(0.0, 0.0, width, height));
+                        },
+                    );
+                    page.set_width_percent(canvas, 1.0);
+                    page.set_height(canvas, 72.0);
+                    page.label(
+                        format!("自绘面板点击：{} 次", self.canvas_clicks),
+                        theme.muted(),
+                    );
+                },
+            );
+        });
+        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+    }
+}
+
 impl Application for Demo {
     fn update(&mut self, ctx: &mut Context) {
         for event in ctx.events() {
@@ -299,6 +550,18 @@ impl Application for Demo {
                         "第一行\n第二行",
                     );
                     self.notes = dialog.show();
+                }
+                AppEvent::RegionClicked(name) if name == "p0_demo" => {
+                    let _ = ctx.open_window(
+                        WindowOptions {
+                            title: "Cloud UI P0 控件".to_owned(),
+                            size: (820.0, 700.0),
+                            min_size: Some((560.0, 480.0)),
+                            decorations: Decorations::System,
+                            ..WindowOptions::default()
+                        },
+                        P0Demo::new(),
+                    );
                 }
                 AppEvent::RegionClicked(name) if name == "open" => {
                     let _ = ctx.open_window(
@@ -425,6 +688,7 @@ impl Application for Demo {
                 row.button("text_input", "单行", theme.button());
                 row.button("text_box_input", "多行", theme.button());
                 row.button("theme", if light { "深色" } else { "浅色" }, theme.button());
+                row.button("p0_demo", "P0 控件", theme.button());
             });
             ui.spacer(0.0, 6.0);
             ui.text_edit("input", typed.clone(), theme.text_edit());
@@ -760,7 +1024,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run_native(
         WindowOptions {
             title: "Cloud UI Demo".to_owned(),
-            size: (760.0, 1180.0),
+            size: (820.0, 1180.0),
             min_size: Some((420.0, 360.0)),
             decorations: Decorations::None,
             top_most: false,
