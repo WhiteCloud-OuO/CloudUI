@@ -223,14 +223,15 @@ impl P0Demo {
         calendar_style.button.width = 220.0;
         let mut calendar = CalendarBox::new("p0-calendar", calendar_style);
         let today = CalendarDate::new(2026, 11, 30).unwrap();
+        let selected = CalendarDate::new(2026, 11, 15).unwrap();
         calendar.set_today(today);
-        calendar.set_selected(Some(today));
+        calendar.set_selected(Some(selected));
         Self {
             combo,
             calendar,
             numeric: "42".to_owned(),
             combo_status: "未选择".to_owned(),
-            calendar_status: today.to_iso(),
+            calendar_status: selected.to_iso(),
             canvas_clicks: 0,
             scroll: ScrollablePageState::default(),
             pointer: None,
