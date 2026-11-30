@@ -18,7 +18,7 @@ use cloud_ui_render::Document;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
 };
 
 const LIST_ROWS: usize = 5;
@@ -252,6 +252,18 @@ impl Application for P0Demo {
         self.calendar.sync();
         for event in ctx.events() {
             let popup_open = self.combo.is_expanded() || self.calendar.is_expanded();
+            if let AppEvent::DropDownButtonChanged {
+                name,
+                expanded: true,
+            } = event
+            {
+                // 同一时间只保留一个辅助窗口，避免两个顶层弹出窗互相抢焦点。
+                match name.as_str() {
+                    "p0-combo" => self.calendar.close(),
+                    "p0-calendar" => self.combo.close(),
+                    _ => {}
+                }
+            }
             self.combo.handle(ctx, event);
             self.calendar.handle(ctx, event);
             match event {
@@ -553,7 +565,7 @@ impl Application for Demo {
                     self.notes = dialog.show();
                 }
                 AppEvent::RegionClicked(name) if name == "p0_demo" => {
-                    let _ = ctx.open_window(
+                    if let Some(id) = ctx.open_window(
                         WindowOptions {
                             title: "Cloud UI P0 控件".to_owned(),
                             size: (820.0, 700.0),
@@ -562,7 +574,12 @@ impl Application for Demo {
                             ..WindowOptions::default()
                         },
                         P0Demo::new(),
-                    );
+                    ) {
+                        // 从分层主窗口打开系统窗口时，新窗口可能只显示不激活；测试页主动置前。
+                        unsafe {
+                            let _ = SetForegroundWindow(HWND(id.raw() as _));
+                        }
+                    }
                 }
                 AppEvent::RegionClicked(name) if name == "open" => {
                     let _ = ctx.open_window(

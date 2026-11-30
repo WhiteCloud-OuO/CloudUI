@@ -204,6 +204,7 @@ pub trait Application {
   `Moved` / `Resized` 跟随、焦点 / 点回主窗口时收起、取回列表选择、应用尺寸变化；
 - `combo.view(&mut view)` 画按钮（显示选中项 / 已提交文字 / 过滤串 / placeholder）；
 - `combo.take_changed()` 返回一次新下标；`combo.take_text_changed()` 返回一次提交的新文字；
+  `combo.close()` 收起列表（不改变选中项 / 已提交文字）；
 - `set_enabled(false)` 变灰且**不产生命中区域**（不会派 `DropDownButtonChanged`）；
   `set_items` 在展开期间默认**锁住列表快照**（`lock_items = true`），外部改 `items` 不影响已打开的列表；
   `set_lock_items(false)` 时改 `items` 会立即刷新；
@@ -223,6 +224,7 @@ pub trait Application {
 
 - 状态：`selected`、`expanded`、`enabled`、`placeholder`；每帧 `calendar.sync()` +
   `calendar.handle(ctx, event)`，`take_changed() -> Option<CalendarDate>` 返回一次新日期；
+  `close()` 收起日历；
 - `calendar.view(&mut view)` 画按钮；未选中时显示 `placeholder`，选中后按 `CalendarStyle::date_format`
   显示（缺省 `YYYY-MM-DD`）；
 - 日历窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点；
