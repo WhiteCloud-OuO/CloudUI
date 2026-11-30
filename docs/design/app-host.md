@@ -206,7 +206,8 @@ pub trait Application {
 - `ComboBoxStyle.button.editable = true` 时按钮变成 windowless edit：输入内容作为过滤串传给
   `text_list`，打字会展开列表，选中后清空过滤串显示整项；
 - 列表窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点，
-  输入框焦点留在主窗口；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起。
+  输入框焦点留在主窗口；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起；
+- 鼠标在列表窗口内滚轮时，主窗口把滚轮转给列表（一格 3 行），不需要列表获得焦点。
 
 ### 8.1 界面文件（JSON）与 Rust 逻辑分离
 
