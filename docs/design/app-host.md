@@ -135,6 +135,7 @@ pub trait Application {
 - 线程本地表是 `WINDOWS`（`HWND` → 窗口状态），窗口过程按 `HWND` 找自己那块，不再假设线程上只有一个窗口；
 - 每块窗口有自己的 `Application`、`Painter`、`Document`、RichEdit 宿主、标题栏和窗口命令；
 - `WindowId` 支持 `is_open` / `close` / `focus` / `is_maximized`；
+- `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
 - 新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束后再统一 `ShowWindow`，避免同步焦点消息重入；
 - 最后一个窗口销毁时才退出消息循环；销毁时先摘出编辑框宿主，离开借用后再析构。
 
@@ -178,7 +179,8 @@ pub trait Application {
 - 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `table`
   （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
 - `scrollable_page` 的滚轮一格按**最大滚动范围的 10%** 移动（`WHEEL_STEP_RATIO`），
-  不按可见行 / 控件数；移动走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION`），列表盒仍按行 stride 即时滚；
+  不按可见行 / 控件数；`list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4`；
+  这些滚轮目标都走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION`），拖动滚动条仍然即时跟手；
 - 启用滚动条时内容区右侧预留 `scrollbar_width`（`content_padding`），滚动条不再与内容重叠；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
   节点尺寸 / 伸缩用 `set_width` / `set_width_percent` / `set_height` / `set_grow` / `set_shrink` /
@@ -223,7 +225,8 @@ pub trait Application {
   互相抢焦点 / z-order；
 - 列表窗口内容区左侧与按钮左侧对齐，宽度与按钮宽度一致；通常位于按钮正下方，间隔 **8 物理像素**；
   下方放不下时翻到按钮正上方，间隔同样 **8 物理像素**；位置按按钮屏幕矩形和辅助窗口自己的阴影留白计算；
-- 鼠标在列表窗口内滚轮时，主窗口把滚轮转给列表（一格 3 行），不需要列表获得焦点。
+- 鼠标在列表窗口内滚轮时，主窗口把滚轮转给列表（一格 3 行，`WindowId::scroll_by` 触发列表窗口自己的
+  140 ms 平滑动画），不需要列表获得焦点。
 
 ### 8.2 日期选择（CalendarBox）
 
