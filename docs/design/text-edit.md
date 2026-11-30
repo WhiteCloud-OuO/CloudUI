@@ -63,7 +63,21 @@
   长文本从右往左也能继续扩选；
 - 选区变化 / 文本变化 / 滚动变化分别通知给应用层。
 
-## 7. 边界
+## 7. 数字输入模式（`numeric_mode`）
+
+`TextEditStyle::numeric_mode = true` 只对单行 `text_edit` 生效：
+
+- 允许空串、单独 `-`、`-?\d+(\.\d*)?`；`-` 只能在最左侧，`.` 最多一个且左边必须是数字；
+- 删除 / 退格不拦，因此 `.2`、`-.2` 这类中间态可能暂时存在，最终由 `NumberBox` 在提交时修正；
+- `numeric_mode` 下不建 TSF 上下文，并用 `ImmAssociateContext(hwnd, NULL)` 摘掉 IMM，输入法完全不参与；
+- 普通键入在宿主 `wndproc` 里、调用 `TxSendMessage` 之前按“插入后的完整文本”校验，不合法直接吞掉；
+- windowless RichEdit **收不到 `EN_MSGFILTER`**（微软文档明确说明），所以不能用它做过滤；宿主窗口过程就是过滤点；
+- 粘贴（`Ctrl+V` / `Shift+Insert` / `WM_PASTE`）由宿主读 `CF_UNICODETEXT`，`trim()` 后按完整结果校验：
+  合法才用 `EM_REPLACESEL` 插入，非法整段丢弃；例如 `"-2.5云朵"` 拒绝，`"-2.5 "` 接受为 `"-2.5"`；
+- 程序赋值（`set_text` / 每帧同步）同样 `trim()` 后校验，非法时保持原文本；
+- `sync_text_edits` 复用宿主时把 `numeric_mode` 算进匹配键，避免运行中切换模式后宿主仍走旧逻辑。
+
+## 8. 边界
 
 - 宿主只在 Windows 上存在；不提供跨平台文本编辑后端。
 - 组合输入与系统文本服务由 RichEdit 自己处理，`cloud-ui` 不做额外实现。

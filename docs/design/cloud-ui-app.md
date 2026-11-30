@@ -58,7 +58,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 `view::text_edit` / `view::text_box` 只生成 `Element::TextEdit` / `TextBox`；窗口壳为每块编辑框建 windowless RichEdit 宿主，文字、选区、插入符、滚动条由宿主负责，应用只保存文本并通过 `AppEvent::TextChanged` / `TextFocusChanged` / `TextKey` 接收状态。
 
-单行编辑框支持拖选到边缘时自动横向滚动；多行编辑框的滚动范围由宿主排版后回写，窗口壳画滚动条。
+单行编辑框支持拖选到边缘时自动横向滚动；多行编辑框的滚动范围由宿主排版后回写，窗口壳画滚动条。`TextEditStyle.numeric_mode` 只对单行生效：只允许数字、最左侧 `-` 与最多一个且左侧有数字的 `.`，不建 TSF / 输入法，粘贴 / 赋值 trim 后整段校验，详见 [`text-edit.md`](text-edit.md)。
 
 ## 对话框与辅助窗口
 
