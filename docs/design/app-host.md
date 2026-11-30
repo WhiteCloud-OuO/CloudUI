@@ -196,20 +196,23 @@ pub trait Application {
 
 `view::ComboBox` = `drop_down_button` + 一个辅助列表窗口（内置 `text_list`）：
 
-- 状态：`items`、`selected`、`expanded`、过滤串，滚动句柄跨展开保留；
-- 每帧先 `combo.sync()`，再把事件交给 `combo.handle(ctx, event)`：展开 / 收起、主窗口 `Moved`
-  跟随、焦点 / 点回主窗口时收起、取回列表选择；
-- `combo.view(&mut view)` 画按钮（显示选中项 / 过滤串 / placeholder）；
-- `combo.take_changed()` 返回一次新下标；
-- `set_enabled(false)` 变灰且不响应；`set_items` 在展开期间默认**锁住列表快照**（`lock_items = true`），
-  外部改 `items` 不影响已打开的列表；`set_lock_items(false)` 时改 `items` 会立即刷新；
+- 状态：`items`、`selected`、`expanded`、已提交文字 `text`、过滤串，滚动句柄跨展开保留；
+- 每帧先 `combo.sync(ctx)`，再把事件交给 `combo.handle(ctx, event)`：展开 / 收起、主窗口
+  `Moved` / `Resized` 跟随、焦点 / 点回主窗口时收起、取回列表选择、应用尺寸变化；
+- `combo.view(&mut view)` 画按钮（显示选中项 / 已提交文字 / 过滤串 / placeholder）；
+- `combo.take_changed()` 返回一次新下标；`combo.take_text_changed()` 返回一次提交的新文字；
+- `set_enabled(false)` 变灰且**不产生命中区域**（不会派 `DropDownButtonChanged`）；
+  `set_items` 在展开期间默认**锁住列表快照**（`lock_items = true`），外部改 `items` 不影响已打开的列表；
+  `set_lock_items(false)` 时改 `items` 会立即刷新；
 - `ComboBoxStyle.button.editable = true` 时按钮变成 windowless edit：输入内容作为过滤串传给
-  `text_list`，打字会展开列表，选中后清空过滤串显示整项；
+  `text_list`，打字会展开列表；Enter / 点回主窗口 / 失焦把输入提交为 `text`（能在选项里完全匹配则同时选中），
+  Esc 取消本次输入；`text()` / `set_text()` 读写已提交文字；
+- 展开期间 `items` / 过滤串变化会按可见项数重算列表高度；主窗口 `Resized` 会重算列表宽度与位置；
 - 列表窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点，
   输入框焦点留在主窗口；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起；
 - 鼠标在列表窗口内滚轮时，主窗口把滚轮转给列表（一格 3 行），不需要列表获得焦点。
 
-### 8.1 界面文件（JSON）与 Rust 逻辑分离
+### 8.2 界面文件（JSON）与 Rust 逻辑分离
 
 界面可以写在 JSON 里，Rust 只保留状态与事件：`AppLayout::load` 读文件，`AppLayout::window()`
 得到窗口选项，`Application::view` 每帧调 `AppLayout::build(&mut view, &theme, &data, maximized)`
