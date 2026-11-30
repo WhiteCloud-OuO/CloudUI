@@ -178,6 +178,9 @@ pub trait Application {
   `drop_down_button`、`self_drawing_panel`（自绘面板）、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
 - 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `table`
   （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
+- `scrollable_page` 的子内容放在**客户区**（Client Area）里：客户区从控件矩形四边内缩
+  `client_gap`（缺省 4，与列表盒的 `content_gap` 一致），右侧再让出滚动条宽度；
+  子内容裁剪在客户区，滚动时也不会画到客户区与控件边界之间的间隙里；
 - `scrollable_page` 的滚轮一格按**最大滚动范围的 10%** 移动（`WHEEL_STEP_RATIO`），
   不按可见行 / 控件数；`list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4`；
   这些滚轮目标都走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION`），拖动滚动条仍然即时跟手；
