@@ -2,7 +2,8 @@
 //!
 //! **基本规则**：应用界面设计尽可能写在 JSON 文件里，Rust 只保留状态、事件与交互逻辑；
 //! 例外只限库内部控件测试、渲染 / 画布级原型、动态内容暂无法用 JSON 表达的部分，
-//! 详见 `docs/design/app-layout.md`。
+//! 详见 `docs/design/app-layout.md`。一个页面的布局放在一份 JSON 文件里；
+//! 建议对应的 Rust 逻辑文件与布局文件同名（不含后缀），如 `cloud-ui.json` ↔ `cloud-ui.rs`。
 //!
 //! 产品把窗口内容写在一份 JSON 里（标题、尺寸、页面树、控件），Rust 只保留状态与事件处理：
 //! 每帧 `AppLayout::build` 把 JSON 展开成 [`View`]，应用自己的 `Application::view` 不再手写控件。
