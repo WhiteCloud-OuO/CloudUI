@@ -1,10 +1,10 @@
-# View 控件：单选、复选、开关、滑轨与下拉按钮
+# View 控件：单选、复选、开关、滑轨、下拉与自绘面板
 
 状态：已实现。
 
 本文描述 `View` 里 5 个带物理像素尺寸 / 动画的控件，以及由 `drop_down_button` 搭出的复合控件
-「下拉式列表」。容器、列表盒与布局本身见 [`container.md`](container.md)、
-[`list-box.md`](list-box.md)、[`ui-layout.md`](ui-layout.md)。
+「下拉式列表」「日期选择」，最后是应用自由绘制的 `self_drawing_panel`。容器、列表盒与布局本身见
+[`container.md`](container.md)、[`list-box.md`](list-box.md)、[`ui-layout.md`](ui-layout.md)。
 
 ## 1. 共同约定
 
@@ -251,13 +251,38 @@ pub struct DropDownButtonStyle {
 
 ### 7.5 复用时要注意
 
-- 这是应用级复合实现，框架没有单独的 `drop_down_list` widget；
+- 这个模式已经收进 `view::ComboBox`（选择 / 过滤 / 自由文本）；需要纯列表时仍可按本节自建；
 - 列表窗口是普通独立窗口，用 `Context::open_window` 创建；要并入 IME 辅助窗口体系，
   需要换成 `AuxiliaryWindowTemplate` 的模态 / 焦点管理；
 - 列表窗口是 `top_most`，主窗口不一定是分层窗口；
 - `WindowOptions::movable` 缺省 `true`，列表窗口显式设 `false`。
 
-## 8. 主题
+## 8. calendar_box（日期选择，复合控件）
+
+`view::CalendarBox` 与下拉式列表同源：`drop_down_button`（强制 `editable = false`）+
+一个 `no_activate` 辅助窗口。窗口内容是一块自绘面板，完整绘制与交互在
+[`app-host.md`](app-host.md) 的「8.2 日期选择」里描述。要点：
+
+- 状态：`selected` / `expanded` / `enabled` / `placeholder`；`sync()` + `handle(ctx, event)`，
+  `take_changed()` 返回一次新日期；
+- 展开窗口固定 7 列 × 6 行，面板尺寸由 `CalendarStyle` 的格子边长 / 内边距 / 行高算出；
+- 月份切换只改辅助窗口自己的年月，不写回主窗口；重新展开时从选中日期（没有则今天）开始；
+- 点相邻月份的日期、Esc、点回主窗口、失焦都会收起；选中后主窗口写回 `selected`。
+
+## 9. self_drawing_panel（自绘面板）
+
+`View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)` 是应用级自绘控件：
+
+- 闭包在每次 `build` 时按面板的**实际尺寸**调用，坐标以面板左上角为原点；
+- `panel.rect` / `line` / `circle` / `text` / `text_centered` 直接生成渲染元素，
+  `panel.measure` 复用宿主传入的 `measure_text`；
+- `panel.region(name, rect)` / `region_shape` 登记局部命中区域，`View` 展开时平移到文档坐标
+  并按当前裁剪区裁剪；
+- 面板内部裁剪在自身矩形内；缺省填满父容器，需要固定尺寸时用 `set_width` / `set_height`。
+
+日历的整个面板就是用它画的，可作为复合控件里“布局简单、绘制自由”部分的参考。
+
+## 10. 主题
 
 `view::Theme` 派生这 5 个控件的样式：
 

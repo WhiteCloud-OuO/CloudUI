@@ -28,7 +28,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 ## 控件层
 
-`View` 用 `column` / `row` / `panel` / `scrollable_page` / `title_bar` / `label` / `button` / `list_box` / `text_list` / `text_edit` / `text_box` 搭页面，`build` 后转成 `Document`，按钮 / 控件同时写 `Document.regions`。
+`View` 用 `column` / `row` / `panel` / `scrollable_page` / `title_bar` / `label` / `text_block` / `button` / `list_box` / `text_list` / `text_edit` / `text_box` / `self_drawing_panel` 搭页面，`build` 后转成 `Document`，按钮 / 控件同时写 `Document.regions`。
 
 新增控件集中在：
 
@@ -36,9 +36,10 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `check_box`（复选框，连续曲率圆角、对勾、80ms 填充 / 对勾动画）；
 - `switch`（开关，240ms 填充淡入淡出 + ease-out 滑块平移）；
 - `numeric_slide_rail`（数值滑轨，i64 值域、只有滑块有命中区域）；
-- `drop_down_button`（下拉式按钮，标签 / windowless edit、展开箭头）。
+- `drop_down_button`（下拉式按钮，标签 / windowless edit、展开箭头）；
+- `self_drawing_panel`（自绘面板，按实际尺寸生成元素与局部命中区域）。
 
-属性、绘制、事件和「下拉式列表」复合控件的实现原理见
+属性、绘制、事件、`self_drawing_panel` 与「下拉式列表」/「日期选择」复合控件的实现原理见
 [view-controls.md](view-controls.md)。
 
 `View::build` 返回的 `Document.animating` 为 true 时，窗口壳用 16ms `SetTimer` 持续重绘，动画结束自动停。

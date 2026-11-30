@@ -172,6 +172,9 @@ SelfDrawingPanel {
 - 页面树新增节点类型 `self_drawing_panel`，作为普通控件参与布局；`draw` 不占布局空间。
 - `auto_size` 在页面树测量阶段调用 `LayoutMeasureHook`。
 - 列表行、工具条、状态面板等都可以用自绘面板 + 区域实现；具体业务内容不进入库的设计。
+- `cloud-ui` 的 `View` 层入口是 `View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)`：
+  闭包按面板实际尺寸生成元素与局部 `regions`，`View` 展开时平移到文档坐标；`CalendarBox`
+  的日历窗口就是用它画的。
 - 窗口通过 `Document` 使用自绘面板；窗口与页面树的关系见 [`windows.md`](windows.md) 和
   [`ui-layout.md`](ui-layout.md)。
 

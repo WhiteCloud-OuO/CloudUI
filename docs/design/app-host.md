@@ -174,7 +174,7 @@ pub trait Application {
 - 容器分两类：**控件容器**（`panel`、`scrollable_page`）与**子页面容器**（`list_box`，通用 `SubpageContainer` 预留）；
 - 控件：`label`、`text_block`（多行；`auto_text_wrapping` 按控件宽度折行，`max_lines` / `ellipsis`
   限制行数与省略号）、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、
-  `drop_down_button`、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
+  `drop_down_button`、`self_drawing_panel`（自绘面板）、`spacer`、`text_edit`、`text_box`，外加整窗 `background`；
 - 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `table`
   （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
@@ -187,10 +187,12 @@ pub trait Application {
   派生 `title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` /
   `switch()` / `numeric_slide_rail()` / `drop_down_button()` / `panel()` / `list_box(h)` /
   `text_edit()` / `text_box(h)` / `scrollable_page(h)` 等样式。
+- 自绘面板：`View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)` 在每次 `build` 时按面板实际尺寸调用
+  闭包，直接生成元素与局部命中区域；面板内部裁剪，适合日历、预览图这类自由绘制的控件。
 
 容器与列表盒的细节见 [`container.md`](container.md)、[`list-box.md`](list-box.md)、
-[`ui-layout.md`](ui-layout.md)；单选 / 复选 / 开关 / 滑轨 / 下拉按钮与下拉式列表见
-[`view-controls.md`](view-controls.md)。
+[`ui-layout.md`](ui-layout.md)；单选 / 复选 / 开关 / 滑轨 / 下拉按钮、下拉式列表、日期选择与
+自绘面板见 [`view-controls.md`](view-controls.md)。
 
 ### 8.1 下拉选择（ComboBox）
 
@@ -212,7 +214,24 @@ pub trait Application {
   输入框焦点留在主窗口；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起；
 - 鼠标在列表窗口内滚轮时，主窗口把滚轮转给列表（一格 3 行），不需要列表获得焦点。
 
-### 8.2 界面文件（JSON）与 Rust 逻辑分离
+### 8.2 日期选择（CalendarBox）
+
+`view::CalendarBox` = `drop_down_button`（强制 `editable = false`）+ 一个辅助日历窗口：
+
+- 状态：`selected`、`expanded`、`enabled`、`placeholder`；每帧 `calendar.sync()` +
+  `calendar.handle(ctx, event)`，`take_changed() -> Option<CalendarDate>` 返回一次新日期；
+- `calendar.view(&mut view)` 画按钮；未选中时显示 `placeholder`，选中后按 `CalendarStyle::date_format`
+  显示（缺省 `YYYY-MM-DD`）；
+- 日历窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点；
+  点空白处 / Esc / 点回主窗口 / 主窗口失去焦点都会收起；
+- 窗口内容是一块 `View::self_drawing_panel` 自绘面板：月份标题、上一月 / 下一月、星期行与固定 6 行日期；
+  当前选中的一天用强调色圆点，今天在日期下方画小圆点，悬停格子用 `surface_alt`；
+- 不属于本月的相邻日期以弱化颜色显示，点它同样选中并收起；
+- `CalendarStyle` 提供格子边长、内边距、标题 / 星期行高度、字号、每周第一天与星期标签；
+  `week_start` 缺省周一，星期标签顺序固定为周一…周日；
+- 禁用时按钮变灰且**不产生命中区域**；已展开的窗口收起。
+
+### 8.3 界面文件（JSON）与 Rust 逻辑分离
 
 界面可以写在 JSON 里，Rust 只保留状态与事件：`AppLayout::load` 读文件，`AppLayout::window()`
 得到窗口选项，`Application::view` 每帧调 `AppLayout::build(&mut view, &theme, &data, maximized)`
