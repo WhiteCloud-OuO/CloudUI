@@ -85,7 +85,7 @@ pub trait Application {
 | `SwitchChanged { name, value }` | 开关被按下，`value` 是取反后的新值 |
 | `SlideRailChanged { name, value }` | 数值滑轨拖动中 / 松开时的 `i64` 新值 |
 | `DropDownButtonChanged { name, expanded }` | 下拉按钮非编辑区被按下，`expanded` 是切换后的状态 |
-| `MouseWheel { delta }` | 滚轮，`120` 为一格 |
+| `MouseWheel { delta }` | 滚轮，已归一为 `1.0` 一格（原始 120 增量在窗口壳里除过） |
 | `Key { vk, pressed }` | 虚拟键按下 / 抬起（Win32 键码） |
 | `Text(String)` | 字符输入 |
 | `TextChanged { name, text }` | 某个 `text_edit` / `text_box` 的文本变化 |
@@ -244,7 +244,7 @@ pub trait Application {
 - 窗口内容是一块 `View::self_drawing_panel` 自绘面板：月份标题、上一月 / 下一月、星期行与固定 6 行日期；
   当前选中的一天用强调色圆点，今天在日期外围画 2 物理像素的强调色圆环，悬停格子用 `surface_alt`；
 - 不属于本月的相邻日期以弱化颜色显示，点它同样选中并收起；
-- 滚轮在日历窗口上：向上切上一月、向下切下一月（120 增量 = 一格，累计处理高精度滚轮）；
+- 滚轮在日历窗口上：向上切上一月、向下切下一月（事件 `delta` 的 `1.0` = 一格，累计处理高精度滚轮）；
   主窗口在指针位于日历窗口内时把滚轮转给日历；
 - 鼠标移到 `<` / `>` 上时画一个与选中日期圆形同尺寸的 `surface_alt` 圆形高亮；
 - `CalendarStyle` 提供格子边长、内边距、标题 / 星期行高度、字号、每周第一天与星期标签；
