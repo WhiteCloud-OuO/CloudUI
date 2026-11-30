@@ -235,7 +235,8 @@ pub struct DropDownButtonStyle {
   `region_screen_rect` 摆放列表窗口。
 - **位置**：列表窗口内容区**左侧与按钮左侧对齐**，**宽度与按钮宽度一致**；通常位于按钮正下方，
   内容区顶部与按钮底部间隔 **8 物理像素**。若下方放不下（窗口底部超出工作区），改为按钮正上方，
-  内容区底部与按钮顶部间隔 **8 物理像素**。
+  内容区底部与按钮顶部间隔 **8 物理像素**。位置按按钮的屏幕矩形和辅助窗口自己的阴影留白计算，
+  不使用 owner 窗口的留白。
 - **禁止拖动 / 缩放**：列表窗口 `movable = false`。窗口壳的 `WM_NCHITTEST` 不返回
   `HTCAPTION`，并在 `WM_SYSCOMMAND` 里吞掉 `SC_MOVE` / `SC_SIZE`。
 - **无标题 / 无列表边框**：`Decorations::None` + `caption_height: None`，
