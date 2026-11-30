@@ -179,6 +179,7 @@ pub trait Application {
   （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
 - `scrollable_page` 的滚轮一格按**最大滚动范围的 10%** 移动（`WHEEL_STEP_RATIO`），
   不按可见行 / 控件数；移动走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION`），列表盒仍按行 stride 即时滚；
+- 启用滚动条时内容区右侧预留 `scrollbar_width`（`content_padding`），滚动条不再与内容重叠；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
   节点尺寸 / 伸缩用 `set_width` / `set_width_percent` / `set_height` / `set_grow` / `set_shrink` /
   `set_align_self` / `set_min_width` / `set_max_width` 等调整（点；百分比相对父容器内容宽高；
