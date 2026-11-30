@@ -57,7 +57,7 @@ pub use app::{
     WindowId, WindowOptions, run_native,
 };
 #[cfg(windows)]
-pub use app_layout::{AppLayout, LayoutError};
+pub use app_layout::{AppLayout, LayoutError, LayoutEvent};
 pub use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Insets, Justify, LayoutKind, LayoutResult, Node,
     NodeId, NodeKind, PageTree, Point, Position, Rect, Size, SizeSpec,

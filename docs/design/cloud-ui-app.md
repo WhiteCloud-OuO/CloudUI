@@ -69,7 +69,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 ## 应用布局
 
-`app_layout` 把 JSON 布局转成 `View` 控件树。基本规则是：应用界面设计尽可能写在 JSON 文件里，Rust 只保留状态、事件与交互逻辑；只有库内部控件测试、渲染 / 画布级原型可以直接用 Rust 搭 `View`。格式与当前支持的节点见 [`app-layout.md`](app-layout.md)。
+`app_layout` 把 JSON 布局转成 `View` 控件树。基本规则是：应用界面设计尽可能写在 JSON 文件里，Rust 只保留状态、事件与交互逻辑；只有库内部控件测试、渲染 / 画布级原型可以直接用 Rust 搭 `View`。当前覆盖基础控件、`list_box`、`scrollable_page`、`combo_box`、`calendar_box` 与 `table`；复合控件的滚动 / 选中 / 展开状态由 `AppLayout` 持有。格式与当前支持的节点见 [`app-layout.md`](app-layout.md)。
 
 ## 示例与安装包
 

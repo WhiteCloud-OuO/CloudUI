@@ -9,30 +9,79 @@
 //! 每帧 `AppLayout::build` 把 JSON 展开成 [`View`]，应用自己的 `Application::view` 不再手写控件。
 //!
 //! 这是**应用侧布局文件**的一个稳定子集，不是完整的 v2 页面树引擎：当前支持
-//! `page` / `stem` / `panel` / `text` / `text_button` / `text_edit` / `text_box` / `spacer`，
-//! 布局支持 `flex` 的横 / 纵方向、`gap` 与统一 `padding`。未识别的节点 / 字段直接报错，
-//! 不会静默丢掉界面。完整页面树契约见 `docs/design/ui-layout.md`。
+//! `page` / `stem` / `panel` / `text` / `label` / `text_block` / `text_button` / `button` /
+//! `text_edit` / `text_box` / `list_box` / `scrollable_page` / `combo_box` / `calendar_box` /
+//! `table` / `spacer`，布局支持 `flex` 的横 / 纵方向、`gap` 与统一 `padding`。
+//! 未识别的节点类型 / 不支持的字段值直接报错，不会静默丢掉界面。完整页面树契约见
+//! `docs/design/ui-layout.md`。
+//!
+//! 复合控件（`list_box` / `scrollable_page` / `combo_box` / `calendar_box`）的跨帧状态由
+//! [`AppLayout`] 持有；应用在 `Application::update` 里每帧调用 [`AppLayout::sync`]，对每个事件调用
+//! [`AppLayout::handle`]，再用 [`AppLayout::take_events`] 取走 [`LayoutEvent`]。
 //!
 //! 文本字段支持 `{{path.to.value}}` 数据绑定，值来自每帧传入的 `serde_json::Value`；
 //! 缺失字段记一条警告并按空串处理。
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use cloud_ui_core::Edges;
+use cloud_ui_core::{Edges, GridTrack};
 use serde_json::Value;
 
-use crate::app::{Decorations, WindowOptions};
-use crate::view::{StackStyle, Theme, View};
+use crate::app::{AppEvent, Context, Decorations, WindowOptions};
+use crate::view::{
+    CalendarBox, CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, LabelStyle, ListBoxState,
+    ListItem, ScrollablePageState, StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme,
+    View,
+};
 
 /// 布局文件最大字节数。
 const MAX_LAYOUT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 应用界面文件。
-#[derive(Debug, Clone)]
 pub struct AppLayout {
     window: WindowSpec,
     page: Node,
+    state: LayoutState,
+}
+
+impl fmt::Debug for AppLayout {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AppLayout")
+            .field("window", &self.window)
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 布局前端抛给后端的控件事件。
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutEvent {
+    /// `list_box` 选中行变化。
+    ListSelected { name: String, index: usize },
+
+    /// `combo_box` 选中项变化。
+    ComboChanged { name: String, index: usize },
+
+    /// `combo_box` 提交的新文字（选中项或可编辑输入）。
+    ComboTextChanged { name: String, text: String },
+
+    /// `calendar_box` 选中日期变化。
+    CalendarChanged { name: String, date: CalendarDate },
+}
+
+/// 跨帧保存的控件状态；窗口句柄、滚动偏移、弹出窗都在这里。
+#[derive(Default)]
+struct LayoutState {
+    lists: HashMap<String, ListBoxState>,
+    pages: HashMap<String, ScrollablePageState>,
+    combos: HashMap<String, ComboBox>,
+    calendars: HashMap<String, CalendarBox>,
+    /// 列表行的 `RegionClicked` 名字 → (列表名, 行下标)。
+    actions: HashMap<String, (String, usize)>,
+    events: Vec<LayoutEvent>,
 }
 
 /// 文件里的窗口属性。
@@ -63,6 +112,13 @@ enum Node {
         text: String,
         style: TextStyle,
     },
+    TextBlock {
+        text: String,
+        style: TextStyle,
+        auto_wrap: bool,
+        max_lines: usize,
+        ellipsis: bool,
+    },
     Button {
         name: String,
         text: String,
@@ -70,16 +126,79 @@ enum Node {
     TextEdit {
         name: String,
         text: String,
+        numeric_mode: bool,
     },
     TextBox {
         name: String,
         text: String,
         height: f32,
     },
+    ListBox {
+        name: String,
+        height: f32,
+        items: Vec<ListItemSpec>,
+        selected: Option<usize>,
+    },
+    ScrollablePage {
+        name: String,
+        height: f32,
+        padding: Option<f32>,
+        gap: Option<f32>,
+        client_gap: Option<f32>,
+        scrollbar: Option<bool>,
+        children: Vec<Node>,
+    },
+    ComboBox {
+        name: String,
+        items: Vec<String>,
+        selected: Option<usize>,
+        placeholder: String,
+        width: f32,
+        editable: bool,
+        max_list_height: f32,
+    },
+    CalendarBox {
+        name: String,
+        selected: Option<CalendarDate>,
+        today: Option<CalendarDate>,
+        width: f32,
+        placeholder: String,
+    },
+    Table(TableSpec),
     Spacer {
         width: f32,
         height: f32,
     },
+}
+
+/// `list_box` 的一行。
+#[derive(Debug, Clone)]
+struct ListItemSpec {
+    title: String,
+    detail: Option<String>,
+    action: Option<String>,
+}
+
+/// `table` 的静态配置。
+#[derive(Debug, Clone)]
+struct TableSpec {
+    columns: Vec<GridTrack>,
+    header: Vec<TableCellSpec>,
+    rows: Vec<Vec<TableCellSpec>>,
+    row_gap: Option<f32>,
+    padding: Option<f32>,
+    cell_padding: Option<f32>,
+    header_background: bool,
+    separator: bool,
+    full_width: bool,
+}
+
+/// `table` 的一个单元格。
+#[derive(Debug, Clone)]
+struct TableCellSpec {
+    text: String,
+    style: Option<TextStyle>,
+    span: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -164,7 +283,13 @@ impl AppLayout {
             .get("page")
             .ok_or_else(|| LayoutError::new("缺 page 节点"))?;
         let page = parse_node(page)?;
-        Ok(Self { window, page })
+        let mut state = LayoutState::default();
+        collect_state(&page, &mut state);
+        Ok(Self {
+            window,
+            page,
+            state,
+        })
     }
 
     /// 文件里的窗口属性，转成 [`WindowOptions`]。
@@ -186,10 +311,128 @@ impl AppLayout {
         options
     }
 
+    /// 每帧在 `Application::update` 里、处理事件前调用：推进下拉框 / 日历的弹出窗状态。
+    pub fn sync(&mut self, ctx: &Context) {
+        for combo in self.state.combos.values_mut() {
+            combo.sync(ctx);
+        }
+        for calendar in self.state.calendars.values_mut() {
+            calendar.sync();
+        }
+    }
+
+    /// 把这一帧的应用事件转给布局里的复合控件，并收集界面事件。
+    ///
+    /// 必须在 `Application::update` 里对每个 `AppEvent` 调用一次；否则 `list_box` 选中、
+    /// ComboBox / CalendarBox 的展开与选择都不会更新。
+    pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
+        // 同一时间只保留一个下拉式辅助窗口，避免两个顶层弹出窗互相抢焦点。
+        if let AppEvent::DropDownButtonChanged {
+            name,
+            expanded: true,
+        } = event
+        {
+            for (other, combo) in self.state.combos.iter_mut() {
+                if other != name {
+                    combo.close();
+                }
+            }
+            for (other, calendar) in self.state.calendars.iter_mut() {
+                if other != name {
+                    calendar.close();
+                }
+            }
+        }
+
+        let LayoutState {
+            combos,
+            calendars,
+            actions,
+            lists,
+            events,
+            ..
+        } = &mut self.state;
+
+        for combo in combos.values_mut() {
+            combo.handle(ctx, event);
+        }
+        for calendar in calendars.values_mut() {
+            calendar.handle(ctx, event);
+        }
+
+        if let AppEvent::RegionClicked(action) = event
+            && let Some((name, index)) = actions.get(action).cloned()
+        {
+            let list = lists.entry(name.clone()).or_default();
+            if list.selected != Some(index) {
+                list.selected = Some(index);
+                events.push(LayoutEvent::ListSelected { name, index });
+            }
+        }
+
+        for (name, combo) in combos.iter_mut() {
+            if let Some(index) = combo.take_changed() {
+                events.push(LayoutEvent::ComboChanged {
+                    name: name.clone(),
+                    index,
+                });
+            }
+            if let Some(text) = combo.take_text_changed() {
+                events.push(LayoutEvent::ComboTextChanged {
+                    name: name.clone(),
+                    text,
+                });
+            }
+        }
+        for (name, calendar) in calendars.iter_mut() {
+            if let Some(date) = calendar.take_changed() {
+                events.push(LayoutEvent::CalendarChanged {
+                    name: name.clone(),
+                    date,
+                });
+            }
+        }
+    }
+
+    /// 取走上一轮 `handle` 之后累积的控件事件。
+    pub fn take_events(&mut self) -> Vec<LayoutEvent> {
+        std::mem::take(&mut self.state.events)
+    }
+
+    /// 是否有下拉框 / 日历的辅助窗口开着。
+    pub fn popup_open(&self) -> bool {
+        self.state.combos.values().any(ComboBox::is_expanded)
+            || self.state.calendars.values().any(CalendarBox::is_expanded)
+    }
+
+    /// `list_box` 当前选中行；控件还没建出来时为 `None`。
+    pub fn list_selected(&self, name: &str) -> Option<usize> {
+        self.state.lists.get(name).and_then(|list| list.selected)
+    }
+
+    /// `combo_box` 当前选中项；控件还没建出来时为 `None`。
+    pub fn combo_selected(&self, name: &str) -> Option<usize> {
+        self.state.combos.get(name).and_then(ComboBox::selected)
+    }
+
+    /// `combo_box` 按钮当前显示的文字。
+    pub fn combo_text(&self, name: &str) -> Option<&str> {
+        self.state.combos.get(name).map(ComboBox::selected_text)
+    }
+
+    /// `calendar_box` 当前选中日期；控件还没建出来时为 `None`。
+    pub fn calendar_selected(&self, name: &str) -> Option<CalendarDate> {
+        self.state
+            .calendars
+            .get(name)
+            .and_then(CalendarBox::selected)
+    }
+
     /// 把 JSON 界面展开到这一帧的 [`View`]。
     ///
     /// `data` 是 `{{...}}` 数据绑定的来源；`maximized` 只影响根背景圆角与标题栏按钮。
-    pub fn build(&self, view: &mut View, theme: &Theme, data: &Value, maximized: bool) {
+    /// `list_box`、`scrollable_page`、ComboBox、CalendarBox 的跨帧状态保存在 `AppLayout` 里。
+    pub fn build(&mut self, view: &mut View, theme: &Theme, data: &Value, maximized: bool) {
         let radius = if maximized {
             0.0
         } else {
@@ -199,67 +442,323 @@ impl AppLayout {
         if self.window.decorations == Decorations::None && self.window.title_bar {
             view.title_bar(&self.window.title, theme.title_bar(), maximized);
         }
-        self.build_node(view, theme, data, &self.page);
+        build_node(view, theme, data, &self.page, &mut self.state);
     }
+}
 
-    fn build_node(&self, view: &mut View, theme: &Theme, data: &Value, node: &Node) {
-        match node {
-            Node::Stack {
-                direction,
-                gap,
-                padding,
-                children,
-            } => {
-                let style = StackStyle {
-                    gap: *gap,
-                    padding: *padding,
-                };
-                let add = |ui: &mut View| {
-                    for child in children {
-                        self.build_node(ui, theme, data, child);
-                    }
-                };
-                match direction {
-                    Direction::Row => {
-                        view.row(style, add);
-                    }
-                    Direction::Column => {
-                        view.column(style, add);
-                    }
+impl Drop for AppLayout {
+    fn drop(&mut self) {
+        for combo in self.state.combos.values_mut() {
+            combo.set_enabled(false);
+        }
+        for calendar in self.state.calendars.values_mut() {
+            calendar.set_enabled(false);
+        }
+    }
+}
+
+fn build_node(view: &mut View, theme: &Theme, data: &Value, node: &Node, state: &mut LayoutState) {
+    match node {
+        Node::Stack {
+            direction,
+            gap,
+            padding,
+            children,
+        } => {
+            let style = StackStyle {
+                gap: *gap,
+                padding: *padding,
+            };
+            let add = |ui: &mut View| {
+                for child in children {
+                    build_node(ui, theme, data, child, state);
                 }
-            }
-            Node::Panel { padding, children } => {
-                let mut style = theme.panel();
-                if let Some(padding) = padding {
-                    style.padding = Edges::all(*padding);
+            };
+            match direction {
+                Direction::Row => {
+                    view.row(style, add);
                 }
-                view.panel(style, |ui| {
-                    for child in children {
-                        self.build_node(ui, theme, data, child);
-                    }
-                });
-            }
-            Node::Text { text, style } => {
-                let style = match style {
-                    TextStyle::Normal => theme.label(),
-                    TextStyle::Muted => theme.muted(),
-                    TextStyle::Title => theme.title(),
-                };
-                view.label(resolve(text, data), style);
-            }
-            Node::Button { name, text } => {
-                view.button(name, resolve(text, data), theme.button());
-            }
-            Node::TextEdit { name, text } => {
-                view.text_edit(name, resolve(text, data), theme.text_edit());
-            }
-            Node::TextBox { name, text, height } => {
-                view.text_box(name, resolve(text, data), theme.text_box(*height));
-            }
-            Node::Spacer { width, height } => {
-                view.spacer(*width, *height);
+                Direction::Column => {
+                    view.column(style, add);
+                }
             }
         }
+        Node::Panel { padding, children } => {
+            let mut style = theme.panel();
+            if let Some(padding) = padding {
+                style.padding = Edges::all(*padding);
+            }
+            view.panel(style, |ui| {
+                for child in children {
+                    build_node(ui, theme, data, child, state);
+                }
+            });
+        }
+        Node::Text { text, style } => {
+            view.label(resolve(text, data), label_style(theme, *style));
+        }
+        Node::TextBlock {
+            text,
+            style,
+            auto_wrap,
+            max_lines,
+            ellipsis,
+        } => {
+            let label = label_style(theme, *style);
+            view.text_block(
+                resolve(text, data),
+                TextBlockStyle {
+                    size: label.size,
+                    slot: label.slot,
+                    color: label.color,
+                    auto_text_wrapping: *auto_wrap,
+                    max_lines: *max_lines,
+                    ellipsis: *ellipsis,
+                    ..TextBlockStyle::default()
+                },
+            );
+        }
+        Node::Button { name, text } => {
+            view.button(name, resolve(text, data), theme.button());
+        }
+        Node::TextEdit {
+            name,
+            text,
+            numeric_mode,
+        } => {
+            view.text_edit(
+                name,
+                resolve(text, data),
+                TextEditStyle {
+                    numeric_mode: *numeric_mode,
+                    ..theme.text_edit()
+                },
+            );
+        }
+        Node::TextBox { name, text, height } => {
+            view.text_box(name, resolve(text, data), theme.text_box(*height));
+        }
+        Node::ListBox {
+            name,
+            height,
+            items,
+            ..
+        } => {
+            let items: Vec<ListItem> = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    let action = item
+                        .action
+                        .clone()
+                        .unwrap_or_else(|| list_action(name, index));
+                    let mut built = ListItem::new(resolve(&item.title, data)).action(action);
+                    if let Some(detail) = &item.detail {
+                        built = built.detail(resolve(detail, data));
+                    }
+                    built
+                })
+                .collect();
+            let list_state = state.lists.entry(name.clone()).or_default().clone();
+            view.list_box(name, &items, theme.list_box(*height), list_state);
+        }
+        Node::ScrollablePage {
+            name,
+            height,
+            padding,
+            gap,
+            client_gap,
+            scrollbar,
+            children,
+        } => {
+            let mut style = theme.scrollable_page(*height);
+            if let Some(padding) = padding {
+                style.padding = Edges::all(*padding);
+            }
+            if let Some(gap) = gap {
+                style.gap = *gap;
+            }
+            if let Some(client_gap) = client_gap {
+                style.client_gap = *client_gap;
+            }
+            if let Some(scrollbar) = scrollbar {
+                style.scrollbar = *scrollbar;
+            }
+            let page_state = state.pages.entry(name.clone()).or_default().clone();
+            view.scrollable_page(name, style, page_state, |ui| {
+                for child in children {
+                    build_node(ui, theme, data, child, state);
+                }
+            });
+        }
+        Node::ComboBox {
+            name,
+            items,
+            selected,
+            placeholder,
+            width,
+            editable,
+            max_list_height,
+        } => {
+            let combo = state.combos.entry(name.clone()).or_insert_with(|| {
+                let mut style = ComboBoxStyle {
+                    button: theme.drop_down_button(),
+                    list: theme.text_list(),
+                    theme: *theme,
+                    max_list_height: *max_list_height,
+                    ..ComboBoxStyle::default()
+                };
+                style.button.width = *width;
+                style.button.editable = *editable;
+                let mut combo = ComboBox::new(name.clone(), items.clone(), style);
+                combo.set_placeholder(placeholder.clone());
+                combo.set_selected(*selected);
+                combo
+            });
+            let style = combo.style_mut();
+            style.button = theme.drop_down_button();
+            style.button.width = *width;
+            style.button.editable = *editable;
+            style.list = theme.text_list();
+            style.theme = *theme;
+            style.max_list_height = *max_list_height;
+            let resolved: Vec<String> = items.iter().map(|item| resolve(item, data)).collect();
+            if combo.items() != resolved.as_slice() {
+                combo.set_items(resolved);
+            }
+            combo.view(view);
+        }
+        Node::CalendarBox {
+            name,
+            selected,
+            today,
+            width,
+            placeholder,
+        } => {
+            let calendar = state.calendars.entry(name.clone()).or_insert_with(|| {
+                let mut style = CalendarStyle::from_theme(*theme);
+                style.button.width = *width;
+                let mut calendar = CalendarBox::new(name.clone(), style);
+                calendar.set_placeholder(placeholder.clone());
+                calendar.set_today(today.unwrap_or_else(CalendarDate::today));
+                calendar.set_selected(*selected);
+                calendar
+            });
+            let style = calendar.style_mut();
+            *style = CalendarStyle::from_theme(*theme);
+            style.button.width = *width;
+            calendar.view(view);
+        }
+        Node::Table(spec) => {
+            let mut style = TableStyle::new(spec.columns.clone());
+            if let Some(row_gap) = spec.row_gap {
+                style.row_gap = row_gap;
+            }
+            if let Some(padding) = spec.padding {
+                style.padding = Edges::all(padding);
+            }
+            if let Some(cell_padding) = spec.cell_padding {
+                style.cell_padding = Edges::all(cell_padding);
+            }
+            style.header_background = spec.header_background.then_some(theme.surface_alt);
+            style.separator_color = theme.border;
+            if !spec.separator {
+                style.separator_thickness = 0.0;
+            }
+            let table = view.table(style, |table| {
+                if !spec.header.is_empty() {
+                    table.header(|row| {
+                        for cell in &spec.header {
+                            add_table_cell(row, cell, theme, data, true);
+                        }
+                    });
+                }
+                for (index, cells) in spec.rows.iter().enumerate() {
+                    table.row(|row| {
+                        for cell in cells {
+                            add_table_cell(row, cell, theme, data, false);
+                        }
+                    });
+                    if spec.separator && index + 1 < spec.rows.len() {
+                        table.separator();
+                    }
+                }
+            });
+            if spec.full_width {
+                view.set_width_percent(table, 1.0);
+            }
+        }
+        Node::Spacer { width, height } => {
+            view.spacer(*width, *height);
+        }
+    }
+}
+
+fn add_table_cell(
+    row: &mut crate::view::TableRow<'_>,
+    cell: &TableCellSpec,
+    theme: &Theme,
+    data: &Value,
+    header: bool,
+) {
+    let style = match (cell.style, header) {
+        (Some(style), _) => label_style(theme, style),
+        (None, true) => theme.muted(),
+        (None, false) => theme.label(),
+    };
+    let text = resolve(&cell.text, data);
+    if cell.span > 1 {
+        row.cell_span(cell.span, |ui| {
+            ui.label(text, style);
+        });
+    } else {
+        row.label(text, style);
+    }
+}
+
+fn label_style(theme: &Theme, style: TextStyle) -> LabelStyle {
+    match style {
+        TextStyle::Normal => theme.label(),
+        TextStyle::Muted => theme.muted(),
+        TextStyle::Title => theme.title(),
+    }
+}
+
+fn list_action(name: &str, index: usize) -> String {
+    format!("{name}#{index}")
+}
+
+fn collect_state(node: &Node, state: &mut LayoutState) {
+    match node {
+        Node::ListBox {
+            name,
+            items,
+            selected,
+            ..
+        } => {
+            state
+                .lists
+                .entry(name.clone())
+                .or_insert_with(|| ListBoxState {
+                    selected: *selected,
+                    ..ListBoxState::default()
+                });
+            for (index, item) in items.iter().enumerate() {
+                let action = item
+                    .action
+                    .clone()
+                    .unwrap_or_else(|| list_action(name, index));
+                state.actions.insert(action, (name.clone(), index));
+            }
+        }
+        Node::Stack { children, .. }
+        | Node::Panel { children, .. }
+        | Node::ScrollablePage { children, .. } => {
+            for child in children {
+                collect_state(child, state);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -343,19 +842,9 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 .get("text")
                 .and_then(Value::as_str)
                 .ok_or_else(|| LayoutError::new("text / label 节点缺 text"))?;
-            let style = match object.get("style").and_then(Value::as_str) {
-                None | Some("normal") => TextStyle::Normal,
-                Some("muted") => TextStyle::Muted,
-                Some("title") => TextStyle::Title,
-                Some(other) => {
-                    return Err(LayoutError::new(format!(
-                        "text.style 只支持 normal / muted / title，读到 {other}"
-                    )));
-                }
-            };
             Ok(Node::Text {
                 text: text.to_owned(),
-                style,
+                style: parse_text_style(object, "text")?,
             })
         }
         "text_button" | "button" => {
@@ -376,7 +865,15 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned();
-            Ok(Node::TextEdit { name, text })
+            let numeric_mode = object
+                .get("numeric_mode")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok(Node::TextEdit {
+                name,
+                text,
+                numeric_mode,
+            })
         }
         "text_box" => {
             let name = required_name(object)?;
@@ -392,6 +889,34 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 .unwrap_or(80.0);
             Ok(Node::TextBox { name, text, height })
         }
+        "text_block" => {
+            let text = object
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| LayoutError::new("text_block 缺 text"))?;
+            let style = parse_text_style(object, "text_block")?;
+            let auto_wrap = object
+                .get("auto_wrap")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let max_lines = object.get("max_lines").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let ellipsis = object
+                .get("ellipsis")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            Ok(Node::TextBlock {
+                text: text.to_owned(),
+                style,
+                auto_wrap,
+                max_lines,
+                ellipsis,
+            })
+        }
+        "list_box" => parse_list_box(object),
+        "scrollable_page" => parse_scrollable_page(object),
+        "combo_box" | "combobox" | "combo" => parse_combo_box(object),
+        "calendar_box" | "calendar" => parse_calendar_box(object),
+        "table" => parse_table(object),
         "spacer" => {
             let width = object
                 .get("width")
@@ -406,9 +931,336 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             Ok(Node::Spacer { width, height })
         }
         other => Err(LayoutError::new(format!(
-            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_button / button / text_edit / text_box / spacer）"
+            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / list_box / scrollable_page / combo_box / calendar_box / table / spacer）"
         ))),
     }
+}
+
+fn parse_text_style(
+    object: &serde_json::Map<String, Value>,
+    node: &str,
+) -> Result<TextStyle, LayoutError> {
+    Ok(match object.get("style").and_then(Value::as_str) {
+        None | Some("normal") => TextStyle::Normal,
+        Some("muted") => TextStyle::Muted,
+        Some("title") => TextStyle::Title,
+        Some(other) => {
+            return Err(LayoutError::new(format!(
+                "{node}.style 只支持 normal / muted / title，读到 {other}"
+            )));
+        }
+    })
+}
+
+fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let height = optional_number(object, "height")?.unwrap_or(160.0);
+    let items = object
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LayoutError::new("list_box 缺 items 数组"))?;
+    let mut parsed = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let field = format!("list_box.items[{index}]");
+        match item {
+            Value::String(text) => parsed.push(ListItemSpec {
+                title: text.clone(),
+                detail: None,
+                action: None,
+            }),
+            Value::Object(item) => {
+                let title = item
+                    .get("title")
+                    .or_else(|| item.get("text"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| LayoutError::new(format!("{field} 缺 title")))?;
+                let detail = item.get("detail").and_then(Value::as_str);
+                let action = item
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .filter(|action| !action.is_empty());
+                parsed.push(ListItemSpec {
+                    title: title.to_owned(),
+                    detail: detail.map(str::to_owned),
+                    action: action.map(str::to_owned),
+                });
+            }
+            _ => {
+                return Err(LayoutError::new(format!(
+                    "{field} 必须是字符串或 {{ title, detail?, action? }} 对象"
+                )));
+            }
+        }
+    }
+    let selected = optional_index(object, "selected")?;
+    Ok(Node::ListBox {
+        name,
+        height,
+        items: parsed,
+        selected,
+    })
+}
+
+fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let height = optional_number(object, "height")?.unwrap_or(200.0);
+    let padding = optional_number(object, "padding")?;
+    let gap = optional_number(object, "gap")?;
+    let client_gap = optional_number(object, "client_gap")?;
+    let scrollbar = object.get("scrollbar").and_then(Value::as_bool);
+    let children = parse_children(object)?;
+    Ok(Node::ScrollablePage {
+        name,
+        height,
+        padding,
+        gap,
+        client_gap,
+        scrollbar,
+        children,
+    })
+}
+
+fn parse_combo_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let items = object
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LayoutError::new("combo_box 缺 items 数组"))?;
+    let mut parsed = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let text = item
+            .as_str()
+            .ok_or_else(|| LayoutError::new(format!("combo_box.items[{index}] 必须是字符串")))?;
+        parsed.push(text.to_owned());
+    }
+    let selected = optional_index(object, "selected")?;
+    let placeholder = object
+        .get("placeholder")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let width = optional_number(object, "width")?.unwrap_or(220.0);
+    let editable = object
+        .get("editable")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let max_list_height = optional_number(object, "max_list_height")?.unwrap_or(240.0);
+    Ok(Node::ComboBox {
+        name,
+        items: parsed,
+        selected,
+        placeholder,
+        width,
+        editable,
+        max_list_height,
+    })
+}
+
+fn parse_calendar_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let selected = optional_date(object, "selected")?;
+    let today = optional_date(object, "today")?;
+    let width = optional_number(object, "width")?.unwrap_or(220.0);
+    let placeholder = object
+        .get("placeholder")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    Ok(Node::CalendarBox {
+        name,
+        selected,
+        today,
+        width,
+        placeholder,
+    })
+}
+
+fn parse_table(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let columns = match object.get("columns") {
+        None => vec![GridTrack::Fraction(1.0)],
+        Some(value) => {
+            let columns = value
+                .as_array()
+                .ok_or_else(|| LayoutError::new("table.columns 必须是数组"))?;
+            if columns.is_empty() {
+                return Err(LayoutError::new("table.columns 不能为空"));
+            }
+            columns
+                .iter()
+                .enumerate()
+                .map(|(index, value)| parse_track(value, &format!("table.columns[{index}]")))
+                .collect::<Result<Vec<_>, _>>()?
+        }
+    };
+    let header = match object.get("header") {
+        Some(value) => parse_table_cells(value, "table.header")?,
+        None => Vec::new(),
+    };
+    let rows = object
+        .get("rows")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LayoutError::new("table 缺 rows 数组"))?;
+    let mut parsed_rows = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        parsed_rows.push(parse_table_cells(row, &format!("table.rows[{index}]"))?);
+    }
+    Ok(Node::Table(TableSpec {
+        columns,
+        header,
+        rows: parsed_rows,
+        row_gap: optional_number(object, "row_gap")?,
+        padding: optional_number(object, "padding")?,
+        cell_padding: optional_number(object, "cell_padding")?,
+        header_background: object
+            .get("header_background")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        separator: object
+            .get("separator")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        full_width: object
+            .get("full_width")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    }))
+}
+
+fn parse_table_cells(value: &Value, field: &str) -> Result<Vec<TableCellSpec>, LayoutError> {
+    let cells = value
+        .as_array()
+        .ok_or_else(|| LayoutError::new(format!("{field} 必须是数组")))?;
+    cells
+        .iter()
+        .enumerate()
+        .map(|(index, cell)| parse_table_cell(cell, &format!("{field}[{index}]")))
+        .collect()
+}
+
+fn parse_table_cell(value: &Value, field: &str) -> Result<TableCellSpec, LayoutError> {
+    match value {
+        Value::String(text) => Ok(TableCellSpec {
+            text: text.clone(),
+            style: None,
+            span: 1,
+        }),
+        Value::Object(cell) => {
+            let text = cell
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| LayoutError::new(format!("{field} 缺 text")))?;
+            let span = match cell.get("span") {
+                None => 1,
+                Some(value) => value
+                    .as_u64()
+                    .filter(|span| *span > 0)
+                    .ok_or_else(|| LayoutError::new(format!("{field}.span 必须是正整数")))?
+                    as usize,
+            };
+            let style = if cell.get("style").is_some() {
+                Some(parse_text_style(cell, field)?)
+            } else {
+                None
+            };
+            Ok(TableCellSpec {
+                text: text.to_owned(),
+                style,
+                span,
+            })
+        }
+        _ => Err(LayoutError::new(format!(
+            "{field} 必须是字符串或 {{ text, style?, span? }} 对象"
+        ))),
+    }
+}
+
+fn parse_track(value: &Value, field: &str) -> Result<GridTrack, LayoutError> {
+    if let Some(fixed) = value.as_f64() {
+        let fixed = fixed as f32;
+        if !fixed.is_finite() || fixed < 0.0 {
+            return Err(LayoutError::new(format!("{field} 必须是正数")));
+        }
+        return Ok(GridTrack::Fixed(fixed));
+    }
+    let text = value
+        .as_str()
+        .map(str::trim)
+        .ok_or_else(|| LayoutError::new(format!("{field} 必须是数字或列宽字符串")))?;
+    if text.eq_ignore_ascii_case("auto") {
+        return Ok(GridTrack::Auto);
+    }
+    if let Some(fraction) = text.strip_suffix("fr") {
+        let fraction = fraction
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| LayoutError::new(format!("{field} 的 fr 值不是数字：{text}")))?;
+        if !fraction.is_finite() || fraction < 0.0 {
+            return Err(LayoutError::new(format!("{field} 的 fr 值必须是非负数")));
+        }
+        return Ok(GridTrack::Fraction(fraction));
+    }
+    if let Some(percent) = text.strip_suffix('%') {
+        let percent = percent
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| LayoutError::new(format!("{field} 的百分比不是数字：{text}")))?;
+        if !(0.0..=100.0).contains(&percent) {
+            return Err(LayoutError::new(format!("{field} 的百分比必须在 0–100")));
+        }
+        return Ok(GridTrack::Percent(percent / 100.0));
+    }
+    let fixed = text
+        .parse::<f32>()
+        .map_err(|_| LayoutError::new(format!("{field} 不是合法列宽：{text}")))?;
+    if !fixed.is_finite() || fixed < 0.0 {
+        return Err(LayoutError::new(format!("{field} 必须是正数")));
+    }
+    Ok(GridTrack::Fixed(fixed))
+}
+
+fn optional_number(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<Option<f32>, LayoutError> {
+    object
+        .get(field)
+        .map(|value| number(value, field))
+        .transpose()
+}
+
+fn optional_index(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<Option<usize>, LayoutError> {
+    let Some(value) = object.get(field) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_u64()
+        .map(|index| index as usize)
+        .map(Some)
+        .ok_or_else(|| LayoutError::new(format!("{field} 必须是非负整数")))
+}
+
+fn optional_date(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<Option<CalendarDate>, LayoutError> {
+    let Some(value) = object.get(field) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let text = value
+        .as_str()
+        .ok_or_else(|| LayoutError::new(format!("{field} 必须是 yyyy-MM-dd 字符串")))?;
+    CalendarDate::from_iso(text)
+        .map(Some)
+        .ok_or_else(|| LayoutError::new(format!("{field} 不是合法日期：{text}")))
 }
 
 fn parse_stack(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
@@ -467,7 +1319,7 @@ fn parse_children(object: &serde_json::Map<String, Value>) -> Result<Vec<Node>, 
     let children = object
         .get("children")
         .and_then(Value::as_array)
-        .ok_or_else(|| LayoutError::new("stem / panel / page 缺 children 数组"))?;
+        .ok_or_else(|| LayoutError::new("节点缺 children 数组"))?;
     children.iter().map(parse_node).collect()
 }
 
@@ -570,5 +1422,153 @@ mod tests {
         )
         .expect_err("unknown node");
         assert!(error.to_string().contains("不支持的节点类型"));
+    }
+
+    #[test]
+    fn parses_and_builds_composite_nodes() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "version": 2,
+                "page": {
+                    "children": [
+                        {
+                            "type": "list_box",
+                            "name": "recent",
+                            "height": 80,
+                            "selected": 0,
+                            "items": [
+                                "甲",
+                                { "title": "乙", "detail": "说明", "action": "row-b" }
+                            ]
+                        },
+                        {
+                            "type": "scrollable_page",
+                            "name": "page",
+                            "height": 80,
+                            "children": [{ "type": "label", "text": "页内" }]
+                        },
+                        {
+                            "type": "combo_box",
+                            "name": "combo",
+                            "items": ["一", "二"],
+                            "selected": 1,
+                            "width": 160
+                        },
+                        {
+                            "type": "calendar_box",
+                            "name": "date",
+                            "selected": "2026-11-15",
+                            "today": "2026-11-30",
+                            "width": 160
+                        },
+                        {
+                            "type": "table",
+                            "columns": [80, "1fr"],
+                            "header": ["名称", "说明"],
+                            "rows": [
+                                ["甲", "第一行"],
+                                [{ "text": "跨两列", "span": 2 }]
+                            ]
+                        },
+                        { "type": "text_block", "text": "自动换行测试", "max_lines": 2 },
+                        { "type": "text_edit", "name": "num", "text": "42", "numeric_mode": true }
+                    ]
+                }
+            }"##,
+        )
+        .expect("composite layout");
+
+        assert_eq!(
+            layout.state.lists["recent"].selected,
+            Some(0),
+            "JSON 的初始选中要进跨帧状态"
+        );
+        for action in ["recent#0", "row-b"] {
+            assert!(
+                layout.state.actions.contains_key(action),
+                "列表行动作 {action} 应登记到动作表"
+            );
+        }
+
+        let theme = Theme::dark();
+        let data = serde_json::json!({});
+        let mut view = View::new(400.0, 600.0);
+        layout.build(&mut view, &theme, &data, false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+
+        assert!(document.regions.iter().any(|region| region.name == "combo"));
+        assert!(document.regions.iter().any(|region| region.name == "date"));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::ListBox(list) if list.region_name == "recent"
+        )));
+        let metrics = view
+            .scrollable_page_metrics("page")
+            .expect("可滚动页面应记录 metrics");
+        assert!(metrics.viewport_height > 0.0);
+        assert_eq!(layout.list_selected("recent"), Some(0));
+        assert_eq!(layout.combo_selected("combo"), Some(1));
+        assert_eq!(layout.combo_text("combo"), Some("二"));
+        assert_eq!(
+            layout.calendar_selected("date"),
+            CalendarDate::new(2026, 11, 15)
+        );
+    }
+
+    #[test]
+    fn parses_table_column_tracks() {
+        let layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [{
+                    "type": "table",
+                    "columns": [100, "1fr", "50%", "auto"],
+                    "rows": []
+                }] }
+            }"#,
+        )
+        .expect("table layout");
+        let Node::Stack { children, .. } = &layout.page else {
+            panic!("根应是 stack");
+        };
+        let Node::Table(table) = &children[0] else {
+            panic!("第一个节点应是表格");
+        };
+        assert_eq!(
+            table.columns,
+            [
+                GridTrack::Fixed(100.0),
+                GridTrack::Fraction(1.0),
+                GridTrack::Percent(0.5),
+                GridTrack::Auto,
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_bad_composite_fields() {
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [{
+                    "type": "calendar_box",
+                    "name": "date",
+                    "selected": "2026-13-01"
+                }] }
+            }"#,
+        )
+        .expect_err("bad date");
+        assert!(error.to_string().contains("不是合法日期"));
+
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [{
+                    "type": "table",
+                    "columns": ["12em"],
+                    "rows": []
+                }] }
+            }"#,
+        )
+        .expect_err("bad track");
+        assert!(error.to_string().contains("不是合法列宽"));
     }
 }

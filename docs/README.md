@@ -23,7 +23,7 @@
 | [design/cloud-ui-app.md](design/cloud-ui-app.md) | cloud-ui 独立应用总览：分层、应用入口、窗口与贴图、控件、文本编辑、对话框、示例与边界 |
 | [design/windows.md](design/windows.md) | 自绘窗口模型：独立窗口 / 辅助窗口、所有权、桥接、焦点、资产克隆与窃取、渲染与区域 |
 | [design/app-host.md](design/app-host.md) | 独立应用宿主：`run_native`、窗口选项、标题栏、多窗口、蒙版、托盘、控件层与主题 |
-| [design/app-layout.md](design/app-layout.md) | 应用布局文件：前端 JSON + 后端 Rust 的分离、文件结构、节点、数据绑定与加载 API |
+| [design/app-layout.md](design/app-layout.md) | 应用布局文件：前端 JSON + 后端 Rust 的分离、文件结构、节点、复合控件状态与事件、数据绑定与加载 API |
 | [design/dialog.md](design/dialog.md) | 内置对话框：类与属性、消息对话框、文本输入对话框、同步模态、拖拽与输入屏蔽 |
 | [design/text-edit.md](design/text-edit.md) | 文本编辑宿主：windowless RichEdit、几何 / DPI、单行与多行、事件、焦点与屏蔽 |
 | [design/view-controls.md](design/view-controls.md) | View 控件：单选、复选、开关、数值滑轨、下拉按钮与下拉式列表复合控件 |

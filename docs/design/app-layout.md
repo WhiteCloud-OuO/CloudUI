@@ -35,7 +35,7 @@ run_native(options, App { layout, ... })?;
 
 - 文件上限 4 MB；UTF-8（允许 BOM）；
 - 根必须是对象；`page` 必需；可选的 `version` 只接受 `2`；
-- 读到不认识的节点类型 / 字段会返回 `LayoutError`，不会静默丢掉界面。
+- 读到不支持的节点类型 / 字段值会返回 `LayoutError`，不会静默丢掉界面。
 
 ## 2. 文件结构
 
@@ -85,12 +85,14 @@ run_native(options, App { layout, ... })?;
 
 `page` 本身就是根 `stem`，必须有 `children`。
 
-### 3.2 控件
+### 3.2 基础控件
 
 ```json
 { "type": "label", "text": "你好，{{user.name}}" , "style": "muted" }
+{ "type": "text_block", "text": "一段会自动换行的说明", "max_lines": 3 }
 { "type": "text_button", "name": "ok", "text": "确定" }
 { "type": "text_edit", "name": "input", "text": "{{user.name}}" }
+{ "type": "text_edit", "name": "count", "text": "42", "numeric_mode": true }
 { "type": "text_box", "name": "notes", "text": "第一行\n第二行", "height": 80 }
 { "type": "spacer", "height": 12 }
 ```
@@ -98,15 +100,194 @@ run_native(options, App { layout, ... })?;
 | 类型 | 必填 | 说明 |
 |---|---|---|
 | `text` / `label` | `text` | 单行文字；`style`：`normal`（缺省）/ `muted` / `title` |
+| `text_block` | `text` | 多行文字；`auto_wrap` 缺省 `true`，`max_lines` 缺省 `0`（不限），`ellipsis` 缺省 `true` |
 | `text_button` / `button` | `name`、`text` | `name` 是 `AppEvent::RegionClicked` 收到的区域名 |
-| `text_edit` | `name` | 单行编辑框；`text` 为初始文本 |
+| `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`numeric_mode` 打开数字输入模式 |
 | `text_box` | `name` | 多行编辑框；`height` 缺省 80 |
 | `spacer` | — | `width` / `height` 缺省 0 |
 
 样式（颜色、字号、圆角、按钮底色）来自应用当前的 `view::Theme`；JSON 只管结构与内容，
 所以同一份界面可以直接跑深色 / 浅色主题。
 
-## 4. 数据绑定
+### 3.3 列表盒 `list_box`
+
+```json
+{
+  "type": "list_box",
+  "name": "recent",
+  "height": 160,
+  "selected": 0,
+  "items": [
+    "纯文字行",
+    { "title": "带说明的行", "detail": "右侧说明", "action": "row-detail" }
+  ]
+}
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `name` | 必填 | 控件名，同时是滚动目标名 |
+| `height` | 160 | 视口高度（点） |
+| `items` | 必填 | 字符串或 `{ title, detail?, action? }` |
+| `selected` | 无 | 初始选中行 |
+
+- `action` 不写时，行动作自动是 `列表名#行下标`（如 `recent#0`），点击后会更新选中行并抛
+  `LayoutEvent::ListSelected`；写了 `action` 时仍会更新选中行，同时应用也会收到该
+  `AppEvent::RegionClicked(action)`。
+- 行标题 / 说明支持 `{{...}}`；选中行与滚动偏移由 `AppLayout` 跨帧保存。
+
+### 3.4 可滚动页面 `scrollable_page`
+
+```json
+{
+  "type": "scrollable_page",
+  "name": "settings-page",
+  "height": 360,
+  "gap": 8,
+  "padding": 4,
+  "children": [
+    { "type": "label", "text": "页内内容" }
+  ]
+}
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `name` | 必填 | 控件名，同时是滚动目标名 |
+| `height` | 200 | 视口高度（点） |
+| `padding` | 0 | 客户区以内的内容留白 |
+| `gap` | 主题值 | 子节点间距 |
+| `client_gap` | 主题值 | 客户区与控件边界的间隙 |
+| `scrollbar` | `true` | 是否显示右侧滚动条 |
+| `children` | 必填 | 页面内容，节点规则与普通容器相同 |
+
+滚动偏移由 `AppLayout` 跨帧保存，窗口壳的滚轮 / 拖动直接写这份状态。
+
+### 3.5 下拉框 `combo_box`
+
+```json
+{
+  "type": "combo_box",
+  "name": "theme",
+  "items": ["浅色", "深色"],
+  "selected": 0,
+  "placeholder": "请选择",
+  "width": 220,
+  "editable": false
+}
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `name` | 必填 | 按钮区域名 |
+| `items` | 必填 | 字符串数组，支持 `{{...}}` |
+| `selected` | 无 | 初始选中项 |
+| `placeholder` | 空串 | 未选中时的按钮文字 |
+| `width` | 220 | 按钮宽度（点） |
+| `editable` | `false` | 可输入过滤 |
+| `max_list_height` | 240 | 弹出列表最大高度（点） |
+
+选择变化抛 `LayoutEvent::ComboChanged`，提交的新文字（选中项或可编辑输入）抛
+`LayoutEvent::ComboTextChanged`。弹出列表是独立的辅助窗口，由 `AppLayout` 管理。
+
+### 3.6 日期框 `calendar_box`
+
+```json
+{
+  "type": "calendar_box",
+  "name": "date",
+  "selected": "2026-11-15",
+  "today": "2026-11-30",
+  "placeholder": "请选择日期",
+  "width": 220
+}
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `name` | 必填 | 按钮区域名 |
+| `selected` | 无 | 初始选中日期，`yyyy-MM-dd` |
+| `today` | 系统今天 | 今天标记，`yyyy-MM-dd` |
+| `placeholder` | 空串 | 未选中时的按钮文字 |
+| `width` | 220 | 按钮宽度（点） |
+
+选择变化抛 `LayoutEvent::CalendarChanged`；日期非法时加载直接报错。
+
+### 3.7 表格 `table`
+
+```json
+{
+  "type": "table",
+  "columns": [100, "1fr", "50%", "auto"],
+  "header": ["名称", "说明", "状态", "备注"],
+  "rows": [
+    ["甲", "第一行", "正常", "—"],
+    [{ "text": "跨两列的整行内容", "span": 2, "style": "muted" }]
+  ],
+  "row_gap": 0,
+  "cell_padding": 4,
+  "header_background": true,
+  "separator": true,
+  "full_width": true
+}
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `columns` | `["1fr"]` | 列宽：数字 = 固定点；`"1fr"` = 分数；`"50%"` = 百分比；`"auto"` = 内容宽 |
+| `header` | 无 | 表头单元格数组 |
+| `rows` | 必填 | 二维单元格数组 |
+| `row_gap` | 0 | 行间距 |
+| `padding` | 0 | 表格外框内边距 |
+| `cell_padding` | 4 | 单元格内边距 |
+| `header_background` | `true` | 表头是否用主题 `surface_alt` 底色 |
+| `separator` | `true` | 数据行之间是否画分隔线 |
+| `full_width` | `true` | 是否自动 `set_width_percent(1.0)` |
+
+单元格可以是字符串，也可以是 `{ text, style?, span? }`；表头单元格未写 `style` 时按
+`muted` 绘制，数据单元格未写时按 `normal` 绘制。单元格文字支持 `{{...}}`。
+
+## 4. 复合控件状态与事件
+
+`AppLayout` 自己保存 `list_box` / `scrollable_page` / `combo_box` / `calendar_box` 的跨帧
+状态（滚动句柄、选中行、展开的辅助窗口等），所以 `build` 需要 `&mut self`：
+
+```rust
+fn update(&mut self, ctx: &mut Context) {
+    // 先推进弹出窗 / 辅助窗口状态。
+    self.layout.sync(ctx);
+    for event in ctx.events() {
+        // 把事件转给布局里的复合控件。
+        self.layout.handle(ctx, event);
+        // 应用自己的后端逻辑照常处理事件。
+    }
+    for event in self.layout.take_events() {
+        match event {
+            LayoutEvent::ListSelected { name, index } => { /* ... */ }
+            LayoutEvent::ComboChanged { name, index } => { /* ... */ }
+            LayoutEvent::ComboTextChanged { name, text } => { /* ... */ }
+            LayoutEvent::CalendarChanged { name, date } => { /* ... */ }
+        }
+    }
+}
+```
+
+- `sync` 在每帧处理事件前调用一次；
+- `handle` 对每个 `AppEvent` 调用一次；
+- `take_events` 取走这一轮累积的 `LayoutEvent`，后端按控件名分派业务逻辑；
+- 需要读当前值时用 `list_selected(name)` / `combo_selected(name)` / `combo_text(name)` /
+  `calendar_selected(name)`；
+- `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开；
+- 多个下拉式辅助窗口互斥由 `AppLayout::handle` 处理，不需要应用自己关另一个。
+
+`Application::view` 仍然只准备数据和调用 `build`：
+
+```rust
+let data = json!({ "user": self.user });
+self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
+```
+
+## 5. 数据绑定
 
 - 文本字段支持 `{{path.to.value}}`，路径按 `.` 取对象字段，数字下标取数组元素；
 - 值来自 `build` 每帧传入的 `serde_json::Value`；
@@ -115,14 +296,14 @@ run_native(options, App { layout, ... })?;
 
 按状态切换文字、按钮标签时，由 Rust 改变量再传入 data，不需要改 JSON 结构。
 
-## 5. 与完整页面树的关系
+## 6. 与完整页面树的关系
 
-本文件描述的是**应用侧布局子集**：容器 / 控件 / 纵向横向排列 / 间距与内边距，足够搭普通设置页、
-表单和工具面板。完整 v2 页面树（flex / linear / grid / responsive、子页面、列表盒、数据上下文、
-状态值等）见 [`ui-layout.md`](ui-layout.md)；它目前由脚本侧使用，应用宿主的 JSON 加载器还没有接
-全部节点类型，遇到不支持的节点会明确报错。
+本文件描述的是**应用侧布局子集**：容器 / 基础控件 / 列表盒 / 可滚动页面 / 下拉框 /
+日期框 / 表格，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
+responsive、子页面、数据上下文、状态值等）见 [`ui-layout.md`](ui-layout.md)；
+它目前由脚本侧使用，应用宿主的 JSON 加载器还没有接全部节点类型，遇到不支持的节点会明确报错。
 
-## 6. 约定
+## 7. 约定
 
 - **基本规则**：应用界面设计尽可能由 JSON 文件实现；Rust 文件只保留状态、事件与交互逻辑。
 - **一个页面的布局写在一个 JSON 文件里**，不按控件 / 区域拆成多份；当前 `AppLayout` 的一个 JSON 对应一个窗口的根页面。
@@ -130,6 +311,7 @@ run_native(options, App { layout, ... })?;
 - 建议对应这个页面的后端逻辑文件与布局文件**同名（不含后缀）**：`cloud-ui.json` ↔ `cloud-ui.rs`；
   目录可以不同，但文件主名保持一致。
 - 控件 `name` 必须非空；应用按它处理 `RegionClicked` / `TextChanged`。
+- 复合控件的滚动 / 选中 / 展开状态由 `AppLayout` 保存；后端不要再另存一份界面状态。
 - 布局文件只描述界面，不写事件处理、不写业务状态。
 - 修改 JSON 不需要改 Rust 代码；只有新增节点类型 / 绑定语义才需要扩展加载器。
 - 加载器缺节点类型时补加载器，不要为了绕过一个字段把整页退回 Rust 手搭 `View`。
