@@ -5,6 +5,8 @@ Windows 专用的自绘 UI 库。本仓库同时存放设计文档与可独立�
 
 - 只做 Windows，不引入 macOS / Linux 后端。
 - 不包含具体宿主产品的业务逻辑；产品怎么用库，写在产品自己的仓库。
+- 基本规则：应用界面尽可能写在 JSON（`AppLayout`）里，Rust 只保留状态、事件与交互逻辑；
+  见 [BasicRules.md](BasicRules.md)。
 - 设计文档入口：[docs/README.md](docs/README.md)。
 
 ## 代码

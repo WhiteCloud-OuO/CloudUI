@@ -6,6 +6,7 @@
 
 - 本目录只写 Rust 库 crate `cloudui` 本身的设计。
 - 不写具体宿主产品或业务系统的逻辑、配置、数据、交互和实现细节；产品侧怎么用 `cloudui`，写在产品自己的仓库。
+- 代码基本规则见 [../BasicRules.md](../BasicRules.md)：应用界面尽可能用 JSON（`AppLayout`）描述，Rust 只保留状态、事件与交互逻辑。
 - 文档写中文，代码标识符一律英文。实现与文档产生分歧时以 `cloudui` 代码为准，并同步更新文档。
 - 当前代码 workspace 的包名是 `cloud-ui`（Rust 路径 `cloud_ui`）；文档里的 `cloudui` 指同一个库。
 
