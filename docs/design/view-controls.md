@@ -246,6 +246,10 @@ pub struct DropDownButtonStyle {
   `InvalidateRect`，列表窗口按标记选 `Theme::light()` / `dark()`，背景 / 文字 / 悬停色一起变。
 - **窗口尺寸变化**：若按钮所在布局随窗口尺寸变化，还要在 `Resized` 后重排列表窗口；
   移动由 `Moved` 负责。
+- **焦点**：主窗口 `Focused(false)` 只在 `GetForegroundWindow()` 既不是主窗口、也不是列表窗口时
+  才收起；`no_activate` 辅助窗自身成为前台时不能关。
+- **互斥**：同一宿主有多个下拉式辅助窗口时，打开一个前先 `close()` 另一个，避免两个顶层弹出窗
+  反复抢焦点 / z-order。
 
 ### 7.4 和 windowless edit 的关系
 
@@ -272,6 +276,8 @@ pub struct DropDownButtonStyle {
 - 展开窗口固定 7 列 × 6 行，面板尺寸由 `CalendarStyle` 的格子边长 / 内边距 / 行高算出；
 - 月份切换只改辅助窗口自己的年月，不写回主窗口；重新展开时从选中日期（没有则今天）开始；
 - 点相邻月份的日期、Esc、点回主窗口、失焦都会收起；选中后主窗口写回 `selected`；
+- 失焦收起同样先看 `GetForegroundWindow()`：前台是主窗口或日历窗口时不收起；
+  与 ComboBox 同处一个宿主时，打开一个前先 `close()` 另一个；
 - 位置：内容区右侧与按钮右侧对齐，宽度取 `CalendarStyle::width()`；下方放不下时翻到按钮上方，
   上下间隔都是 **8 物理像素**。
 
