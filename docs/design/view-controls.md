@@ -232,7 +232,10 @@ pub struct DropDownButtonStyle {
   `WindowId::close()`，清掉 `WindowId` / 打开标记；列表窗口的 `Drop` 也会复位打开标记。
   按钮点自己一下不会自动关列表，收起由应用统一处理。
 - **跟随主窗口移动**：主窗口 `WM_MOVE` 派 `AppEvent::Moved`；应用收到后重新用
-  `region_screen_rect` + 8px 间隔 `SetWindowPos` 列表窗口。
+  `region_screen_rect` 摆放列表窗口。
+- **位置**：列表窗口内容区**左侧与按钮左侧对齐**，**宽度与按钮宽度一致**；通常位于按钮正下方，
+  内容区顶部与按钮底部间隔 **8 物理像素**。若下方放不下（窗口底部超出工作区），改为按钮正上方，
+  内容区底部与按钮顶部间隔 **8 物理像素**。
 - **禁止拖动 / 缩放**：列表窗口 `movable = false`。窗口壳的 `WM_NCHITTEST` 不返回
   `HTCAPTION`，并在 `WM_SYSCOMMAND` 里吞掉 `SC_MOVE` / `SC_SIZE`。
 - **无标题 / 无列表边框**：`Decorations::None` + `caption_height: None`，
@@ -267,7 +270,9 @@ pub struct DropDownButtonStyle {
   `take_changed()` 返回一次新日期；
 - 展开窗口固定 7 列 × 6 行，面板尺寸由 `CalendarStyle` 的格子边长 / 内边距 / 行高算出；
 - 月份切换只改辅助窗口自己的年月，不写回主窗口；重新展开时从选中日期（没有则今天）开始；
-- 点相邻月份的日期、Esc、点回主窗口、失焦都会收起；选中后主窗口写回 `selected`。
+- 点相邻月份的日期、Esc、点回主窗口、失焦都会收起；选中后主窗口写回 `selected`；
+- 位置：内容区右侧与按钮右侧对齐，宽度取 `CalendarStyle::width()`；下方放不下时翻到按钮上方，
+  上下间隔都是 **8 物理像素**。
 
 ## 9. self_drawing_panel（自绘面板）
 
