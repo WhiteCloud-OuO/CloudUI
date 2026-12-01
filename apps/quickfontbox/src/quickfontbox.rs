@@ -638,7 +638,8 @@ impl Application for FontPopup {
                         text.underline = preview_selection.underline;
                         text.strike = preview_selection.strike;
                         let y = ((panel.height() - text.size * 1.25) * 0.5).max(2.0);
-                        panel.styled_text("示例文字", 12.0, y, text);
+                        let x = ((panel.width() - text.size * 4.0) * 0.5).max(2.0);
+                        panel.styled_text("示例文字", x, y, text);
                     },
                 );
                 ui.set_width_percent(preview, 1.0);
