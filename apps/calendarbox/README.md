@@ -10,6 +10,7 @@ cargo run --release -p calendarbox
 - 页面后端：`src/app.rs`
 - 第一个 `calendar_box`（`date`）从日期模式开始；
 - 第二个 `calendar_box`（`months`）用 JSON 的 `"month_mode": true` 验证初始月份模式；
+- 今天的外圈跟随系统日期（样例不在 JSON 里固定 `today`）；
 - 单击日历标题 `YYYY年MM月` 切换日期 / 月份模式；月份模式显示 3 列 × 4 行月份名称，
   标题变成 `YYYY年`；
 - 单击月份切回日期模式并把当前月份改为该月；滚轮和 `<` / `>` 在日期模式切月、月份模式切年；

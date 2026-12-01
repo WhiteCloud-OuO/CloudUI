@@ -21,7 +21,6 @@
         "type": "calendar_box",
         "name": "date",
         "selected": "2026-11-30",
-        "today": "2026-11-30",
         "placeholder": "请选择日期",
         "width": 260
       },
@@ -37,7 +36,6 @@
         "type": "calendar_box",
         "name": "months",
         "selected": "2026-11-15",
-        "today": "2026-11-30",
         "width": 260,
         "month_mode": true
       },
