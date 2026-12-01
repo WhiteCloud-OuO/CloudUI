@@ -7,6 +7,8 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod macros;
 mod child;
 mod demo;
 mod list_popup;

@@ -34,26 +34,50 @@ impl Child {
         options.min_size = Some((360.0, 220.0));
         options
     }
+
+    fn on_pointer(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        match event {
+            AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+            AppEvent::MouseLeft => self.pointer = None,
+            _ => {}
+        }
+    }
+
+    fn on_child_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::TextChanged { name, text } = event
+            && name == "child"
+        {
+            self.text = text.clone();
+        }
+    }
+
+    fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+            && *vk == 0x1B
+        {
+            ctx.close();
+        }
+    }
+
+    region_button!(on_close_button, CLOSE_ACTION, |_demo, ctx| {
+        ctx.close();
+    });
 }
 
 impl Application for Child {
     fn update(&mut self, ctx: &mut Context) {
         let _ = self.layout.update(ctx);
-        for event in ctx.events() {
-            match event {
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
-                AppEvent::MouseLeft => self.pointer = None,
-                AppEvent::RegionClicked(name) if name == CLOSE_ACTION => ctx.close(),
-                AppEvent::TextChanged { name, text } if name == "child" => {
-                    self.text = text.clone();
-                }
-                AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
-                    if *vk == 0x1B =>
-                {
-                    ctx.close()
-                }
-                _ => {}
-            }
+        let events = ctx.events().to_vec();
+        for event in &events {
+            route!(
+                self,
+                ctx,
+                event;
+                on_pointer,
+                on_child_text,
+                on_escape,
+                on_close_button,
+            );
         }
     }
 

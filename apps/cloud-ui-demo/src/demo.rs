@@ -1,4 +1,7 @@
 //! 主窗口后端：状态、事件、对话框、托盘与动态数据；界面在 `demo.json`。
+//!
+//! 事件按控件拆成独立方法（`on_click_button` / `on_theme_button` / `on_dropdown_edit` 等），
+//! `Application::update` 只用 `route!` 组合调用，不再写一个巨大的 `match event`。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -305,170 +308,233 @@ impl Demo {
             },
         }
     }
-}
 
-impl Application for Demo {
-    fn update(&mut self, ctx: &mut Context) {
-        let _ = self.layout.update(ctx);
-        for event in ctx.events() {
+    fn toggle_list(&mut self, ctx: &Context, name: &str, expanded: bool) {
+        if expanded {
+            self.open_list_window(ctx, name);
+        } else {
+            self.close_list_window();
+        }
+    }
+
+    fn on_pointer(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        match event {
+            AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+            AppEvent::MouseLeft => self.pointer = None,
+            _ => {}
+        }
+    }
+
+    fn on_window_moved(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if matches!(event, AppEvent::Moved)
+            && let Some(name) = self.list_anchor.clone()
+        {
+            self.position_list_window(ctx, &name);
+        }
+    }
+
+    fn on_double_click(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RegionDoubleClicked(name) = event {
+            self.double_click = Some(name.clone());
+        }
+    }
+
+    fn on_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Text(text) = event {
+            self.typed.push_str(text);
+        }
+    }
+
+    fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+            && *vk == 0x1B
+        {
+            ctx.close();
+        }
+    }
+
+    fn on_tray(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Tray(event) = event {
             match event {
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
-                AppEvent::MouseLeft => self.pointer = None,
-                AppEvent::Moved => {
-                    if let Some(name) = self.list_anchor.clone() {
-                        self.position_list_window(ctx, &name);
-                    }
-                }
-                AppEvent::RegionDoubleClicked(name) => self.double_click = Some(name.clone()),
-                AppEvent::RegionClicked(name) if name == "click" => self.clicks += 1,
-                AppEvent::RegionClicked(name) if name == "theme" => {
-                    self.light = !self.light;
-                    self.light_flag.set(self.light);
-                    if let Some(id) = self.list_window {
-                        unsafe {
-                            let _ = InvalidateRect(Some(HWND(id.raw() as _)), None, false);
-                        }
-                    }
-                }
-                AppEvent::RegionClicked(name) if name == "mask" => self.masked = !self.masked,
-                AppEvent::RadioButtonChanged {
-                    name,
-                    group: _,
-                    value,
-                } if *value => {
-                    if let Some(index) = name
-                        .strip_prefix("radio-")
-                        .and_then(|index| index.parse::<usize>().ok())
-                    {
-                        self.radio_choice = index;
-                        self.radio_event = Some(format!("{name} → 选中"));
-                    } else if let Some(index) = name
-                        .strip_prefix("radio2-")
-                        .and_then(|index| index.parse::<usize>().ok())
-                    {
-                        self.radio_choice2 = index;
-                        self.radio_event2 = Some(format!("{name} → 选中"));
-                    }
-                }
-                AppEvent::CheckBoxChanged { name, value } => {
-                    match name.as_str() {
-                        "check-a" => self.check_a = *value,
-                        "check-b" => self.check_b = *value,
-                        _ => {}
-                    }
-                    self.check_event = Some(format!("{name} → {value}"));
-                }
-                AppEvent::SwitchChanged { name, value } => {
-                    match name.as_str() {
-                        "switch-a" => self.switch_a = *value,
-                        "switch-b" => self.switch_b = *value,
-                        _ => {}
-                    }
-                    self.switch_event = Some(format!("{name} → {value}"));
-                }
-                AppEvent::SlideRailChanged { value, .. } => self.slide_value = *value,
-                AppEvent::DropDownButtonChanged { name, expanded } => {
-                    match name.as_str() {
-                        "dropdown-label" => self.dropdown_expanded = *expanded,
-                        "dropdown-edit" => self.dropdown_expanded_edit = *expanded,
-                        _ => {}
-                    }
-                    if *expanded {
-                        self.open_list_window(ctx, name);
-                    } else {
-                        self.close_list_window();
-                    }
-                }
-                AppEvent::RegionClicked(name) if name == "notes_wrap" => {
-                    self.wrap_notes = !self.wrap_notes
-                }
-                AppEvent::RegionClicked(name) if name == "dialog" => {
-                    let mut dialog = MessageDialog::new(
-                        "消息对话框",
-                        "这是一个同步消息对话框。\n点下面任意一个按钮返回下标。",
-                        "warning",
-                        &["确定", "取消"],
-                    );
-                    // 对话框是类：属性在 `show` 之前改才有效。
-                    dialog.style.text_size = Some(15.0);
-                    self.dialog_result = Some(dialog.show());
-                }
-                AppEvent::RegionClicked(name) if name == "list_dialog" => {
-                    let dialog = TextListDialog::new(
-                        "选择一项",
-                        "请选择列表中的一项；确定返回选中项下标，取消返回 -1。",
-                        TEXT_LIST.iter().copied(),
-                    );
-                    self.list_dialog_result = Some(dialog.show());
-                }
-                AppEvent::RegionClicked(name) if name == "text_input" => {
-                    let dialog = TextInputDialog::new(
-                        "单行文本输入",
-                        "请输入一行文本；确定返回内容，取消返回默认值。",
-                        false,
-                        "默认\n文本",
-                    );
-                    self.typed = dialog.show();
-                }
-                AppEvent::RegionClicked(name) if name == "text_box_input" => {
-                    let dialog = TextInputDialog::new(
-                        "多行文本输入",
-                        "可以输入多行；确定返回内容，取消返回默认值。",
-                        true,
-                        "第一行\n第二行",
-                    );
-                    self.notes = dialog.show();
-                }
-                AppEvent::RegionClicked(name) if name == "p0_demo" => match P0Demo::new() {
-                    Ok(p0) => {
-                        if let Some(id) = ctx.open_window(p0.window_options(), p0) {
-                            // 从分层主窗口打开系统窗口时，新窗口可能只显示不激活；测试页主动置前。
-                            unsafe {
-                                let _ = SetForegroundWindow(HWND(id.raw() as _));
-                            }
-                        }
-                    }
-                    Err(error) => tracing::error!(%error, "P0 布局加载失败"),
+                TrayEvent::LeftClick | TrayEvent::DoubleClick => ctx.show(),
+                TrayEvent::RightClick => {}
+                TrayEvent::Menu(id) => match id.as_str() {
+                    "show" => ctx.show(),
+                    "hide" => ctx.hide(),
+                    "quit" => ctx.close(),
+                    _ => {}
                 },
-                AppEvent::RegionClicked(name) if name == "open" => match Child::new() {
-                    Ok(child) => {
-                        let _ = ctx.open_window(child.window_options(), child);
-                    }
-                    Err(error) => tracing::error!(%error, "子窗口布局加载失败"),
-                },
-                AppEvent::RegionClicked(name) if name == "hide" => ctx.hide(),
-                AppEvent::Tray(event) => match event {
-                    TrayEvent::LeftClick | TrayEvent::DoubleClick => ctx.show(),
-                    TrayEvent::RightClick => {}
-                    TrayEvent::Menu(id) => match id.as_str() {
-                        "show" => ctx.show(),
-                        "hide" => ctx.hide(),
-                        "quit" => ctx.close(),
-                        _ => {}
-                    },
-                },
-                AppEvent::RegionClicked(name) if name == MINIMIZE_ACTION => ctx.minimize(),
-                AppEvent::RegionClicked(name) if name == MAXIMIZE_ACTION => ctx.toggle_maximize(),
-                AppEvent::RegionClicked(name) if name == CLOSE_ACTION => ctx.close(),
-                AppEvent::TextChanged { name, text } if name == "input" => {
-                    self.typed = text.clone();
-                }
-                AppEvent::TextChanged { name, text } if name == "notes" => {
-                    self.notes = text.clone();
-                }
-                AppEvent::TextChanged { name, text } if name == "dropdown-edit/edit" => {
-                    self.dropdown_text = text.clone();
-                }
-                AppEvent::Text(text) => self.typed.push_str(text),
-                AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
-                    if *vk == 0x1B =>
-                {
-                    ctx.close()
-                }
-                _ => {}
             }
         }
-        // 主页面 list_box 的选中状态由 AppLayout 维护；update 里已经取走布局事件。
+    }
+
+    region_button!(on_click_button, "click", |demo, _ctx| {
+        demo.clicks += 1;
+    });
+
+    region_button!(on_text_input_button, "text_input", |demo, _ctx| {
+        let dialog = TextInputDialog::new(
+            "单行文本输入",
+            "请输入一行文本；确定返回内容，取消返回默认值。",
+            false,
+            "默认\n文本",
+        );
+        demo.typed = dialog.show();
+    });
+
+    region_button!(on_text_box_input_button, "text_box_input", |demo, _ctx| {
+        let dialog = TextInputDialog::new(
+            "多行文本输入",
+            "可以输入多行；确定返回内容，取消返回默认值。",
+            true,
+            "第一行\n第二行",
+        );
+        demo.notes = dialog.show();
+    });
+
+    region_button!(on_theme_button, "theme", |demo, _ctx| {
+        demo.light = !demo.light;
+        demo.light_flag.set(demo.light);
+        if let Some(id) = demo.list_window {
+            unsafe {
+                let _ = InvalidateRect(Some(HWND(id.raw() as _)), None, false);
+            }
+        }
+    });
+
+    region_button!(on_notes_wrap_button, "notes_wrap", |demo, _ctx| {
+        demo.wrap_notes = !demo.wrap_notes;
+    });
+
+    region_button!(on_mask_button, "mask", |demo, _ctx| {
+        demo.masked = !demo.masked;
+    });
+
+    region_button!(on_dialog_button, "dialog", |demo, _ctx| {
+        let mut dialog = MessageDialog::new(
+            "消息对话框",
+            "这是一个同步消息对话框。\n点下面任意一个按钮返回下标。",
+            "warning",
+            &["确定", "取消"],
+        );
+        // 对话框是类：属性在 `show` 之前改才有效。
+        dialog.style.text_size = Some(15.0);
+        demo.dialog_result = Some(dialog.show());
+    });
+
+    region_button!(on_list_dialog_button, "list_dialog", |demo, _ctx| {
+        let dialog = TextListDialog::new(
+            "选择一项",
+            "请选择列表中的一项；确定返回选中项下标，取消返回 -1。",
+            TEXT_LIST.iter().copied(),
+        );
+        demo.list_dialog_result = Some(dialog.show());
+    });
+
+    region_button!(on_p0_button, "p0_demo", |_demo, ctx| {
+        match P0Demo::new() {
+            Ok(p0) => {
+                if let Some(id) = ctx.open_window(p0.window_options(), p0) {
+                    // 从分层主窗口打开系统窗口时，新窗口可能只显示不激活；测试页主动置前。
+                    unsafe {
+                        let _ = SetForegroundWindow(HWND(id.raw() as _));
+                    }
+                }
+            }
+            Err(error) => tracing::error!(%error, "P0 布局加载失败"),
+        }
+    });
+
+    region_button!(on_open_button, "open", |_demo, ctx| {
+        match Child::new() {
+            Ok(child) => {
+                let _ = ctx.open_window(child.window_options(), child);
+            }
+            Err(error) => tracing::error!(%error, "子窗口布局加载失败"),
+        }
+    });
+
+    region_button!(on_hide_button, "hide", |_demo, ctx| {
+        ctx.hide();
+    });
+
+    region_button!(on_minimize_button, MINIMIZE_ACTION, |_demo, ctx| {
+        ctx.minimize();
+    });
+
+    region_button!(on_maximize_button, MAXIMIZE_ACTION, |_demo, ctx| {
+        ctx.toggle_maximize();
+    });
+
+    region_button!(on_close_button, CLOSE_ACTION, |_demo, ctx| {
+        ctx.close();
+    });
+
+    radio_group!(on_radio_demo, "radio-", radio_choice, radio_event);
+    radio_group!(on_radio_demo2, "radio2-", radio_choice2, radio_event2);
+
+    bool_control!(on_check_a, CheckBoxChanged, "check-a", check_a, check_event);
+    bool_control!(on_check_b, CheckBoxChanged, "check-b", check_b, check_event);
+    bool_control!(
+        on_switch_a,
+        SwitchChanged,
+        "switch-a",
+        switch_a,
+        switch_event
+    );
+    bool_control!(
+        on_switch_b,
+        SwitchChanged,
+        "switch-b",
+        switch_b,
+        switch_event
+    );
+
+    fn on_slide(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::SlideRailChanged { value, .. } = event {
+            self.slide_value = *value;
+        }
+    }
+
+    fn on_dropdown_label(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::DropDownButtonChanged { name, expanded } = event
+            && name == "dropdown-label"
+        {
+            self.dropdown_expanded = *expanded;
+            self.toggle_list(ctx, name, *expanded);
+        }
+    }
+
+    fn on_dropdown_edit(&mut self, ctx: &mut Context, event: &AppEvent) {
+        match event {
+            AppEvent::DropDownButtonChanged { name, expanded } if name == "dropdown-edit" => {
+                self.dropdown_expanded_edit = *expanded;
+                self.toggle_list(ctx, name, *expanded);
+            }
+            AppEvent::TextChanged { name, text } if name == "dropdown-edit/edit" => {
+                self.dropdown_text = text.clone();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_input_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::TextChanged { name, text } = event
+            && name == "input"
+        {
+            self.typed = text.clone();
+        }
+    }
+
+    fn on_notes_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::TextChanged { name, text } = event
+            && name == "notes"
+        {
+            self.notes = text.clone();
+        }
+    }
+
+    fn on_list_popup_selection(&mut self) {
         if let Some(text) = self.list_selection.borrow_mut().take() {
             self.list_window = None;
             self.list_anchor = None;
@@ -476,6 +542,53 @@ impl Application for Demo {
             self.dropdown_expanded = false;
             self.dropdown_expanded_edit = false;
         }
+    }
+}
+
+impl Application for Demo {
+    fn update(&mut self, ctx: &mut Context) {
+        let _ = self.layout.update(ctx);
+        let events = ctx.events().to_vec();
+        for event in &events {
+            route!(
+                self,
+                ctx,
+                event;
+                on_pointer,
+                on_window_moved,
+                on_double_click,
+                on_text,
+                on_escape,
+                on_tray,
+                on_click_button,
+                on_text_input_button,
+                on_text_box_input_button,
+                on_theme_button,
+                on_notes_wrap_button,
+                on_mask_button,
+                on_dialog_button,
+                on_list_dialog_button,
+                on_p0_button,
+                on_open_button,
+                on_hide_button,
+                on_minimize_button,
+                on_maximize_button,
+                on_close_button,
+                on_radio_demo,
+                on_radio_demo2,
+                on_check_a,
+                on_check_b,
+                on_switch_a,
+                on_switch_b,
+                on_slide,
+                on_dropdown_label,
+                on_dropdown_edit,
+                on_input_text,
+                on_notes_text,
+            );
+        }
+        // 主页面 list_box 的选中状态由 AppLayout 维护；update 里已经取走布局事件。
+        self.on_list_popup_selection();
         ctx.set_mask(self.masked.then(|| WindowMask::dim(0.35)));
     }
 

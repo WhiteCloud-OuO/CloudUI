@@ -81,9 +81,10 @@ cargo run --release -p cloud-ui-demo
 
 它覆盖控件、列表盒、文本列表、文本编辑、对话框、托盘、蒙版、子窗口、下拉式列表等；主窗口布局在
 `src/demo.json`、P0 窗口在 `src/p0.json`、子窗口在 `src/child.json`，对应后端是同名 `.rs`，
-`main.rs` 只做入口与托盘选项。主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、
-表格、ComboBox、numeric_mode、CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno
-Setup 打包参考，和任何输入法安装包完全分开。
+`main.rs` 只做入口与托盘选项。后端按控件拆成独立的事件处理函数，`src/macros.rs` 的
+`route!` / `region_button!` / `bool_control!` / `radio_group!` 只负责减少路由和单事件控件样板。
+主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、numeric_mode、
+CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
 ## 边界
 

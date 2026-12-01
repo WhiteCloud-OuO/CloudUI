@@ -38,6 +38,30 @@ impl ListPopup {
             state: TextListState::default(),
         }
     }
+
+    fn on_pointer(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        match event {
+            AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+            AppEvent::MouseLeft => self.pointer = None,
+            _ => {}
+        }
+    }
+
+    fn on_popup_row(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RegionClicked(name) = event
+            && let Some(index) = name
+                .strip_prefix("popup#")
+                .and_then(|index| index.parse::<usize>().ok())
+            && let Some(text) = TEXT_LIST.get(index)
+        {
+            *self.selection.borrow_mut() = Some((*text).to_owned());
+            self.open.set(false);
+            unsafe {
+                let _ = InvalidateRect(Some(self.main_hwnd), None, false);
+            }
+            ctx.close();
+        }
+    }
 }
 
 impl Drop for ListPopup {
@@ -48,26 +72,9 @@ impl Drop for ListPopup {
 
 impl Application for ListPopup {
     fn update(&mut self, ctx: &mut Context) {
-        for event in ctx.events() {
-            match event {
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
-                AppEvent::MouseLeft => self.pointer = None,
-                AppEvent::RegionClicked(name) => {
-                    if let Some(index) = name
-                        .strip_prefix("popup#")
-                        .and_then(|index| index.parse::<usize>().ok())
-                        && let Some(text) = TEXT_LIST.get(index)
-                    {
-                        *self.selection.borrow_mut() = Some((*text).to_owned());
-                        self.open.set(false);
-                        unsafe {
-                            let _ = InvalidateRect(Some(self.main_hwnd), None, false);
-                        }
-                        ctx.close();
-                    }
-                }
-                _ => {}
-            }
+        let events = ctx.events().to_vec();
+        for event in &events {
+            route!(self, ctx, event; on_pointer, on_popup_row);
         }
     }
 

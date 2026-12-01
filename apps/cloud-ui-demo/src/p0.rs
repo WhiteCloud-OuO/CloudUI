@@ -74,42 +74,73 @@ impl P0Demo {
         options.min_size = Some((560.0, 480.0));
         options
     }
+
+    fn on_pointer(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        match event {
+            AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+            AppEvent::MouseLeft => self.pointer = None,
+            _ => {}
+        }
+    }
+
+    fn on_numeric_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::TextChanged { name, text } = event
+            && name == "p0-number"
+        {
+            self.numeric = text.clone();
+        }
+    }
+
+    region_button!(on_canvas, "p0-canvas/click", |demo, _ctx| {
+        demo.canvas_clicks += 1;
+    });
+
+    fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+            && *vk == 0x1B
+            && !self.layout.popup_open()
+        {
+            ctx.close();
+        }
+    }
+
+    fn on_combo_layout_event(&mut self, event: &LayoutEvent) {
+        match event {
+            LayoutEvent::ComboChanged { index, .. } => {
+                self.combo_status = format!("选中下标 {index}");
+            }
+            LayoutEvent::ComboTextChanged { text, .. } => {
+                self.combo_status = format!("文字 {text}");
+            }
+            _ => {}
+        }
+    }
+
+    fn on_calendar_layout_event(&mut self, event: &LayoutEvent) {
+        if let LayoutEvent::CalendarChanged { date, .. } = event {
+            self.calendar_status = date.to_iso();
+        }
+    }
 }
 
 impl Application for P0Demo {
     fn update(&mut self, ctx: &mut Context) {
         let layout_events = self.layout.update(ctx);
-        for event in ctx.events() {
-            match event {
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
-                AppEvent::MouseLeft => self.pointer = None,
-                AppEvent::TextChanged { name, text } if name == "p0-number" => {
-                    self.numeric = text.clone();
-                }
-                AppEvent::RegionClicked(name) if name == "p0-canvas/click" => {
-                    self.canvas_clicks += 1;
-                }
-                AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
-                    if *vk == 0x1B && !self.layout.popup_open() =>
-                {
-                    ctx.close()
-                }
-                _ => {}
-            }
+        let events = ctx.events().to_vec();
+        for event in &events {
+            route!(
+                self,
+                ctx,
+                event;
+                on_pointer,
+                on_numeric_text,
+                on_canvas,
+                on_escape,
+            );
         }
         for event in layout_events {
-            match event {
-                LayoutEvent::ComboChanged { index, .. } => {
-                    self.combo_status = format!("选中下标 {index}");
-                }
-                LayoutEvent::ComboTextChanged { text, .. } => {
-                    self.combo_status = format!("文字 {text}");
-                }
-                LayoutEvent::CalendarChanged { date, .. } => {
-                    self.calendar_status = date.to_iso();
-                }
-                _ => {}
-            }
+            self.on_combo_layout_event(&event);
+            self.on_calendar_layout_event(&event);
         }
     }
 
