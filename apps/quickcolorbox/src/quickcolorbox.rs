@@ -31,7 +31,9 @@ const WHEEL_PANEL: f32 = 170.0;
 const WHEEL_SIZE: f32 = 160.0;
 const PREVIEW_WIDTH: f32 = 260.0;
 const PREVIEW_HEIGHT: f32 = 34.0;
-/// 顶部一行的高度：色盘面板决定（文本按钮可能更矮，贴在右上角）。
+/// 文本按钮与第一条滑轨之间的距离（像素）。
+const PREVIEW_GAP: f32 = 10.0;
+/// 顶部一行的高度：左色盘与右侧「按钮 + 滑轨」列取较高者。
 const TOP_ROW_HEIGHT: f32 = WHEEL_PANEL;
 const SLIDER_ROW_HEIGHT: f32 = 34.0;
 const SLIDER_ROW_GAP: f32 = 8.0;
@@ -145,17 +147,21 @@ fn slider_rows(use_opacity: bool) -> usize {
     if use_opacity { 4 } else { 3 }
 }
 
+fn slider_column_height(use_opacity: bool) -> f32 {
+    let rows = slider_rows(use_opacity) as f32;
+    rows * SLIDER_ROW_HEIGHT + (rows - 1.0) * SLIDER_ROW_GAP
+}
+
+fn right_column_height(use_opacity: bool) -> f32 {
+    PREVIEW_HEIGHT + PREVIEW_GAP + slider_column_height(use_opacity)
+}
+
 fn popup_width() -> f32 {
     POPUP_PADDING * 2.0 + WHEEL_PANEL + POPUP_GAP_X + PREVIEW_WIDTH
 }
 
 fn popup_height(use_opacity: bool) -> f32 {
-    let rows = slider_rows(use_opacity) as f32;
-    POPUP_PADDING * 2.0
-        + TOP_ROW_HEIGHT
-        + POPUP_GAP_X
-        + rows * SLIDER_ROW_HEIGHT
-        + (rows - 1.0) * SLIDER_ROW_GAP
+    POPUP_PADDING * 2.0 + right_column_height(use_opacity).max(TOP_ROW_HEIGHT)
 }
 
 /// 下拉式颜色选择框。
@@ -526,77 +532,68 @@ impl Application for ColorPopup {
         let preview_style = preview_style(&theme, color);
         view.column(
             StackStyle {
-                gap: POPUP_GAP_X,
+                gap: 0.0,
                 padding: Edges::all(POPUP_PADDING),
             },
             |ui| {
                 ui.row(StackStyle::gap(POPUP_GAP_X), |top| {
                     let wheel = top.self_drawing_panel(
                         wheel_name.clone(),
-                        SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
+                        SelfDrawingPanelStyle::default(),
                         move |panel| draw_wheel(panel, color),
                     );
                     top.set_width(wheel, WHEEL_PANEL);
                     top.set_height(wheel, WHEEL_PANEL);
 
-                    let preview =
-                        top.button(preview_name.clone(), color.hex(use_opacity), preview_style);
-                    top.set_width(preview, PREVIEW_WIDTH);
-                    top.set_height(preview, PREVIEW_HEIGHT);
-                    top.set_align_self(preview, Align::Start);
-                });
+                    let right = top.column(StackStyle::gap(PREVIEW_GAP), |right| {
+                        let preview = right.button(
+                            preview_name.clone(),
+                            color.hex(use_opacity),
+                            preview_style,
+                        );
+                        right.set_width(preview, PREVIEW_WIDTH);
+                        right.set_height(preview, PREVIEW_HEIGHT);
 
-                ui.row(StackStyle::gap(POPUP_GAP_X), |bottom| {
-                    bottom.spacer(WHEEL_PANEL, 1.0);
-                    let rows = bottom.column(StackStyle::gap(SLIDER_ROW_GAP), |rows| {
-                        for channel in Channel::ALL {
-                            if channel == Channel::Alpha && !use_opacity {
-                                continue;
+                        let rows = right.column(StackStyle::gap(SLIDER_ROW_GAP), |rows| {
+                            for channel in Channel::ALL {
+                                if channel == Channel::Alpha && !use_opacity {
+                                    continue;
+                                }
+                                let row = rows.row(StackStyle::gap(CHANNEL_GAP), |line| {
+                                    let label = line.label(channel.label(), theme.muted());
+                                    line.set_align_self(label, Align::Center);
+
+                                    let mut rail = theme.numeric_slide_rail();
+                                    rail.value = i64::from(color.channel(channel));
+                                    rail.minimum = 0;
+                                    rail.maximum = 255;
+                                    rail.width = SLIDER_WIDTH;
+                                    let slider = line.numeric_slide_rail(
+                                        format!("{name}/slider/{}", channel.suffix()),
+                                        rail,
+                                    );
+                                    line.set_align_self(slider, Align::Center);
+
+                                    let mut edit = theme.text_edit();
+                                    edit.integer_range = Some((0, 255));
+                                    let edit = line.text_edit(
+                                        format!("{name}/edit/{}", channel.suffix()),
+                                        texts[channel.index()].clone(),
+                                        edit,
+                                    );
+                                    line.set_width(edit, EDIT_WIDTH);
+                                });
+                                rows.set_height(row, SLIDER_ROW_HEIGHT);
                             }
-                            let row = rows.row(StackStyle::gap(CHANNEL_GAP), |line| {
-                                let label = line.label(channel.label(), theme.muted());
-                                line.set_align_self(label, Align::Center);
-
-                                let mut rail = theme.numeric_slide_rail();
-                                rail.value = i64::from(color.channel(channel));
-                                rail.minimum = 0;
-                                rail.maximum = 255;
-                                rail.width = SLIDER_WIDTH;
-                                rail.sliding_slot_color = theme.border;
-                                rail.slider_color = channel_color(channel);
-                                let slider = line.numeric_slide_rail(
-                                    format!("{name}/slider/{}", channel.suffix()),
-                                    rail,
-                                );
-                                line.set_align_self(slider, Align::Center);
-
-                                let mut edit = theme.text_edit();
-                                edit.integer_range = Some((0, 255));
-                                let edit = line.text_edit(
-                                    format!("{name}/edit/{}", channel.suffix()),
-                                    texts[channel.index()].clone(),
-                                    edit,
-                                );
-                                line.set_width(edit, EDIT_WIDTH);
-                            });
-                            rows.set_height(row, SLIDER_ROW_HEIGHT);
-                        }
+                        });
+                        right.set_width(rows, PREVIEW_WIDTH);
                     });
-                    bottom.set_width(rows, PREVIEW_WIDTH);
+                    top.set_width(right, PREVIEW_WIDTH);
                 });
             },
         );
 
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
-    }
-}
-
-fn channel_color(channel: Channel) -> Color {
-    match channel {
-        Channel::Red => Color::rgb(228, 72, 72),
-        Channel::Green => Color::rgb(64, 178, 96),
-        Channel::Blue => Color::rgb(72, 112, 228),
-        Channel::Alpha => Color::rgb(140, 140, 150),
     }
 }
 
@@ -749,13 +746,11 @@ mod tests {
     #[test]
     fn popup_height_grows_for_the_alpha_row() {
         assert_eq!(popup_width(), 466.0);
-        assert_eq!(
-            popup_height(false),
-            24.0 + 170.0 + 12.0 + 3.0 * 34.0 + 2.0 * 8.0
-        );
+        // RGB 时右侧列比 170 色盘矮，窗口仍由色盘决定；alpha 行加上后右侧列更高。
+        assert_eq!(popup_height(false), 24.0 + 170.0);
         assert_eq!(
             popup_height(true),
-            24.0 + 170.0 + 12.0 + 4.0 * 34.0 + 3.0 * 8.0
+            24.0 + 34.0 + 10.0 + 4.0 * 34.0 + 3.0 * 8.0
         );
     }
 
