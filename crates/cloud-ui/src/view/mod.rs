@@ -39,6 +39,7 @@ mod title_bar;
 
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
+    format_year_zh,
 };
 pub use combo::{ComboBox, ComboBoxStyle};
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};

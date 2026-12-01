@@ -240,11 +240,20 @@ pub trait Application {
 
 `view::CalendarBox` = `drop_down_button`（强制 `editable = false`）+ 一个辅助日历窗口：
 
-- 状态：`selected`、`expanded`、`enabled`、`placeholder`；每帧 `calendar.sync()` +
+- 状态：`selected` / `expanded` / `enabled` / `placeholder`；每帧 `calendar.sync()` +
   `calendar.handle(ctx, event)`，`take_changed() -> Option<CalendarDate>` 返回一次新日期；
   `close()` 收起日历；
 - `calendar.view(&mut view)` 画按钮；未选中时显示 `placeholder`，选中后按 `CalendarStyle::date_format`
   显示（缺省 `YYYY-MM-DD`）；
+- 新增 `month_mode`（月份模式）：`CalendarBox::month_mode()` / `set_month_mode()` 读写，缺省 `false`；
+  展开时从主控件带入辅助窗口，窗口里的切换会写回主控件；
+- 月份标题 `YYYY年MM月` 是命中区域：单击切换月份模式；
+- `month_mode == false` 显示 7 列 × 6 行日期网格；`month_mode == true` 显示 3 列 × 4 行月份名称
+  （一月…十二月），标题改为 `YYYY年`，当前月份用强调色块标出，单击月份切回日期模式并把当前月份改为该月；
+- 滚轮在日历窗口上：日期模式向上切上一月、向下切下一月；月份模式向上切上一年、向下切下一年
+  （事件 `delta` 的 `1.0` = 一格，累计处理高精度滚轮）；主窗口在指针位于日历窗口内时把滚轮转给日历；
+- 鼠标移到 `<` / `>` 上时画一个与选中日期圆形同尺寸的 `surface_alt` 圆形高亮；`<` / `>` 的切换单位
+  与滚轮一致（日期模式切月、月份模式切年）；
 - 日历窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点；
   点空白处 / Esc / 点回主窗口 / 主窗口失去焦点都会收起；
 - 焦点判定同 ComboBox：`Focused(false)` 时前台仍是主窗口或日历窗口就不收起；
@@ -256,9 +265,6 @@ pub trait Application {
 - 窗口内容是一块 `View::self_drawing_panel` 自绘面板：月份标题、上一月 / 下一月、星期行与固定 6 行日期；
   当前选中的一天用强调色圆点，今天在日期外围画 2 物理像素的强调色圆环，悬停格子用 `surface_alt`；
 - 不属于本月的相邻日期以弱化颜色显示，点它同样选中并收起；
-- 滚轮在日历窗口上：向上切上一月、向下切下一月（事件 `delta` 的 `1.0` = 一格，累计处理高精度滚轮）；
-  主窗口在指针位于日历窗口内时把滚轮转给日历；
-- 鼠标移到 `<` / `>` 上时画一个与选中日期圆形同尺寸的 `surface_alt` 圆形高亮；
 - `CalendarStyle` 提供格子边长、内边距、标题 / 星期行高度、字号、每周第一天与星期标签；
   `week_start` 缺省周一，星期标签顺序固定为周一…周日；
 - 禁用时按钮变灰且**不产生命中区域**；已展开的窗口收起。

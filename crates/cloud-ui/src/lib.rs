@@ -79,5 +79,5 @@ pub use view::{
     SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
     SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow, TableStyle, TextBlockStyle,
     TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle, View, Weekday,
-    format_date_iso, format_month_zh,
+    format_date_iso, format_month_zh, format_year_zh,
 };

@@ -226,6 +226,7 @@ data 里取；`text` 字段同理。
 | `today` | 系统今天 | 今天标记，`yyyy-MM-dd` |
 | `placeholder` | 空串 | 未选中时的按钮文字 |
 | `width` | 220 | 按钮宽度（点） |
+| `month_mode` | `false` | 初始是否进入月份模式；辅助窗口标题可点击切换 |
 
 选择变化抛 `LayoutEvent::CalendarChanged`；日期非法时加载直接报错。
 

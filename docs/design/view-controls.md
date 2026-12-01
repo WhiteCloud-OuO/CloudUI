@@ -278,13 +278,18 @@ pub struct DropDownButtonStyle {
 > 通过 `AppLayout` 的 `calendar_box` 节点使用时，日历辅助窗口的布局与尺寸由控件内置，
 > 页面 JSON 不描述弹窗布局。下面列的是控件实现要点。
 
-- 状态：`selected` / `expanded` / `enabled` / `placeholder`；`sync()` + `handle(ctx, event)`，
+- 状态：`selected` / `expanded` / `enabled` / `placeholder` / `month_mode`；`sync()` + `handle(ctx, event)`，
   `take_changed()` 返回一次新日期；
-- 展开窗口固定 7 列 × 6 行，面板尺寸由 `CalendarStyle` 的格子边长 / 内边距 / 行高算出；
+- 展开窗口在日期模式固定 7 列 × 6 行，面板尺寸由 `CalendarStyle` 的格子边长 / 内边距 / 行高算出；
+- `month_mode`（月份模式）缺省 `false`：单击标题 `YYYY年MM月` 在日期 / 月份模式间切换，窗口里的
+  切换写回 `CalendarBox::month_mode()`；月份模式显示 3 列 × 4 行月份名称（一月…十二月），标题显示
+  `YYYY年`，当前月份用强调色块标出；单击月份切回日期模式并把当前月份改为该月；
 - 月份切换只改辅助窗口自己的年月，不写回主窗口；重新展开时从选中日期（没有则今天）开始；
 - 点相邻月份的日期、Esc、点回主窗口、失焦都会收起；选中后主窗口写回 `selected`；
-- 滚轮在日历窗口上切上一月 / 下一月（上 = 上一月，下 = 下一月，一格一月）；
-- 鼠标移到 `<` / `>` 上显示与选中日期圆形同尺寸的 `surface_alt` 圆形高亮；
+- 滚轮在日历窗口上：日期模式切上一月 / 下一月（上 = 上一月，下 = 下一月，一格一月）；
+  月份模式切上一年 / 下一年；
+- `<` / `>` 与滚轮一致：日期模式切月、月份模式切年；鼠标移到 `<` / `>` 上显示与选中日期圆形
+  同尺寸的 `surface_alt` 圆形高亮；
 - 失焦收起同样先看 `GetForegroundWindow()`：前台是主窗口或日历窗口时不收起；
   与 ComboBox 同处一个宿主时，打开一个前先 `close()` 另一个；
 - 位置：内容区右侧与按钮右侧对齐，宽度取 `CalendarStyle::width()`；下方放不下时翻到按钮上方，

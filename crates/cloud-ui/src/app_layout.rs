@@ -269,6 +269,7 @@ enum Node {
         today: Option<CalendarDate>,
         width: f32,
         placeholder: String,
+        month_mode: bool,
     },
     Table(TableSpec),
     Spacer {
@@ -982,6 +983,7 @@ fn build_node(
             today,
             width,
             placeholder,
+            month_mode,
         } => {
             let calendar = state.calendars.entry(name.clone()).or_insert_with(|| {
                 let mut style = CalendarStyle::from_theme(*theme);
@@ -990,6 +992,7 @@ fn build_node(
                 calendar.set_placeholder(placeholder.clone());
                 calendar.set_today(today.unwrap_or_else(CalendarDate::today));
                 calendar.set_selected(*selected);
+                calendar.set_month_mode(*month_mode);
                 calendar
             });
             let style = calendar.style_mut();
@@ -1436,9 +1439,15 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "editable",
             "max_list_height",
         ]),
-        "calendar_box" | "calendar" => {
-            Some(&["type", "name", "selected", "today", "width", "placeholder"])
-        }
+        "calendar_box" | "calendar" => Some(&[
+            "type",
+            "name",
+            "selected",
+            "today",
+            "width",
+            "placeholder",
+            "month_mode",
+        ]),
         "table" => Some(&[
             "type",
             "columns",
@@ -1739,12 +1748,17 @@ fn parse_calendar_box(object: &serde_json::Map<String, Value>) -> Result<Node, L
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
+    let month_mode = object
+        .get("month_mode")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Ok(Node::CalendarBox {
         name,
         selected,
         today,
         width,
         placeholder,
+        month_mode,
     })
 }
 
@@ -2496,6 +2510,36 @@ mod tests {
         assert!(layout.set_list_selected("recent", Some(1)));
         assert_eq!(layout.list_selected("recent"), Some(1));
         assert!(!layout.set_list_selected("missing", Some(0)));
+    }
+
+    #[test]
+    fn calendar_month_mode_defaults_false_and_can_be_set_in_json() {
+        let layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "calendar_box", "name": "plain" },
+                    { "type": "calendar_box", "name": "months", "month_mode": true }
+                ] }
+            }"#,
+        )
+        .expect("calendar layout");
+        let Node::Stack { children, .. } = &layout.page else {
+            panic!("根应是 stack");
+        };
+        let Node::CalendarBox {
+            month_mode: plain, ..
+        } = &children[0]
+        else {
+            panic!("第一个节点应是 calendar_box");
+        };
+        let Node::CalendarBox {
+            month_mode: months, ..
+        } = &children[1]
+        else {
+            panic!("第二个节点应是 calendar_box");
+        };
+        assert!(!plain);
+        assert!(months);
     }
 
     #[test]
