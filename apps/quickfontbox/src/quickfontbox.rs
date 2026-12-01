@@ -7,8 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui::{
-    AppEvent, Application, Context, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
-    TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
+    AppEvent, Application, Context, RenderSettings, SelfDrawingPanelStyle,
+    SelfDrawingPanelStyledText, TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
 };
 use cloud_ui_render::Document;
 use cloud_ui_render::system_fonts;
@@ -31,6 +31,8 @@ const POPUP_RIGHT_GAP: f32 = 8.0;
 /// 预览底部到辅助窗口底部的物理像素间隔。
 const POPUP_BOTTOM_GAP: f32 = 10.0;
 const PREVIEW_HEIGHT: f32 = 80.0;
+/// 辅助窗口左上角的标题文字。
+const POPUP_LABEL: &str = "更改字体属性";
 const CHECK_LABEL_GAP: f32 = 6.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
@@ -212,9 +214,13 @@ impl QuickFontBox {
             self.open.clone(),
             ctx.hwnd(),
         );
+        let render_settings = RenderSettings {
+            candidate_font: (popup_font_family(&self.fonts), 16.0),
+            ..RenderSettings::default()
+        };
         let Some(window) = ctx.open_window(
             WindowOptions {
-                title: "字体".to_owned(),
+                title: POPUP_LABEL.to_owned(),
                 size: (popup_width(ctx), popup_height(ctx)),
                 min_size: None,
                 decorations: cloud_ui::Decorations::None,
@@ -222,6 +228,7 @@ impl QuickFontBox {
                 movable: false,
                 shadow: true,
                 corner_radius: 10.0,
+                render_settings,
                 ..WindowOptions::default()
             },
             popup,
@@ -285,6 +292,29 @@ fn pick_initial_font(fonts: &[String]) -> String {
         .unwrap_or_else(|| "Segoe UI".to_owned())
 }
 
+/// 辅助窗口除预览外的文字字体：优先更纱黑体 UI SC，兜底微软雅黑。
+///
+/// 字体列表来自 DirectWrite，枚举名优先取 en-US，所以同时写中英文别名。
+fn popup_font_family(fonts: &[String]) -> String {
+    for preferred in [
+        "Sarasa UI SC",
+        "更纱黑体 UI SC",
+        "Microsoft YaHei",
+        "Microsoft YaHei UI",
+        "微软雅黑",
+        "Segoe UI",
+    ] {
+        if let Some(font) = fonts
+            .iter()
+            .find(|font| font.eq_ignore_ascii_case(preferred))
+        {
+            return font.clone();
+        }
+    }
+    // 都没有时留空，用渲染器的界面字体，避免落到列表里的第一个陌生字体。
+    String::new()
+}
+
 /// 字体列表实际宽度（点）：基准宽度减去 3 物理像素。
 fn list_width(ctx: &Context) -> f32 {
     let scale = ctx.dpi() as f32 / 96.0;
@@ -326,7 +356,7 @@ fn popup_height(ctx: &Context) -> f32 {
     let scale = ctx.dpi() as f32 / 96.0;
     let theme = Theme::light();
     let muted = theme.muted();
-    let (_, label_height) = ctx.measure_text("字体", muted.slot, muted.size);
+    let (_, label_height) = ctx.measure_text(POPUP_LABEL, muted.slot, muted.size);
     let gap = 10.0 / scale;
     POPUP_PADDING
         + label_height
@@ -572,7 +602,7 @@ impl Application for FontPopup {
                 },
             },
             |ui| {
-                ui.label("字体", theme.muted());
+                ui.label(POPUP_LABEL, theme.muted());
                 let label = theme.label();
                 let size_style = TextEditStyle {
                     size: label.size,
@@ -676,5 +706,36 @@ mod tests {
         assert_eq!(selection.code(), "SIU");
         assert_eq!(selection.weight(), 300);
         assert_eq!(selection.summary(), "Test, 15,SIU");
+    }
+
+    #[test]
+    fn popup_font_prefers_sarasa_then_yahei() {
+        let fonts = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            popup_font_family(&fonts(&["AaHuanLeBao", "Microsoft YaHei", "Sarasa UI SC"])),
+            "Sarasa UI SC"
+        );
+        assert_eq!(
+            popup_font_family(&fonts(&[
+                "AaHuanLeBao",
+                "更纱黑体 UI SC",
+                "Microsoft YaHei"
+            ])),
+            "更纱黑体 UI SC"
+        );
+        assert_eq!(
+            popup_font_family(&fonts(&["AaHuanLeBao", "Microsoft YaHei"])),
+            "Microsoft YaHei"
+        );
+        assert_eq!(
+            popup_font_family(&fonts(&["AaHuanLeBao", "Microsoft YaHei UI"])),
+            "Microsoft YaHei UI"
+        );
+        assert_eq!(popup_font_family(&fonts(&["AaHuanLeBao"])), "");
     }
 }
