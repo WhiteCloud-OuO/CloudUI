@@ -55,6 +55,69 @@ pub(crate) fn normalize(text: &str) -> Option<String> {
     valid(&units).then(|| text.to_owned())
 }
 
+/// 整数输入中间态：只允许 0-9，数值不超过 `max`；空串允许。
+pub(crate) fn integer_valid(text: &[u16], max: u32) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let mut value: u64 = 0;
+    for unit in text {
+        if !(b'0' as u16..=b'9' as u16).contains(unit) {
+            return false;
+        }
+        value = value
+            .saturating_mul(10)
+            .saturating_add(u64::from(unit - b'0' as u16));
+        if value > u64::from(max) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 在 `start..end` 插入 `insert` 后整段是否仍是合法整数。
+pub(crate) fn integer_replace_allowed(
+    text: &[u16],
+    start: usize,
+    end: usize,
+    insert: &[u16],
+    max: u32,
+) -> bool {
+    let start = start.min(text.len());
+    let end = end.min(text.len()).max(start);
+    let mut result = Vec::with_capacity(text.len() - (end - start) + insert.len());
+    result.extend_from_slice(&text[..start]);
+    result.extend_from_slice(insert);
+    result.extend_from_slice(&text[end..]);
+    integer_valid(&result, max)
+}
+
+/// 在 `start..end` 插入一个字符后整段是否仍是合法整数。
+pub(crate) fn integer_insert_allowed(
+    text: &[u16],
+    start: usize,
+    end: usize,
+    ch: char,
+    max: u32,
+) -> bool {
+    let mut buffer = [0u16; 2];
+    integer_replace_allowed(text, start, end, ch.encode_utf16(&mut buffer), max)
+}
+
+/// 程序赋值 / 粘贴用：去掉首尾空白，整段是 `min..=max` 的整数时返回文本；空串允许。
+pub(crate) fn integer_normalize(text: &str, min: u32, max: u32) -> Option<String> {
+    let text = text.trim();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if !integer_valid(&units, max) {
+        return None;
+    }
+    if units.is_empty() {
+        return Some(String::new());
+    }
+    let value = text.parse::<u32>().ok()?;
+    (value >= min).then(|| text.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +167,37 @@ mod tests {
         assert_eq!(normalize("-2.5云朵"), None);
         assert_eq!(normalize("-2.5 云朵"), None);
         assert_eq!(normalize(" "), Some(String::new()));
+    }
+
+    #[test]
+    fn integer_mode_accepts_digits_up_to_the_maximum() {
+        let check = |text: &str, expected: bool| {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            assert_eq!(integer_valid(&units, 255), expected, "{text:?}");
+        };
+        for text in ["", "0", "7", "25", "255", "000"] {
+            check(text, true);
+        }
+        for text in ["256", "1000", "-1", "+1", "1.0", "a", " 1", "1 "] {
+            check(text, false);
+        }
+    }
+
+    #[test]
+    fn integer_insertion_rechecks_the_whole_result() {
+        let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
+        assert!(integer_insert_allowed(&units("25"), 2, 2, '5', 255));
+        assert!(!integer_insert_allowed(&units("25"), 2, 2, '6', 255));
+        assert!(!integer_insert_allowed(&units("255"), 3, 3, '0', 255));
+        assert!(integer_insert_allowed(&units("256"), 2, 3, '5', 255));
+    }
+
+    #[test]
+    fn integer_normalization_keeps_the_boundaries() {
+        assert_eq!(integer_normalize(" 42 ", 0, 255), Some("42".to_owned()));
+        assert_eq!(integer_normalize("", 0, 255), Some(String::new()));
+        assert_eq!(integer_normalize("256", 0, 255), None);
+        assert_eq!(integer_normalize("-1", 0, 255), None);
+        assert_eq!(integer_normalize("1.0", 0, 255), None);
     }
 }

@@ -303,6 +303,7 @@ fn input_host(
         true,
         false,
         false,
+        None,
         multiline,
         false,
         multiline,

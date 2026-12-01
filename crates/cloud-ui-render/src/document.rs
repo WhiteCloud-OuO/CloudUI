@@ -1966,6 +1966,7 @@ mod tests {
             text_color: None,
             read_only: false,
             numeric_mode: false,
+            integer_range: None,
             deselect_on_blur: true,
             passkey: false,
             font_name: None,

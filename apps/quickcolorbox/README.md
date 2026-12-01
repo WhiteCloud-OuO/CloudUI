@@ -1,0 +1,23 @@
+# quickcolorbox
+
+QuickColorBox 复合控件 demo：下拉式颜色按钮 + 内置调色辅助窗口。
+
+```bash
+cargo run --release -p quickcolorbox
+```
+
+- 前端页面：`src/app.json`
+- 页面后端：`src/app.rs`
+- 控件与辅助窗口：`src/quickcolorbox.rs`（辅助窗口布局内置，不需要用户另写 JSON / View）
+- 按钮文字是强制大写的十六进制颜色：
+  - `use_opacity = false`：`#RRGGBB`
+  - `use_opacity = true`：`#AARRGGBB`
+- 辅助窗口：
+  - 左上角 90 × 90 自绘面板，内部 84 × 84 HSV 圆形色盘；
+  - 右上角圆角颜色预览按钮，悬停 / 按下不改变颜色；
+  - 右下角 R / G / B / A 滑轨，每条滑轨范围 0–255；
+  - 每个通道一个只允许数字的编辑框，整数范围 0–255；
+  - `use_opacity = false` 时隐藏 alpha 滑轨和 alpha 编辑框，窗口高度同步缩短。
+- 主页面复选框可以切换 `use_opacity`，用来验证按钮格式和辅助窗口布局。
+
+当前是示例版本：色盘只显示 HSV 色相 / 饱和度；点击色盘选色、键盘操作等后续再完善。

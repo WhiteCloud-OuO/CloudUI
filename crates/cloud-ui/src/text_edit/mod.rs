@@ -175,6 +175,8 @@ pub(crate) struct TextHostWindow {
     passkey: bool,
     /// 数字输入模式：不建 TSF / 输入法，键入与粘贴按数字规则过滤。
     numeric_mode: bool,
+    /// 整数范围：只允许数字且不超过上限；`Some` 时优先于 `numeric_mode`。
+    integer_range: Option<(u32, u32)>,
     /// 失焦时取消文本选区。
     deselect_on_blur: bool,
     /// 最近一次左键点击的时间、客户区坐标和连续次数（用于三击选行）。
@@ -203,6 +205,7 @@ impl TextHostWindow {
         deselect_on_blur: bool,
         passkey: bool,
         numeric_mode: bool,
+        integer_range: Option<(u32, u32)>,
         multiline: bool,
         transparent_background: bool,
         auto_wrap: bool,
@@ -246,7 +249,7 @@ impl TextHostWindow {
                 let _ = SetLayeredWindowAttributes(hwnd, background, 0, LWA_COLORKEY);
             }
         }
-        if numeric_mode {
+        if numeric_mode || integer_range.is_some() {
             // 数字框不允许输入法参与：既不建 TSF 上下文，也把 IMM 上下文摘掉。
             unsafe {
                 let _ = ImmAssociateContext(hwnd, HIMC::default());
@@ -313,7 +316,7 @@ impl TextHostWindow {
             return Err(Error::from(hr));
         }
         let services: ITextServices = unsafe { ITextServices::from_raw(services_ptr) };
-        let tsf = if numeric_mode {
+        let tsf = if numeric_mode || integer_range.is_some() {
             None
         } else {
             match tsf::TsfContext::create(hwnd, services.clone(), line_height) {
@@ -354,6 +357,7 @@ impl TextHostWindow {
             multiline,
             passkey,
             numeric_mode,
+            integer_range,
             deselect_on_blur,
             last_click: Cell::new(None),
             suppress_mouse_up: Cell::new(false),
@@ -365,7 +369,9 @@ impl TextHostWindow {
         });
         unsafe {
             let mut result = LRESULT(0);
-            let initial = if numeric_mode {
+            let initial = if let Some((min, max)) = integer_range {
+                numeric::integer_normalize(text, min, max).unwrap_or_default()
+            } else if numeric_mode {
                 numeric::normalize(text).unwrap_or_default()
             } else {
                 text.to_owned()
@@ -604,7 +610,7 @@ impl TextHostWindow {
             let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(self.hwnd);
             let _ = SetFocus(Some(self.hwnd));
         }
-        if self.numeric_mode {
+        if self.numeric_like() {
             unsafe {
                 let _ = ImmAssociateContext(self.hwnd, HIMC::default());
             }
@@ -929,12 +935,26 @@ impl TextHostWindow {
         };
         let text = self.text();
         let (start, end) = self.selection(text.len());
-        numeric::insert_allowed(&text, start, end, ch)
+        match self.integer_range {
+            Some((_, max)) => numeric::integer_insert_allowed(&text, start, end, ch, max),
+            None => numeric::insert_allowed(&text, start, end, ch),
+        }
+    }
+
+    fn numeric_like(&self) -> bool {
+        self.numeric_mode || self.integer_range.is_some()
+    }
+
+    fn normalize_numeric(&self, text: &str) -> Option<String> {
+        match self.integer_range {
+            Some((min, max)) => numeric::integer_normalize(text, min, max),
+            None => numeric::normalize(text),
+        }
     }
 
     /// 数字模式下拦截 Ctrl+V / Shift+Insert：合法才插入，非法整段丢弃。
     fn numeric_paste_key(&self, vk: u32) -> bool {
-        if !self.numeric_mode {
+        if !self.numeric_like() {
             return false;
         }
         let modifiers = modifier_bits();
@@ -960,7 +980,11 @@ impl TextHostWindow {
         let units: Vec<u16> = text.encode_utf16().collect();
         let current = self.text();
         let (start, end) = self.selection(current.len());
-        if !numeric::replace_allowed(&current, start, end, &units) {
+        let allowed = match self.integer_range {
+            Some((_, max)) => numeric::integer_replace_allowed(&current, start, end, &units, max),
+            None => numeric::replace_allowed(&current, start, end, &units),
+        };
+        if !allowed {
             return;
         }
         self.replace_selection(text);
@@ -994,8 +1018,8 @@ impl TextHostWindow {
 
     /// 整份替换文本，光标放到末尾。
     pub(crate) fn set_text(&self, text: &str) {
-        let text = if self.numeric_mode {
-            let Some(text) = numeric::normalize(text) else {
+        let text = if self.numeric_like() {
+            let Some(text) = self.normalize_numeric(text) else {
                 return;
             };
             text
@@ -2079,11 +2103,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
     }
     // 数字模式不参与输入法：宿主没有 TSF，这里再把任何 IME 消息挡掉。
-    if is_ime_message(msg) && with_host(hwnd, |host| host.numeric_mode).unwrap_or(false) {
+    if is_ime_message(msg) && with_host(hwnd, |host| host.numeric_like()).unwrap_or(false) {
         return LRESULT(0);
     }
     // 数字模式的粘贴不走 RichEdit 自己的 Ctrl+V，而是读剪贴板、trim、整段校验后插入。
-    if msg == WM_PASTE && with_host(hwnd, |host| host.numeric_mode).unwrap_or(false) {
+    if msg == WM_PASTE && with_host(hwnd, |host| host.numeric_like()).unwrap_or(false) {
         with_host(hwnd, |host| host.paste_numeric());
         return LRESULT(0);
     }
@@ -2115,7 +2139,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == WM_CHAR
         && with_host(hwnd, |host| {
-            host.numeric_mode && !host.numeric_insert_allowed(wparam.0 as u32)
+            host.numeric_like() && !host.numeric_insert_allowed(wparam.0 as u32)
         })
         .unwrap_or(false)
     {

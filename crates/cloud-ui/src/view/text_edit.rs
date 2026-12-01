@@ -44,6 +44,9 @@ pub struct TextEditStyle {
     /// 打开后不建 TSF / 输入法上下文；粘贴与程序赋值会先 trim，整段不合法时保持原文本。
     pub numeric_mode: bool,
 
+    /// 只允许 0-9 数字且数值落在范围内（含端点）；`Some` 时优先于 `numeric_mode`，只对单行生效。
+    pub integer_range: Option<(u32, u32)>,
+
     /// 自动换行；多行编辑框设为 `false` 时内容超宽会出现底部水平滚动条。
     pub auto_line_wrap: bool,
 }
@@ -64,6 +67,7 @@ impl Default for TextEditStyle {
             font: FontSlot::Candidate,
             read_only: false,
             numeric_mode: false,
+            integer_range: None,
             auto_line_wrap: true,
         }
     }
@@ -116,6 +120,7 @@ pub fn build(
         text_color: style.text_color,
         read_only: style.read_only,
         numeric_mode: style.numeric_mode,
+        integer_range: style.integer_range,
         deselect_on_blur: true,
         passkey: false,
         font_name: None,
@@ -233,5 +238,26 @@ mod tests {
             })
             .expect("text edit");
         assert!(edit.numeric_mode);
+    }
+
+    #[test]
+    fn integer_range_reaches_the_text_edit_element() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let style = TextEditStyle {
+            integer_range: Some((0, 255)),
+            ..TextEditStyle::default()
+        };
+        view.text_edit("channel", "255", style);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let edit = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::TextEdit(edit) => Some(edit),
+                _ => None,
+            })
+            .expect("text edit");
+        assert_eq!(edit.integer_range, Some((0, 255)));
     }
 }

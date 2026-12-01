@@ -8,6 +8,7 @@ members = [
     "apps/cloud-ui-demo",
     "apps/quickfontbox",
     "apps/calendarbox",
+    "apps/quickcolorbox",
 ]
 
 [workspace.package]

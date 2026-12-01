@@ -891,6 +891,8 @@ struct EditHost {
     colors: EditColors,
     /// 数字输入模式；变化时重建宿主以重新决定是否建 TSF。
     numeric_mode: bool,
+    /// 整数范围；变化时也要重建宿主，输入校验跟着换。
+    integer_range: Option<(u32, u32)>,
     /// 最近一次排版后的滚动范围（多行编辑框滚轮 / 宿主让位用）。
     h_scroll: TextBoxScroll,
     v_scroll: TextBoxScroll,
@@ -922,6 +924,7 @@ struct EditSpec {
     font_flag: u8,
     read_only: bool,
     numeric_mode: bool,
+    integer_range: Option<(u32, u32)>,
     deselect_on_blur: bool,
     passkey: bool,
     multiline: bool,
@@ -957,6 +960,7 @@ fn edit_specs(document: &Document) -> Vec<EditSpec> {
             font_flag: edit.font_flag,
             read_only: edit.read_only,
             numeric_mode: edit.numeric_mode,
+            integer_range: edit.integer_range,
             deselect_on_blur: edit.deselect_on_blur,
             passkey: edit.passkey,
             multiline: false,
@@ -990,6 +994,7 @@ fn edit_specs(document: &Document) -> Vec<EditSpec> {
             font_flag: edit.font_flag,
             read_only: edit.read_only,
             numeric_mode: false,
+            integer_range: None,
             deselect_on_blur: edit.deselect_on_blur,
             passkey: false,
             multiline: true,
@@ -1008,6 +1013,21 @@ fn edit_specs(document: &Document) -> Vec<EditSpec> {
 /// 避免每帧都 `set_text` 把滚动位置和插入点重置掉。
 fn same_text(left: &str, right: &str) -> bool {
     left.replace("\r\n", "\n") == right.replace("\r\n", "\n")
+}
+
+/// 编辑框的合法文本：整数范围优先于普通数字模式，其它编辑框原样返回。
+fn normalize_edit_text(
+    text: &str,
+    numeric_mode: bool,
+    integer_range: Option<(u32, u32)>,
+) -> Option<String> {
+    if let Some((min, max)) = integer_range {
+        crate::text_edit::numeric::integer_normalize(text, min, max)
+    } else if numeric_mode {
+        crate::text_edit::numeric::normalize(text)
+    } else {
+        Some(text.to_owned())
+    }
 }
 
 /// RichEdit 的滚动范围转成渲染器画滚动条用的状态。
@@ -1380,6 +1400,7 @@ impl AppWindow {
                 item.name == spec.name
                     && item.colors == colors
                     && item.numeric_mode == spec.numeric_mode
+                    && item.integer_range == spec.integer_range
             }) {
                 Some(index) => {
                     let item = old.swap_remove(index);
@@ -1394,11 +1415,7 @@ impl AppWindow {
                     None => continue,
                 },
             };
-            let desired = if spec.numeric_mode {
-                crate::text_edit::numeric::normalize(&spec.text)
-            } else {
-                Some(spec.text.clone())
-            };
+            let desired = normalize_edit_text(&spec.text, spec.numeric_mode, spec.integer_range);
             if let Some(desired) = desired
                 && !same_text(&host.text_string(), &desired)
             {
@@ -1426,6 +1443,7 @@ impl AppWindow {
                     host,
                     colors,
                     numeric_mode: spec.numeric_mode,
+                    integer_range: spec.integer_range,
                     h_scroll: TextBoxScroll::default(),
                     v_scroll: TextBoxScroll::default(),
                 });
@@ -1449,6 +1467,7 @@ impl AppWindow {
                         host,
                         colors,
                         numeric_mode: spec.numeric_mode,
+                        integer_range: spec.integer_range,
                         h_scroll: TextBoxScroll::default(),
                         v_scroll: TextBoxScroll::default(),
                     });
@@ -1471,6 +1490,7 @@ impl AppWindow {
                         host,
                         colors,
                         numeric_mode: spec.numeric_mode,
+                        integer_range: spec.integer_range,
                         h_scroll: TextBoxScroll::default(),
                         v_scroll: TextBoxScroll::default(),
                     });
@@ -1519,6 +1539,7 @@ impl AppWindow {
                 host,
                 colors,
                 numeric_mode: spec.numeric_mode,
+                integer_range: spec.integer_range,
                 h_scroll,
                 v_scroll,
             });
@@ -1668,11 +1689,8 @@ impl AppWindow {
         colors: EditColors,
         dpi: u32,
     ) -> Option<Rc<TextHostWindow>> {
-        let initial = if spec.numeric_mode {
-            crate::text_edit::numeric::normalize(&spec.text).unwrap_or_default()
-        } else {
-            spec.text.clone()
-        };
+        let initial = normalize_edit_text(&spec.text, spec.numeric_mode, spec.integer_range)
+            .unwrap_or_default();
         TextHostWindow::create(
             owner,
             &initial,
@@ -1688,6 +1706,7 @@ impl AppWindow {
             spec.deselect_on_blur,
             spec.passkey,
             spec.numeric_mode,
+            spec.integer_range,
             spec.multiline,
             false,
             spec.auto_line_wrap,

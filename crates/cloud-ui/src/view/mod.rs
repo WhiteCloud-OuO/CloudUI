@@ -2783,6 +2783,7 @@ fn add_drop_down_button<F>(
         font: FontSlot::Candidate,
         read_only: false,
         numeric_mode: false,
+        integer_range: None,
         auto_line_wrap: false,
     };
     // TextEdit 的文本区是元素内部左右各留 height/2 的矩形；标签也与它左对齐。

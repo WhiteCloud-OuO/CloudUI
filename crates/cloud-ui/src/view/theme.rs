@@ -282,6 +282,7 @@ impl Theme {
             font: FontSlot::Candidate,
             read_only: false,
             numeric_mode: false,
+            integer_range: None,
             auto_line_wrap: true,
         }
     }

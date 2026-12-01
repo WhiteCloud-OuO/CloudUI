@@ -1,0 +1,722 @@
+//! QuickColorBox：下拉式颜色选择复合控件 + 其内置调色辅助窗口。
+//!
+//! 按钮显示大写颜色值：`use_opacity == false` 是 `#RRGGBB`，`true` 是 `#AARRGGBB`。
+//! 辅助窗口左上角是 HSV 色盘，右上角是实时颜色预览按钮，右下角是 RGB(A) 滑轨与
+//! 0-255 整数编辑框；只有 `use_opacity == true` 时出现 alpha 行。
+
+use std::cell::{Cell, RefCell};
+use std::f32::consts::TAU;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use cloud_ui::{
+    Align, AppEvent, Application, Context, Edges, SelfDrawingPanelStyle, StackStyle, Theme, View,
+    WindowId, WindowOptions,
+};
+use cloud_ui_render::{Color, Document, Element, Pixmap};
+use tiny_skia::PremultipliedColorU8;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SetWindowPos,
+};
+
+const BUTTON_WIDTH: f32 = 300.0;
+/// 辅助窗口与按钮之间的垂直间隔（物理像素）。
+const POPUP_GAP: i32 = 8;
+const POPUP_PADDING: f32 = 12.0;
+const POPUP_GAP_X: f32 = 12.0;
+const WHEEL_PANEL: f32 = 90.0;
+const WHEEL_SIZE: f32 = 84.0;
+const PREVIEW_WIDTH: f32 = 260.0;
+const PREVIEW_HEIGHT: f32 = 90.0;
+const SLIDER_ROW_HEIGHT: f32 = 34.0;
+const SLIDER_ROW_GAP: f32 = 8.0;
+/// 滑轨宽度（物理像素）。
+const SLIDER_WIDTH: f32 = 130.0;
+/// 数字框宽度（点）；单行 RichEdit 左右各留半个行高，实际文字区约为这里减 34。
+const EDIT_WIDTH: f32 = 96.0;
+const CHANNEL_GAP: f32 = 8.0;
+
+/// 一个 RGBA 颜色；十六进制输出统一大写。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Rgba {
+    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// 按钮 / 状态文字：`#AARRGGBB` 或 `#RRGGBB`，强制大写。
+    pub fn hex(self, use_opacity: bool) -> String {
+        if use_opacity {
+            format!("#{:02X}{:02X}{:02X}{:02X}", self.a, self.r, self.g, self.b)
+        } else {
+            format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        }
+    }
+
+    fn color(self) -> Color {
+        Color::rgba(self.r, self.g, self.b, self.a)
+    }
+
+    fn channel(self, channel: Channel) -> u8 {
+        match channel {
+            Channel::Red => self.r,
+            Channel::Green => self.g,
+            Channel::Blue => self.b,
+            Channel::Alpha => self.a,
+        }
+    }
+
+    fn set_channel(&mut self, channel: Channel, value: u8) {
+        match channel {
+            Channel::Red => self.r = value,
+            Channel::Green => self.g = value,
+            Channel::Blue => self.b = value,
+            Channel::Alpha => self.a = value,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    Red,
+    Green,
+    Blue,
+    Alpha,
+}
+
+impl Channel {
+    const ALL: [Self; 4] = [Self::Red, Self::Green, Self::Blue, Self::Alpha];
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Red => 0,
+            Self::Green => 1,
+            Self::Blue => 2,
+            Self::Alpha => 3,
+        }
+    }
+
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Red => "r",
+            Self::Green => "g",
+            Self::Blue => "b",
+            Self::Alpha => "a",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Red => "R",
+            Self::Green => "G",
+            Self::Blue => "B",
+            Self::Alpha => "A",
+        }
+    }
+
+    fn from_suffix(text: &str) -> Option<Self> {
+        match text {
+            "r" => Some(Self::Red),
+            "g" => Some(Self::Green),
+            "b" => Some(Self::Blue),
+            "a" => Some(Self::Alpha),
+            _ => None,
+        }
+    }
+}
+
+/// 辅助窗口里的通道控件名：`名字/kind/通道后缀`。
+fn channel_of(name: &str, root: &str, kind: &str) -> Option<Channel> {
+    Channel::from_suffix(name.strip_prefix(&format!("{root}/{kind}/"))?)
+}
+
+fn slider_rows(use_opacity: bool) -> usize {
+    if use_opacity { 4 } else { 3 }
+}
+
+fn popup_width() -> f32 {
+    POPUP_PADDING * 2.0 + WHEEL_PANEL + POPUP_GAP_X + PREVIEW_WIDTH
+}
+
+fn popup_height(use_opacity: bool) -> f32 {
+    let rows = slider_rows(use_opacity) as f32;
+    POPUP_PADDING * 2.0
+        + PREVIEW_HEIGHT
+        + POPUP_GAP_X
+        + rows * SLIDER_ROW_HEIGHT
+        + (rows - 1.0) * SLIDER_ROW_GAP
+}
+
+/// 下拉式颜色选择框。
+pub struct QuickColorBox {
+    name: String,
+    color: Rc<RefCell<Rgba>>,
+    use_opacity: bool,
+    open: Rc<Cell<bool>>,
+    expanded: bool,
+    window: Option<WindowId>,
+    margin: i32,
+}
+
+impl QuickColorBox {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            color: Rc::new(RefCell::new(Rgba::new(0x33, 0xCC, 0xFF, 0xFF))),
+            use_opacity: false,
+            open: Rc::new(Cell::new(false)),
+            expanded: false,
+            window: None,
+            margin: 0,
+        }
+    }
+
+    /// 按钮显示 ARGB（`true`）还是 RGB（`false`）。
+    pub fn use_opacity(&self) -> bool {
+        self.use_opacity
+    }
+
+    /// 切换透明度显示；已经打开的辅助窗口会收起，下次按新布局展开。
+    pub fn set_use_opacity(&mut self, use_opacity: bool) {
+        if self.use_opacity == use_opacity {
+            return;
+        }
+        self.use_opacity = use_opacity;
+        self.close();
+    }
+
+    pub fn summary(&self) -> String {
+        self.color.borrow().hex(self.use_opacity)
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.expanded
+    }
+
+    /// 给 `AppLayout` 的 custom 节点画按钮。
+    pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> cloud_ui::NodeId {
+        let mut style = theme.drop_down_button();
+        style.width = BUTTON_WIDTH;
+        style.editable = false;
+        style.text = self.summary();
+        style.expanded = self.expanded;
+        view.drop_down_button(name, style)
+    }
+
+    pub fn sync(&mut self, ctx: &Context) {
+        let closed = self.expanded
+            && (self.window.is_none()
+                || self.window.is_some_and(|window| !window.is_open())
+                || !self.open.get());
+        if closed {
+            self.window = None;
+            self.expanded = false;
+            ctx.request_redraw();
+        }
+    }
+
+    pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
+        match event {
+            AppEvent::DropDownButtonChanged { name, expanded } if name == &self.name => {
+                if *expanded {
+                    self.open(ctx);
+                } else {
+                    self.close();
+                }
+            }
+            AppEvent::MouseButton { pressed: true, .. }
+                if self.expanded && !self.cursor_in_button(ctx) =>
+            {
+                self.close();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn close(&mut self) {
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+        self.expanded = false;
+        self.open.set(false);
+    }
+
+    /// 主窗口移动 / 缩放后重新贴住按钮。
+    pub fn reposition(&self, ctx: &Context) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return;
+        };
+        self.place(window, rect);
+    }
+
+    fn cursor_in_button(&self, ctx: &Context) -> bool {
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return false;
+        };
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return false;
+        }
+        point.x >= rect.0
+            && point.x < rect.0 + rect.2
+            && point.y >= rect.1
+            && point.y < rect.1 + rect.3
+    }
+
+    fn open(&mut self, ctx: &Context) {
+        if self.expanded || self.window.is_some() {
+            return;
+        }
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return;
+        };
+        self.open.set(true);
+        let color = *self.color.borrow();
+        let popup = ColorPopup::new(
+            self.name.clone(),
+            ctx.hwnd(),
+            Rc::clone(&self.color),
+            Rc::clone(&self.open),
+            self.use_opacity,
+            color,
+        );
+        let options = WindowOptions {
+            title: "选择颜色".to_owned(),
+            size: (popup_width(), popup_height(self.use_opacity)),
+            min_size: None,
+            decorations: cloud_ui::Decorations::None,
+            top_most: true,
+            movable: false,
+            shadow: true,
+            corner_radius: 10.0,
+            ..WindowOptions::default()
+        };
+        let Some(window) = ctx.open_window(options, popup) else {
+            self.open.set(false);
+            return;
+        };
+        self.window = Some(window);
+        self.expanded = true;
+        // 定位用辅助窗口自己的阴影留白，不用 owner 的。
+        self.margin = window
+            .shadow_margin()
+            .unwrap_or_else(|| ctx.shadow_margin());
+        self.place(window, rect);
+        window.request_redraw();
+    }
+
+    fn place(&self, window: WindowId, rect: (i32, i32, i32, i32)) {
+        let x = rect.0 - self.margin;
+        let y = rect.1 + rect.3 + POPUP_GAP - self.margin;
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(window.raw() as _),
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+impl Drop for QuickColorBox {
+    fn drop(&mut self) {
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+    }
+}
+
+/// 真实颜色的共享状态 + 辅助窗口里的 RGB(A) 行。
+struct ColorPopup {
+    name: String,
+    owner: HWND,
+    color: Rc<RefCell<Rgba>>,
+    open: Rc<Cell<bool>>,
+    use_opacity: bool,
+    /// 按 R / G / B / A 顺序保存编辑框里的文本（保留用户正在输入的原样）。
+    texts: [String; 4],
+    pointer: Option<(f32, f32)>,
+}
+
+impl ColorPopup {
+    fn new(
+        name: String,
+        owner: HWND,
+        color: Rc<RefCell<Rgba>>,
+        open: Rc<Cell<bool>>,
+        use_opacity: bool,
+        initial: Rgba,
+    ) -> Self {
+        Self {
+            name,
+            owner,
+            color,
+            open,
+            use_opacity,
+            texts: std::array::from_fn(|index| initial.channel(Channel::ALL[index]).to_string()),
+            pointer: None,
+        }
+    }
+
+    fn set_channel(&mut self, channel: Channel, value: u8) {
+        self.color.borrow_mut().set_channel(channel, value);
+        self.texts[channel.index()] = value.to_string();
+        self.invalidate_owner();
+    }
+
+    fn commit(&mut self, channel: Channel) {
+        let value = self.texts[channel.index()].parse::<u8>().unwrap_or(0);
+        self.set_channel(channel, value);
+    }
+
+    fn invalidate_owner(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.owner), None, false);
+        }
+    }
+
+    fn close(&self, ctx: &Context) {
+        self.invalidate_owner();
+        ctx.close();
+    }
+
+    fn on_focus(&self, ctx: &Context, event: &AppEvent) {
+        if !matches!(event, AppEvent::Focused(false)) {
+            return;
+        }
+        let foreground = unsafe { GetForegroundWindow() };
+        let mut foreground_pid = 0u32;
+        let mut popup_pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+            GetWindowThreadProcessId(ctx.hwnd(), Some(&mut popup_pid));
+        }
+        // 数字编辑框是 popup 拥有的独立 RichEdit 宿主，前台会是另一个窗口；
+        // 同一进程的窗口都不算“切走应用”。
+        if foreground_pid != popup_pid {
+            self.close(ctx);
+        }
+    }
+}
+
+impl Drop for ColorPopup {
+    fn drop(&mut self) {
+        self.open.set(false);
+        self.invalidate_owner();
+    }
+}
+
+impl Application for ColorPopup {
+    fn update(&mut self, ctx: &mut Context) {
+        for event in ctx.events() {
+            match event {
+                AppEvent::SlideRailChanged { name, value } => {
+                    if let Some(channel) = channel_of(name, &self.name, "slider") {
+                        self.set_channel(channel, (*value).clamp(0, 255) as u8);
+                    }
+                }
+                AppEvent::TextChanged { name, text } => {
+                    if let Some(channel) = channel_of(name, &self.name, "edit") {
+                        self.texts[channel.index()] = text.clone();
+                        if let Ok(value) = text.parse::<u8>() {
+                            self.color.borrow_mut().set_channel(channel, value);
+                            self.invalidate_owner();
+                        }
+                    }
+                }
+                AppEvent::TextFocusChanged { name, focused } => {
+                    if !*focused && let Some(channel) = channel_of(name, &self.name, "edit") {
+                        self.commit(channel);
+                    }
+                }
+                AppEvent::TextKey { name, vk, .. } if *vk == 0x0D => {
+                    if let Some(channel) = channel_of(name, &self.name, "edit") {
+                        self.commit(channel);
+                    }
+                }
+                AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
+                    if *vk == 0x1B =>
+                {
+                    self.close(ctx);
+                }
+                AppEvent::Focused(false) => self.on_focus(ctx, event),
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseLeft => self.pointer = None,
+                _ => {}
+            }
+        }
+    }
+
+    fn view(&mut self, ctx: &Context) -> Document {
+        let (width, height) = ctx.size();
+        let theme = Theme::light();
+        let color = *self.color.borrow();
+        let mut view = View::new(width, height);
+        view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
+        view.background_rounded(theme.background, 10.0);
+
+        let wheel_name = format!("{}/wheel", self.name);
+        let preview_name = format!("{}/preview", self.name);
+        let texts = self.texts.clone();
+        let name = self.name.clone();
+        let use_opacity = self.use_opacity;
+        let preview_style = preview_style(&theme, color);
+        view.column(
+            StackStyle {
+                gap: POPUP_GAP_X,
+                padding: Edges::all(POPUP_PADDING),
+            },
+            |ui| {
+                ui.row(StackStyle::gap(POPUP_GAP_X), |top| {
+                    let wheel = top.self_drawing_panel(
+                        wheel_name.clone(),
+                        SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
+                        move |panel| draw_wheel(panel, color),
+                    );
+                    top.set_width(wheel, WHEEL_PANEL);
+                    top.set_height(wheel, WHEEL_PANEL);
+
+                    let preview =
+                        top.button(preview_name.clone(), color.hex(use_opacity), preview_style);
+                    top.set_width(preview, PREVIEW_WIDTH);
+                    top.set_height(preview, PREVIEW_HEIGHT);
+                });
+
+                ui.row(StackStyle::gap(POPUP_GAP_X), |bottom| {
+                    bottom.spacer(WHEEL_PANEL, 1.0);
+                    let rows = bottom.column(StackStyle::gap(SLIDER_ROW_GAP), |rows| {
+                        for channel in Channel::ALL {
+                            if channel == Channel::Alpha && !use_opacity {
+                                continue;
+                            }
+                            let row = rows.row(StackStyle::gap(CHANNEL_GAP), |line| {
+                                let label = line.label(channel.label(), theme.muted());
+                                line.set_align_self(label, Align::Center);
+
+                                let mut rail = theme.numeric_slide_rail();
+                                rail.width = SLIDER_WIDTH;
+                                rail.sliding_slot_color = theme.border;
+                                rail.slider_color = channel_color(channel);
+                                let slider = line.numeric_slide_rail(
+                                    format!("{name}/slider/{}", channel.suffix()),
+                                    rail,
+                                );
+                                line.set_align_self(slider, Align::Center);
+
+                                let mut edit = theme.text_edit();
+                                edit.integer_range = Some((0, 255));
+                                let edit = line.text_edit(
+                                    format!("{name}/edit/{}", channel.suffix()),
+                                    texts[channel.index()].clone(),
+                                    edit,
+                                );
+                                line.set_width(edit, EDIT_WIDTH);
+                            });
+                            rows.set_height(row, SLIDER_ROW_HEIGHT);
+                        }
+                    });
+                    bottom.set_width(rows, PREVIEW_WIDTH);
+                });
+            },
+        );
+
+        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+    }
+}
+
+fn channel_color(channel: Channel) -> Color {
+    match channel {
+        Channel::Red => Color::rgb(228, 72, 72),
+        Channel::Green => Color::rgb(64, 178, 96),
+        Channel::Blue => Color::rgb(72, 112, 228),
+        Channel::Alpha => Color::rgb(140, 140, 150),
+    }
+}
+
+fn preview_style(theme: &Theme, color: Rgba) -> cloud_ui::ButtonStyle {
+    let mut style = theme.button();
+    style.background = color.color();
+    style.color = contrast_text(blend_over(color, theme.surface));
+    style.height = PREVIEW_HEIGHT;
+    style.radius = 10.0;
+    style.size = 16.0;
+    style.padding_x = 8.0;
+    style
+}
+
+/// 把带 alpha 的颜色叠到不透明底色上，用于选预览文字的对比色。
+fn blend_over(color: Rgba, background: Color) -> Color {
+    let alpha = f32::from(color.a) / 255.0;
+    let mix = |front: u8, back: u8| {
+        (f32::from(front) * alpha + f32::from(back) * (1.0 - alpha)).round() as u8
+    };
+    Color::rgb(
+        mix(color.r, background.r),
+        mix(color.g, background.g),
+        mix(color.b, background.b),
+    )
+}
+
+fn contrast_text(color: Color) -> Color {
+    let luma = 0.299 * f32::from(color.r) + 0.587 * f32::from(color.g) + 0.114 * f32::from(color.b);
+    if luma > 150.0 {
+        Color::rgb(24, 24, 28)
+    } else {
+        Color::rgb(255, 255, 255)
+    }
+}
+
+/// 左上角的 HSV 圆盘 + 当前颜色位置标记。
+fn draw_wheel(panel: &mut cloud_ui::SelfDrawingPanelContext<'_>, color: Rgba) {
+    let offset = (panel.width() - WHEEL_SIZE).max(0.0) * 0.5;
+    let pixels = (WHEEL_SIZE * panel.scale()).round().max(1.0) as u32;
+    panel.push(Element::Image {
+        x: offset,
+        y: offset,
+        width: WHEEL_SIZE,
+        height: WHEEL_SIZE,
+        image: wheel_pixmap(pixels),
+    });
+
+    let (hue, saturation, _) = rgb_to_hsv(color.r, color.g, color.b);
+    let radius = WHEEL_SIZE * 0.5;
+    let angle = hue * TAU;
+    let center = offset + radius;
+    let marker = (radius - 4.0).max(0.0);
+    let cx = center + angle.cos() * saturation * marker;
+    let cy = center + angle.sin() * saturation * marker;
+    panel.circle(cx, cy, 4.5, Color::rgba(0, 0, 0, 180));
+    panel.circle(cx, cy, 3.0, Color::rgba(255, 255, 255, 230));
+}
+
+/// 生成 HSV 色盘：角度 = 色相，半径 = 饱和度，明度固定 1。
+fn wheel_pixmap(size: u32) -> Arc<Pixmap> {
+    let mut pixmap = Pixmap::new(size, size).expect("色盘位图");
+    let radius = size as f32 * 0.5;
+    let pixels = pixmap.pixels_mut();
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 + 0.5 - radius;
+            let dy = y as f32 + 0.5 - radius;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance >= radius {
+                continue;
+            }
+            let hue = dy.atan2(dx).rem_euclid(TAU) / TAU;
+            let saturation = (distance / radius).clamp(0.0, 1.0);
+            let (r, g, b) = hsv_to_rgb(hue, saturation, 1.0);
+            // 边缘留 1 像素羽化，避免圆盘锯齿。
+            let alpha = ((radius - distance).min(1.0) * 255.0).round() as u8;
+            let scale = f32::from(alpha) / 255.0;
+            let index = (y * size + x) as usize;
+            pixels[index] = PremultipliedColorU8::from_rgba(
+                (f32::from(r) * scale).round() as u8,
+                (f32::from(g) * scale).round() as u8,
+                (f32::from(b) * scale).round() as u8,
+                alpha,
+            )
+            .expect("预乘颜色");
+        }
+    }
+    Arc::new(pixmap)
+}
+
+fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> (u8, u8, u8) {
+    let h = hue.rem_euclid(1.0) * 6.0;
+    let sector = h.floor() as i32;
+    let f = h - sector as f32;
+    let p = value * (1.0 - saturation);
+    let q = value * (1.0 - saturation * f);
+    let t = value * (1.0 - saturation * (1.0 - f));
+    let (r, g, b) = match sector.rem_euclid(6) {
+        0 => (value, t, p),
+        1 => (q, value, p),
+        2 => (p, value, t),
+        3 => (p, q, value),
+        4 => (t, p, value),
+        _ => (value, p, q),
+    };
+    (
+        (r * 255.0).round() as u8,
+        (g * 255.0).round() as u8,
+        (b * 255.0).round() as u8,
+    )
+}
+
+/// RGB → HSV；色相 / 饱和度为 0–1。
+fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let r = f32::from(r) / 255.0;
+    let g = f32::from(g) / 255.0;
+    let b = f32::from(b) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let hue = if delta <= f32::EPSILON {
+        0.0
+    } else if max == r {
+        ((g - b) / delta).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / delta + 2.0) / 6.0
+    } else {
+        ((r - g) / delta + 4.0) / 6.0
+    };
+    let saturation = if max <= f32::EPSILON {
+        0.0
+    } else {
+        delta / max
+    };
+    (hue, saturation, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_is_uppercase_and_follows_use_opacity() {
+        let color = Rgba::new(0x33, 0xCC, 0xFF, 0x80);
+        assert_eq!(color.hex(false), "#33CCFF");
+        assert_eq!(color.hex(true), "#8033CCFF");
+    }
+
+    #[test]
+    fn popup_height_grows_for_the_alpha_row() {
+        assert_eq!(popup_width(), 386.0);
+        assert_eq!(
+            popup_height(false),
+            24.0 + 90.0 + 12.0 + 3.0 * 34.0 + 2.0 * 8.0
+        );
+        assert_eq!(
+            popup_height(true),
+            24.0 + 90.0 + 12.0 + 4.0 * 34.0 + 3.0 * 8.0
+        );
+    }
+
+    #[test]
+    fn color_channels_round_trip() {
+        let mut color = Rgba::new(1, 2, 3, 4);
+        for channel in Channel::ALL {
+            color.set_channel(channel, 9);
+            assert_eq!(color.channel(channel), 9);
+        }
+    }
+}

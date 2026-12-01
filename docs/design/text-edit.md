@@ -82,6 +82,15 @@
 - 程序赋值（`set_text` / 每帧同步）同样 `trim()` 后校验，非法时保持原文本；
 - `sync_text_edits` 复用宿主时把 `numeric_mode` 算进匹配键，避免运行中切换模式后宿主仍走旧逻辑。
 
+## 7.1 整数范围（`integer_range`）
+
+`TextEditStyle::integer_range = Some((min, max))` 只对单行 `text_edit` 生效，优先于 `numeric_mode`：
+
+- 只接受 `0-9`，不接受负号和小数点；空串作为输入中间态允许；
+- 每次插入按完整文本校验，数值不得超过 `max`；中间值可以暂时低于 `min`；
+- 粘贴与程序赋值先 `trim()`，要求是 `min..=max` 内的整数，非法时保持原文本；
+- 同样不建 TSF 上下文并摘掉 IMM；`sync_text_edits` 把 `integer_range` 也纳入宿主复用匹配键。
+
 ## 8. 边界
 
 - 宿主只在 Windows 上存在；不提供跨平台文本编辑后端。

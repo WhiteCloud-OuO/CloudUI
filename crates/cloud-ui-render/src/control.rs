@@ -1638,6 +1638,8 @@ pub struct TextEdit {
     pub read_only: bool,
     /// 只允许数字、最左侧负号与最多一个小数点；只对单行编辑框生效。
     pub numeric_mode: bool,
+    /// 只允许 0-9 数字且数值落在范围内（含端点）；`Some` 时优先于 `numeric_mode`，只对单行生效。
+    pub integer_range: Option<(u32, u32)>,
     /// 失焦时取消文本选区，缺省 `true`。
     pub deselect_on_blur: bool,
     /// 密码输入：文字按 `*` 显示，真实文本仍由 API 读写。

@@ -114,6 +114,13 @@ cargo run --release -p quickfontbox
 cargo run --release -p calendarbox
 ```
 
+`apps/quickcolorbox` 是 QuickColorBox 复合控件 demo：主页面在 `app.json`，后端在 `app.rs`，
+控件与内置调色辅助窗口在 `quickcolorbox.rs`。
+
+```bash
+cargo run --release -p quickcolorbox
+```
+
 ## 边界
 
 - 本文档和 `cloud-ui` 只描述通用 Windows 应用 UI；
