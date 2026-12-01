@@ -20,8 +20,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const BUTTON_WIDTH: f32 = 360.0;
-const POPUP_WIDTH: f32 = 500.0;
 const POPUP_HEIGHT: f32 = 340.0;
+/// 字体列表宽度、两列之间的水平间隔、面板左 / 上 / 下内边距（点）。
+const LIST_WIDTH: f32 = 300.0;
+const COLUMN_GAP: f32 = 12.0;
+const POPUP_PADDING: f32 = 12.0;
+/// 最长复选框到辅助窗口右边的物理像素间隔。
+const POPUP_RIGHT_GAP: f32 = 8.0;
+const CHECK_LABEL_GAP: f32 = 6.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
 const MIN_SIZE: u32 = 7;
@@ -205,7 +211,7 @@ impl QuickFontBox {
         let Some(window) = ctx.open_window(
             WindowOptions {
                 title: "字体".to_owned(),
-                size: (POPUP_WIDTH, POPUP_HEIGHT),
+                size: (popup_width(ctx), POPUP_HEIGHT),
                 min_size: None,
                 decorations: cloud_ui::Decorations::None,
                 top_most: true,
@@ -273,6 +279,26 @@ fn pick_initial_font(fonts: &[String]) -> String {
         .first()
         .cloned()
         .unwrap_or_else(|| "Segoe UI".to_owned())
+}
+
+/// 五个复选框里最长的一行（复选框 + 6 + 标签）的宽度（点）。
+fn checkbox_column_width(ctx: &Context) -> f32 {
+    let theme = Theme::light();
+    let label = theme.label();
+    let checkbox = theme.check_box().size;
+    ["粗体 B", "细体 S", "斜体 I", "下划线 U", "删除线 T"]
+        .iter()
+        .map(|text| {
+            let (width, _) = ctx.measure_text(text, label.slot, label.size);
+            checkbox + CHECK_LABEL_GAP + width
+        })
+        .fold(0.0, f32::max)
+}
+
+/// 让最长复选框右边缘到辅助窗口右边正好间隔 8 物理像素。
+fn popup_width(ctx: &Context) -> f32 {
+    let scale = ctx.dpi() as f32 / 96.0;
+    POPUP_PADDING + LIST_WIDTH + COLUMN_GAP + checkbox_column_width(ctx) + POPUP_RIGHT_GAP / scale
 }
 
 /// QuickFontBox 的内置辅助窗口。
@@ -497,77 +523,92 @@ impl Application for FontPopup {
         view.background_rounded(theme.background, 10.0);
         let scale = ctx.dpi() as f32 / 96.0;
         let gap = 10.0 / scale;
-        view.column(cloud_ui::StackStyle::padded(gap, 12.0), |ui| {
-            ui.label("字体", theme.muted());
-            let label = theme.label();
-            let size_style = TextEditStyle {
-                size: label.size,
-                font: label.slot,
-                text_color: Some(label.color),
-                numeric_mode: true,
-                ..theme.text_edit()
-            };
-            let list_height =
-                size_style.height + CHECK_GAP + CHECK_ROW_HEIGHT * 5.0 + CHECK_GAP * 4.0;
-            ui.row(cloud_ui::StackStyle::gap(12.0), |row| {
-                let font_list = row.text_list(
-                    "font-list",
-                    &self.fonts,
-                    "",
-                    false,
-                    {
-                        let mut list_style = theme.text_list();
-                        list_style.auto_height = false;
-                        list_style.height = Some(list_height);
-                        list_style.width = Some(300.0);
-                        list_style
-                    },
-                    self.list_state.clone(),
-                );
-                row.set_width(font_list, 300.0);
-
-                let style_column = row.column(cloud_ui::StackStyle::gap(CHECK_GAP), |right| {
-                    let edit = right.text_edit("font-size", self.size_text.clone(), size_style);
-                    right.set_width(edit, 80.0);
-
-                    for (name, label, value) in [
-                        ("font-bold", "粗体 B", selection.bold),
-                        ("font-light", "细体 S", selection.light),
-                        ("font-italic", "斜体 I", selection.italic),
-                        ("font-underline", "下划线 U", selection.underline),
-                        ("font-strike", "删除线 T", selection.strike),
-                    ] {
-                        let line = right.row(cloud_ui::StackStyle::gap(6.0), |line| {
-                            let mut style = theme.check_box();
-                            style.value = value;
-                            line.check_box(name, style);
-                            line.label(label, theme.label());
-                        });
-                        right.set_height(line, CHECK_ROW_HEIGHT);
-                    }
-                });
-                row.set_width(style_column, 150.0);
-            });
-
-            let preview_selection = selection.clone();
-            let preview = ui.self_drawing_panel(
-                "font-preview",
-                SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
-                move |panel| {
-                    let mut text =
-                        SelfDrawingPanelStyledText::new(preview_selection.size as f32, theme.text);
-                    text.family = Some(preview_selection.family.clone());
-                    text.weight = preview_selection.weight();
-                    text.italic = preview_selection.italic;
-                    text.underline = preview_selection.underline;
-                    text.strike = preview_selection.strike;
-                    let y = ((panel.height() - text.size * 1.25) * 0.5).max(2.0);
-                    panel.styled_text("示例文字", 12.0, y, text);
+        let column_width = checkbox_column_width(ctx);
+        view.column(
+            cloud_ui::StackStyle {
+                gap,
+                padding: cloud_ui::Edges {
+                    top: POPUP_PADDING,
+                    right: POPUP_RIGHT_GAP / scale,
+                    bottom: POPUP_PADDING,
+                    left: POPUP_PADDING,
                 },
-            );
-            ui.set_width_percent(preview, 1.0);
-            ui.set_height(preview, 80.0);
-        });
+            },
+            |ui| {
+                ui.label("字体", theme.muted());
+                let label = theme.label();
+                let size_style = TextEditStyle {
+                    size: label.size,
+                    font: label.slot,
+                    text_color: Some(label.color),
+                    numeric_mode: true,
+                    ..theme.text_edit()
+                };
+                let list_height =
+                    size_style.height + CHECK_GAP + CHECK_ROW_HEIGHT * 5.0 + CHECK_GAP * 4.0;
+                ui.row(cloud_ui::StackStyle::gap(COLUMN_GAP), |row| {
+                    let font_list = row.text_list(
+                        "font-list",
+                        &self.fonts,
+                        "",
+                        false,
+                        {
+                            let mut list_style = theme.text_list();
+                            list_style.auto_height = false;
+                            list_style.height = Some(list_height);
+                            list_style.width = Some(LIST_WIDTH);
+                            list_style
+                        },
+                        self.list_state.clone(),
+                    );
+                    row.set_width(font_list, LIST_WIDTH);
+
+                    let style_column = row.column(cloud_ui::StackStyle::gap(CHECK_GAP), |right| {
+                        let edit = right.text_edit("font-size", self.size_text.clone(), size_style);
+                        right.set_width(edit, 80.0);
+
+                        for (name, label, value) in [
+                            ("font-bold", "粗体 B", selection.bold),
+                            ("font-light", "细体 S", selection.light),
+                            ("font-italic", "斜体 I", selection.italic),
+                            ("font-underline", "下划线 U", selection.underline),
+                            ("font-strike", "删除线 T", selection.strike),
+                        ] {
+                            let line =
+                                right.row(cloud_ui::StackStyle::gap(CHECK_LABEL_GAP), |line| {
+                                    let mut style = theme.check_box();
+                                    style.value = value;
+                                    line.check_box(name, style);
+                                    line.label(label, theme.label());
+                                });
+                            right.set_height(line, CHECK_ROW_HEIGHT);
+                        }
+                    });
+                    row.set_width(style_column, column_width);
+                });
+
+                let preview_selection = selection.clone();
+                let preview = ui.self_drawing_panel(
+                    "font-preview",
+                    SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
+                    move |panel| {
+                        let mut text = SelfDrawingPanelStyledText::new(
+                            preview_selection.size as f32,
+                            theme.text,
+                        );
+                        text.family = Some(preview_selection.family.clone());
+                        text.weight = preview_selection.weight();
+                        text.italic = preview_selection.italic;
+                        text.underline = preview_selection.underline;
+                        text.strike = preview_selection.strike;
+                        let y = ((panel.height() - text.size * 1.25) * 0.5).max(2.0);
+                        panel.styled_text("示例文字", 12.0, y, text);
+                    },
+                );
+                ui.set_width_percent(preview, 1.0);
+                ui.set_height(preview, 80.0);
+            },
+        );
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
     }
 }
