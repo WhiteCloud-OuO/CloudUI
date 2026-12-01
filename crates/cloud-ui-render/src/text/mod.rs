@@ -34,10 +34,14 @@ pub struct TextPainter {
 
     /// 某个字族本身能不能显示某个字符（按字族 + 字符缓存）。
     supports: HashMap<(Option<String>, u16, char), bool>,
+
+    /// 界面字体族（`SansSerif` 实际解析到的名字）。
+    ui_family: String,
 }
 
 impl TextPainter {
     pub(crate) fn new(library: FontLibrary) -> Self {
+        let ui_family = library.ui_family().to_owned();
         let mut font_system = library.into_font_system();
         let buffer = Buffer::new(&mut font_system, Metrics::new(16.0, 19.0));
         Self {
@@ -48,7 +52,13 @@ impl TextPainter {
             gamma_tables: HashMap::new(),
             widths: HashMap::new(),
             supports: HashMap::new(),
+            ui_family,
         }
+    }
+
+    /// 界面字体族名。
+    pub(crate) fn ui_family(&self) -> &str {
+        &self.ui_family
     }
 
     /// 光学字号（点）：SF 这类带 `opsz` 轴的字体在小字号应用文本视觉尺寸，这里要显式给。

@@ -276,6 +276,11 @@ impl Renderer {
         self.text.borrow_mut().load_font_family(family)
     }
 
+    /// 界面字体族名；没有显式配置字体时，RichEdit 等宿主也用它。
+    pub fn ui_family(&self) -> String {
+        self.text.borrow().ui_family().to_owned()
+    }
+
     /// 画一帧。`scale` 是点 → 像素的倍数（Retina 为 2）；带 `shadow` 时位图四周留出阴影的边。
     ///
     /// 候选窗口已经走自绘面板：排版函数把原语录进 `SelfDrawingPanel.draw`，再交给

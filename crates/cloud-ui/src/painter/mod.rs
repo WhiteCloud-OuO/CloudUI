@@ -234,7 +234,7 @@ impl Painter {
 
     /// 某个字体槽位的字族与字号（点）：`text_edit` 的字体用。
     pub fn text_font(&self, slot: FontSlot) -> (Option<String>, f32) {
-        match slot {
+        let (family, size) = match slot {
             FontSlot::Candidate => (self.theme.text_family.clone(), self.theme.text_font.size),
             FontSlot::Pinyin => (
                 self.theme.pinyin_family.clone(),
@@ -245,7 +245,10 @@ impl Painter {
                 self.theme.translate_family.clone(),
                 self.theme.translate_font.size,
             ),
-        }
+        };
+        // 没有显式配置字族时，view 文字走 fontdb 的界面字体；RichEdit 宿主也要用同一个名字，
+        // 否则 Windows 会回退到宋体。
+        (family.or_else(|| Some(self.renderer.ui_family())), size)
     }
 
     /// 量一段文字（点）：给独立应用 / view 布局用。
