@@ -37,7 +37,6 @@
             "type": "calendar_box",
             "name": "p0-calendar",
             "selected": "2026-11-15",
-            "today": "2026-11-30",
             "width": 220
           },
           { "type": "label", "text": "{{calendar_status}}", "style": "muted" }

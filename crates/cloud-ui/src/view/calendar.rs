@@ -328,7 +328,6 @@ impl CalendarStyle {
 #[derive(Default)]
 struct Shared {
     selected: Option<CalendarDate>,
-    today: Option<CalendarDate>,
     pending: Option<CalendarDate>,
     /// 主窗口转发过来的滚轮增量（窗口壳已归一：1.0 = 一格），由辅助窗口消费。
     wheel: f32,
@@ -346,7 +345,6 @@ pub struct CalendarBox {
     /// 月份模式：展开时辅助窗口按这个状态显示日期网格或月份网格。
     month_mode: bool,
     style: CalendarStyle,
-    today: CalendarDate,
     window: Option<WindowId>,
     shared: Rc<RefCell<Shared>>,
     changed: Option<CalendarDate>,
@@ -365,7 +363,6 @@ impl CalendarBox {
             enabled: true,
             month_mode: false,
             style,
-            today: CalendarDate::today(),
             window: None,
             shared: Rc::new(RefCell::new(Shared::default())),
             changed: None,
@@ -418,11 +415,9 @@ impl CalendarBox {
         self.refresh();
     }
 
-    /// 外部指定「今天」（测试或固定基准日）；只影响日历里今天外围的圆环。
-    pub fn set_today(&mut self, date: CalendarDate) {
-        self.today = date;
-        self.shared.borrow_mut().today = Some(date);
-        self.refresh();
+    /// 今天（只读）：始终取系统当前日期，只影响日历里今天外围的圆环。
+    pub fn today(&self) -> CalendarDate {
+        CalendarDate::today()
     }
 
     /// 按钮上显示的文字（未选中时是 placeholder）。
@@ -603,11 +598,10 @@ impl CalendarBox {
         let Some(rect) = ctx.region_screen_rect(&self.name) else {
             return;
         };
-        let anchor = self.selected.unwrap_or(self.today);
+        let anchor = self.selected.unwrap_or_else(CalendarDate::today);
         {
             let mut shared = self.shared.borrow_mut();
             shared.selected = self.selected;
-            shared.today = Some(self.today);
             shared.pending = None;
             shared.wheel = 0.0;
             shared.month_mode = self.month_mode;
@@ -830,7 +824,7 @@ impl Application for CalendarPopup {
             month: self.month,
             month_mode: self.month_mode,
             selected: shared.selected,
-            today: shared.today.unwrap_or_else(CalendarDate::today),
+            today: CalendarDate::today(),
             style: self.style.clone(),
         };
         let style = SelfDrawingPanelStyle::filled(self.style.theme.surface, self.style.radius());

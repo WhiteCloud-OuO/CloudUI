@@ -266,7 +266,6 @@ enum Node {
     CalendarBox {
         name: String,
         selected: Option<CalendarDate>,
-        today: Option<CalendarDate>,
         width: f32,
         placeholder: String,
         month_mode: bool,
@@ -994,7 +993,6 @@ fn build_node(
         Node::CalendarBox {
             name,
             selected,
-            today,
             width,
             placeholder,
             month_mode,
@@ -1004,7 +1002,6 @@ fn build_node(
                 style.button.width = *width;
                 let mut calendar = CalendarBox::new(name.clone(), style);
                 calendar.set_placeholder(placeholder.clone());
-                calendar.set_today(today.unwrap_or_else(CalendarDate::today));
                 calendar.set_selected(*selected);
                 calendar.set_month_mode(*month_mode);
                 calendar
@@ -1457,7 +1454,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "type",
             "name",
             "selected",
-            "today",
             "width",
             "placeholder",
             "month_mode",
@@ -1755,7 +1751,6 @@ fn parse_combo_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layo
 fn parse_calendar_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
     let selected = optional_date(object, "selected")?;
-    let today = optional_date(object, "today")?;
     let width = optional_number(object, "width")?.unwrap_or(220.0);
     let placeholder = object
         .get("placeholder")
@@ -1769,7 +1764,6 @@ fn parse_calendar_box(object: &serde_json::Map<String, Value>) -> Result<Node, L
     Ok(Node::CalendarBox {
         name,
         selected,
-        today,
         width,
         placeholder,
         month_mode,
@@ -2326,7 +2320,6 @@ mod tests {
                             "type": "calendar_box",
                             "name": "date",
                             "selected": "2026-11-15",
-                            "today": "2026-11-30",
                             "width": 160
                         },
                         {
@@ -2554,6 +2547,21 @@ mod tests {
         };
         assert!(!plain);
         assert!(months);
+    }
+
+    #[test]
+    fn calendar_today_is_read_only() {
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [{
+                    "type": "calendar_box",
+                    "name": "date",
+                    "today": "2026-11-30"
+                }] }
+            }"#,
+        )
+        .expect_err("today 不允许配置");
+        assert!(error.to_string().contains("today"), "{error}");
     }
 
     #[test]

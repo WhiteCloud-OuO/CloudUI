@@ -213,7 +213,6 @@ data 里取；`text` 字段同理。
   "type": "calendar_box",
   "name": "date",
   "selected": "2026-11-15",
-  "today": "2026-11-30",
   "placeholder": "请选择日期",
   "width": 220
 }
@@ -223,10 +222,11 @@ data 里取；`text` 字段同理。
 |---|---|---|
 | `name` | 必填 | 按钮区域名 |
 | `selected` | 无 | 初始选中日期，`yyyy-MM-dd` |
-| `today` | 系统今天 | 今天标记，`yyyy-MM-dd` |
 | `placeholder` | 空串 | 未选中时的按钮文字 |
 | `width` | 220 | 按钮宽度（点） |
 | `month_mode` | `false` | 初始是否进入月份模式；辅助窗口标题可点击切换 |
+
+今天标记是只读的，始终取系统当前日期，JSON 不提供 `today` 字段。
 
 选择变化抛 `LayoutEvent::CalendarChanged`；日期非法时加载直接报错。
 
