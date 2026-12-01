@@ -10,11 +10,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cloud_ui::{
-    Align, AppEvent, Application, Context, Edges, SelfDrawingPanelStyle, StackStyle, Theme, View,
-    WindowId, WindowOptions,
+    Align, AppEvent, Application, Context, Edges, Rect, SelfDrawingPanelStyle,
+    SelfDrawingPanelText, StackStyle, Theme, View, WindowId, WindowOptions,
 };
 use cloud_ui_render::{Color, Document, Element, Pixmap};
-use tiny_skia::PremultipliedColorU8;
+use tiny_skia::{FillRule, Mask, PathBuilder, PremultipliedColorU8, Transform};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -31,6 +31,9 @@ const WHEEL_PANEL: f32 = 170.0;
 const WHEEL_SIZE: f32 = 160.0;
 const PREVIEW_WIDTH: f32 = 260.0;
 const PREVIEW_HEIGHT: f32 = 34.0;
+const PREVIEW_RADIUS: f32 = 10.0;
+/// 透明度栅格的格子边长（点）。
+const CHECKER_CELL: f32 = 8.0;
 /// 文本按钮与第一条滑轨之间的距离（像素）。
 const PREVIEW_GAP: f32 = 10.0;
 /// 顶部一行的高度：左色盘与右侧「按钮 + 滑轨」列取较高者。
@@ -566,7 +569,7 @@ impl Application for ColorPopup {
         let texts = self.texts.clone();
         let name = self.name.clone();
         let use_opacity = self.use_opacity;
-        let preview_style = preview_style(&theme, color);
+        let preview_text = contrast_text(blend_over(color, theme.surface));
         view.column(
             StackStyle {
                 gap: 0.0,
@@ -585,10 +588,10 @@ impl Application for ColorPopup {
                     top.set_align_self(wheel, Align::Start);
 
                     let right = top.column(StackStyle::gap(PREVIEW_GAP), |right| {
-                        let preview = right.button(
+                        let preview = right.self_drawing_panel(
                             preview_name.clone(),
-                            color.hex(use_opacity),
-                            preview_style,
+                            SelfDrawingPanelStyle::default(),
+                            move |panel| draw_preview(panel, color, use_opacity, preview_text),
                         );
                         right.set_width(preview, PREVIEW_WIDTH);
                         right.set_height(preview, PREVIEW_HEIGHT);
@@ -637,15 +640,96 @@ impl Application for ColorPopup {
     }
 }
 
-fn preview_style(theme: &Theme, color: Rgba) -> cloud_ui::ButtonStyle {
-    let mut style = theme.button();
-    style.background = color.color();
-    style.color = contrast_text(blend_over(color, theme.surface));
-    style.height = PREVIEW_HEIGHT;
-    style.radius = 10.0;
-    style.size = 16.0;
-    style.padding_x = 8.0;
-    style
+/// 右上角颜色预览：透明栅格 + 叠在上面的 RGBA 颜色 + 居中十六进制文字。
+fn draw_preview(
+    panel: &mut cloud_ui::SelfDrawingPanelContext<'_>,
+    color: Rgba,
+    use_opacity: bool,
+    text_color: Color,
+) {
+    let width = panel.width();
+    let height = panel.height();
+    let scale = panel.scale();
+    let pixels_w = (width * scale).round().max(1.0) as u32;
+    let pixels_h = (height * scale).round().max(1.0) as u32;
+    let cell = (CHECKER_CELL * scale).round().max(1.0) as u32;
+    panel.push(Element::Image {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+        image: checkerboard_pixmap(pixels_w, pixels_h, PREVIEW_RADIUS * scale, cell),
+    });
+    panel.rect(
+        Rect::new(0.0, 0.0, width, height),
+        PREVIEW_RADIUS,
+        color.color(),
+    );
+    panel.text_centered(
+        color.hex(use_opacity),
+        Rect::new(0.0, 0.0, width, height),
+        SelfDrawingPanelText::new(16.0, text_color),
+    );
+}
+
+/// 生成白 / 淡灰交替的透明栅格；圆角外透明，和预览按钮的圆角一致。
+fn checkerboard_pixmap(width: u32, height: u32, radius: f32, cell: u32) -> Arc<Pixmap> {
+    let mut pixmap = Pixmap::new(width, height).expect("透明栅格位图");
+    {
+        let pixels = pixmap.pixels_mut();
+        for y in 0..height {
+            for x in 0..width {
+                let light = ((x / cell) + (y / cell)).is_multiple_of(2);
+                let value = if light { 255 } else { 228 };
+                let index = (y * width + x) as usize;
+                pixels[index] =
+                    PremultipliedColorU8::from_rgba(value, value, value, 255).expect("不透明灰色");
+            }
+        }
+    }
+    if let Some(path) = rounded_rect_path(width as f32, height as f32, radius)
+        && let Some(mut mask) = Mask::new(width, height)
+    {
+        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+        pixmap.apply_mask(&mask);
+    }
+    Arc::new(pixmap)
+}
+
+/// 圆角矩形路径（三次贝塞尔近似四分之一圆）。
+fn rounded_rect_path(width: f32, height: f32, radius: f32) -> Option<tiny_skia::Path> {
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let r = radius.clamp(0.0, width.min(height) * 0.5);
+    let mut builder = PathBuilder::new();
+    if r <= 0.0 {
+        builder.move_to(0.0, 0.0);
+        builder.line_to(width, 0.0);
+        builder.line_to(width, height);
+        builder.line_to(0.0, height);
+        builder.close();
+        return builder.finish();
+    }
+    let k = 0.552_284_8 * r;
+    builder.move_to(r, 0.0);
+    builder.line_to(width - r, 0.0);
+    builder.cubic_to(width - r + k, 0.0, width, r - k, width, r);
+    builder.line_to(width, height - r);
+    builder.cubic_to(
+        width,
+        height - r + k,
+        width - r + k,
+        height,
+        width - r,
+        height,
+    );
+    builder.line_to(r, height);
+    builder.cubic_to(r - k, height, 0.0, height - r + k, 0.0, height - r);
+    builder.line_to(0.0, r);
+    builder.cubic_to(0.0, r - k, r - k, 0.0, r, 0.0);
+    builder.close();
+    builder.finish()
 }
 
 /// 把带 alpha 的颜色叠到不透明底色上，用于选预览文字的对比色。
