@@ -99,6 +99,13 @@ cargo run --release -p cloud-ui-demo
 主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、numeric_mode、
 CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
+`apps/quickfontbox` 是 QuickFontBox 复合控件 demo：主页面在 `app.json`，后端在 `app.rs`，
+控件与内置字体辅助窗口在 `quickfontbox.rs`。
+
+```bash
+cargo run --release -p quickfontbox
+```
+
 ## 边界
 
 - 本文档和 `cloud-ui` 只描述通用 Windows 应用 UI；

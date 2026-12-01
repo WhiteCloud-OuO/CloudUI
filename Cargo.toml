@@ -6,6 +6,7 @@ members = [
     "crates/cloud-ui-render",
     "crates/cloud-ui",
     "apps/cloud-ui-demo",
+    "apps/quickfontbox",
 ]
 
 [workspace.package]

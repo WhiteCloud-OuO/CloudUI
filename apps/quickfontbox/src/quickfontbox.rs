@@ -1,0 +1,576 @@
+//! QuickFontBox：下拉式字体选择复合控件 + 其内置辅助窗口。
+//!
+//! 按钮只显示“字体名称, 字号,字型代码”；辅助窗口负责字体枚举、字号、字型和预览。
+//! 修改属性不会收起辅助窗口，只有再次点按钮 / Esc / 关窗才收起。
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use cloud_ui::{
+    AppEvent, Application, Context, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
+    TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
+};
+use cloud_ui_render::Document;
+use cloud_ui_render::system_fonts;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+};
+
+const BUTTON_WIDTH: f32 = 360.0;
+const POPUP_WIDTH: f32 = 500.0;
+const POPUP_HEIGHT: f32 = 560.0;
+/// 辅助窗口与按钮之间的垂直间隔（物理像素）。
+const POPUP_GAP: i32 = 8;
+const MIN_SIZE: u32 = 7;
+
+/// 当前字体选择。
+#[derive(Debug, Clone)]
+pub struct FontSelection {
+    pub family: String,
+    pub size: u32,
+    pub bold: bool,
+    pub light: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+}
+
+impl FontSelection {
+    /// 字型代码：N 正常；B/S 互斥，I/U/T 可组合。
+    pub fn code(&self) -> String {
+        let mut code = String::new();
+        if self.bold {
+            code.push('B');
+        } else if self.light {
+            code.push('S');
+        }
+        if self.italic {
+            code.push('I');
+        }
+        if self.underline {
+            code.push('U');
+        }
+        if self.strike {
+            code.push('T');
+        }
+        if code.is_empty() {
+            "N".to_owned()
+        } else {
+            code
+        }
+    }
+
+    /// 按钮 / 状态行显示的文字：`字体名, 字号,代码`。
+    pub fn summary(&self) -> String {
+        format!("{}, {},{}", self.family, self.size, self.code())
+    }
+
+    /// 预览用的字重；B = 700，S = 300，其余 400。
+    pub fn weight(&self) -> u16 {
+        if self.bold {
+            700
+        } else if self.light {
+            300
+        } else {
+            400
+        }
+    }
+}
+
+/// 下拉式字体选择框。
+pub struct QuickFontBox {
+    name: String,
+    fonts: Vec<String>,
+    selection: Rc<RefCell<FontSelection>>,
+    open: Rc<Cell<bool>>,
+    expanded: bool,
+    window: Option<WindowId>,
+    margin: i32,
+}
+
+impl QuickFontBox {
+    pub fn new(name: impl Into<String>) -> Self {
+        let mut fonts = system_fonts::families();
+        fonts.retain(|family| {
+            let family = family.trim();
+            !family.is_empty() && !family.starts_with('@')
+        });
+        let family = pick_initial_font(&fonts);
+        if !fonts
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(&family))
+        {
+            fonts.insert(0, family.clone());
+        }
+        Self {
+            name: name.into(),
+            fonts,
+            selection: Rc::new(RefCell::new(FontSelection {
+                family,
+                size: 15,
+                bold: false,
+                light: false,
+                italic: true,
+                underline: false,
+                strike: false,
+            })),
+            open: Rc::new(Cell::new(false)),
+            expanded: false,
+            window: None,
+            margin: 0,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        self.selection.borrow().summary()
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.expanded
+    }
+
+    /// 给 `AppLayout` 的 custom 节点画按钮。
+    pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> cloud_ui::NodeId {
+        let mut style = theme.drop_down_button();
+        style.width = BUTTON_WIDTH;
+        style.editable = false;
+        style.text = self.summary();
+        style.expanded = self.expanded;
+        view.drop_down_button(name, style)
+    }
+
+    pub fn sync(&mut self, ctx: &Context) {
+        let closed = self.expanded
+            && (self.window.is_none()
+                || self.window.is_some_and(|window| !window.is_open())
+                || !self.open.get());
+        if closed {
+            self.window = None;
+            self.expanded = false;
+            ctx.request_redraw();
+        }
+    }
+
+    pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
+        if let AppEvent::DropDownButtonChanged { name, expanded } = event
+            && name == &self.name
+        {
+            if *expanded {
+                self.open(ctx);
+            } else {
+                self.close();
+            }
+        }
+    }
+
+    /// 主窗口移动 / 缩放后重新贴住按钮。
+    pub fn reposition(&self, ctx: &Context) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return;
+        };
+        self.place(ctx, window, rect);
+    }
+
+    pub fn close(&mut self) {
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+        self.expanded = false;
+        self.open.set(false);
+    }
+
+    fn open(&mut self, ctx: &Context) {
+        if self.expanded || self.window.is_some() {
+            return;
+        }
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return;
+        };
+        self.open.set(true);
+        let popup = FontPopup::new(
+            self.selection.clone(),
+            self.fonts.clone(),
+            self.open.clone(),
+            ctx.hwnd(),
+        );
+        let Some(window) = ctx.open_window(
+            WindowOptions {
+                title: "字体".to_owned(),
+                size: (POPUP_WIDTH, POPUP_HEIGHT),
+                min_size: None,
+                decorations: cloud_ui::Decorations::None,
+                top_most: true,
+                movable: false,
+                shadow: true,
+                corner_radius: 10.0,
+                ..WindowOptions::default()
+            },
+            popup,
+        ) else {
+            self.open.set(false);
+            return;
+        };
+        self.window = Some(window);
+        self.expanded = true;
+        // 定位用辅助窗口自己的阴影留白，不用 owner 的。
+        self.margin = window
+            .shadow_margin()
+            .unwrap_or_else(|| ctx.shadow_margin());
+        self.place(ctx, window, rect);
+        window.focus();
+    }
+
+    fn place(&self, _ctx: &Context, window: WindowId, rect: (i32, i32, i32, i32)) {
+        let x = rect.0 - self.margin;
+        let y = rect.1 + rect.3 + POPUP_GAP - self.margin;
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(window.raw() as _),
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+impl Drop for QuickFontBox {
+    fn drop(&mut self) {
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+    }
+}
+
+fn pick_initial_font(fonts: &[String]) -> String {
+    for preferred in [
+        "更纱黑体 UI SC",
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "Arial",
+    ] {
+        if let Some(font) = fonts
+            .iter()
+            .find(|font| font.eq_ignore_ascii_case(preferred))
+        {
+            return font.clone();
+        }
+    }
+    fonts
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "Segoe UI".to_owned())
+}
+
+/// QuickFontBox 的内置辅助窗口。
+struct FontPopup {
+    selection: Rc<RefCell<FontSelection>>,
+    fonts: Vec<String>,
+    open: Rc<Cell<bool>>,
+    owner: HWND,
+    list_state: TextListState,
+    size_text: String,
+    loaded_family: Option<String>,
+    pointer: Option<(f32, f32)>,
+}
+
+impl FontPopup {
+    fn new(
+        selection: Rc<RefCell<FontSelection>>,
+        fonts: Vec<String>,
+        open: Rc<Cell<bool>>,
+        owner: HWND,
+    ) -> Self {
+        let selected = {
+            let selection = selection.borrow();
+            fonts
+                .iter()
+                .position(|font| font.eq_ignore_ascii_case(&selection.family))
+        };
+        let size_text = selection.borrow().size.to_string();
+        Self {
+            selection,
+            fonts,
+            open,
+            owner,
+            list_state: TextListState {
+                selected,
+                ..TextListState::default()
+            },
+            size_text,
+            loaded_family: None,
+            pointer: None,
+        }
+    }
+
+    fn invalidate_owner(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.owner), None, false);
+        }
+    }
+
+    fn on_pointer(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        match event {
+            AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+            AppEvent::MouseLeft => self.pointer = None,
+            _ => {}
+        }
+    }
+
+    fn on_font_list(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RegionClicked(name) = event
+            && let Some(index) = name
+                .strip_prefix("font-list#")
+                .and_then(|index| index.parse::<usize>().ok())
+            && let Some(font) = self.fonts.get(index)
+        {
+            {
+                let mut selection = self.selection.borrow_mut();
+                selection.family = font.clone();
+            }
+            self.list_state.selected = Some(index);
+            ctx.load_font_family(font);
+            self.loaded_family = Some(font.clone());
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_size_changed(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::TextChanged { name, text } = event
+            && name == "font-size"
+        {
+            self.size_text = text.clone();
+            let size = text.parse::<u32>().unwrap_or(MIN_SIZE).max(MIN_SIZE);
+            self.selection.borrow_mut().size = size;
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_size_commit(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        let commit = match event {
+            AppEvent::TextFocusChanged { name, focused } => name == "font-size" && !*focused,
+            AppEvent::TextKey { name, vk, .. } => name == "font-size" && *vk == 0x0D,
+            _ => false,
+        };
+        if commit {
+            let size = self.selection.borrow().size.max(MIN_SIZE);
+            self.selection.borrow_mut().size = size;
+            self.size_text = size.to_string();
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_bold(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::CheckBoxChanged { name, value } = event
+            && name == "font-bold"
+        {
+            let mut selection = self.selection.borrow_mut();
+            selection.bold = *value;
+            if *value {
+                selection.light = false;
+            }
+            drop(selection);
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_light(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::CheckBoxChanged { name, value } = event
+            && name == "font-light"
+        {
+            let mut selection = self.selection.borrow_mut();
+            selection.light = *value;
+            if *value {
+                selection.bold = false;
+            }
+            drop(selection);
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_italic(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::CheckBoxChanged { name, value } = event
+            && name == "font-italic"
+        {
+            self.selection.borrow_mut().italic = *value;
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_underline(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::CheckBoxChanged { name, value } = event
+            && name == "font-underline"
+        {
+            self.selection.borrow_mut().underline = *value;
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_strike(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::CheckBoxChanged { name, value } = event
+            && name == "font-strike"
+        {
+            self.selection.borrow_mut().strike = *value;
+            self.invalidate_owner();
+        }
+    }
+
+    fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+            && *vk == 0x1B
+        {
+            ctx.close();
+        }
+    }
+
+    fn on_focus(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::Focused(false) = event {
+            let foreground = unsafe { GetForegroundWindow() };
+            if foreground != self.owner && foreground != ctx.hwnd() {
+                ctx.close();
+            }
+        }
+    }
+}
+
+impl Drop for FontPopup {
+    fn drop(&mut self) {
+        self.open.set(false);
+        self.invalidate_owner();
+    }
+}
+
+impl Application for FontPopup {
+    fn update(&mut self, ctx: &mut Context) {
+        let family = self.selection.borrow().family.clone();
+        if self.loaded_family.as_deref() != Some(family.as_str()) {
+            ctx.load_font_family(&family);
+            self.loaded_family = Some(family);
+        }
+
+        let events = ctx.events().to_vec();
+        for event in &events {
+            self.on_pointer(ctx, event);
+            self.on_font_list(ctx, event);
+            self.on_size_changed(ctx, event);
+            self.on_size_commit(ctx, event);
+            self.on_bold(ctx, event);
+            self.on_light(ctx, event);
+            self.on_italic(ctx, event);
+            self.on_underline(ctx, event);
+            self.on_strike(ctx, event);
+            self.on_escape(ctx, event);
+            self.on_focus(ctx, event);
+        }
+    }
+
+    fn view(&mut self, ctx: &Context) -> Document {
+        let (width, height) = ctx.size();
+        let theme = Theme::dark();
+        let selection = self.selection.borrow().clone();
+        let mut view = View::new(width, height);
+        view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
+        view.background_rounded(theme.background, 10.0);
+        view.column(cloud_ui::StackStyle::padded(8.0, 12.0), |ui| {
+            let preview_selection = selection.clone();
+            let preview = ui.self_drawing_panel(
+                "font-preview",
+                SelfDrawingPanelStyle::filled(theme.surface_alt, 8.0),
+                move |panel| {
+                    let mut text =
+                        SelfDrawingPanelStyledText::new(preview_selection.size as f32, theme.text);
+                    text.family = Some(preview_selection.family.clone());
+                    text.weight = preview_selection.weight();
+                    text.italic = preview_selection.italic;
+                    text.underline = preview_selection.underline;
+                    text.strike = preview_selection.strike;
+                    let y = ((panel.height() - text.size * 1.25) * 0.5).max(2.0);
+                    panel.styled_text("示例文字", 12.0, y, text);
+                },
+            );
+            ui.set_width_percent(preview, 1.0);
+            ui.set_height(preview, 72.0);
+
+            ui.row(cloud_ui::StackStyle::gap(8.0), |row| {
+                row.label("字号", theme.muted());
+                let size_style = TextEditStyle {
+                    numeric_mode: true,
+                    ..theme.text_edit()
+                };
+                let edit = row.text_edit("font-size", self.size_text.clone(), size_style);
+                row.set_width(edit, 80.0);
+                row.label("最小 7", theme.muted());
+            });
+
+            ui.row(cloud_ui::StackStyle::gap(8.0), |row| {
+                for (name, label, value) in [
+                    ("font-bold", "粗体 B", selection.bold),
+                    ("font-light", "细体 S", selection.light),
+                    ("font-italic", "斜体 I", selection.italic),
+                    ("font-underline", "下划线 U", selection.underline),
+                    ("font-strike", "删除线 T", selection.strike),
+                ] {
+                    let mut style = theme.check_box();
+                    style.value = value;
+                    row.check_box(name, style);
+                    row.label(label, theme.label());
+                }
+            });
+
+            ui.label("字体（单击选择）：", theme.muted());
+            let mut list_style = theme.text_list();
+            list_style.auto_height = false;
+            list_style.height = Some((height - 220.0).max(180.0));
+            ui.text_list(
+                "font-list",
+                &self.fonts,
+                "",
+                false,
+                list_style,
+                self.list_state.clone(),
+            );
+        });
+        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_codes_are_exclusive_and_ordered() {
+        let mut selection = FontSelection {
+            family: "Test".to_owned(),
+            size: 15,
+            bold: false,
+            light: false,
+            italic: false,
+            underline: false,
+            strike: false,
+        };
+        assert_eq!(selection.code(), "N");
+        selection.italic = true;
+        selection.underline = true;
+        assert_eq!(selection.code(), "IU");
+        selection.bold = true;
+        assert_eq!(selection.code(), "BIU");
+        selection.bold = false;
+        selection.light = true;
+        assert_eq!(selection.code(), "SIU");
+        assert_eq!(selection.weight(), 300);
+        assert_eq!(selection.summary(), "Test, 15,SIU");
+    }
+}

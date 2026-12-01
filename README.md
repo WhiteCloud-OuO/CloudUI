@@ -20,6 +20,7 @@ crates/
   cloud-ui/examples  hello.json（前端界面）+ hello.rs（后端逻辑）
 apps/
   cloud-ui-demo      demo.json / p0.json / child.json（前端）+ 同名 .rs（后端）+ main.rs 入口
+  quickfontbox       app.json（前端）+ app.rs / quickfontbox.rs（后端与复合控件）
 Images/SVG/          自绘标题栏使用的 SVG 图标
 ```
 
