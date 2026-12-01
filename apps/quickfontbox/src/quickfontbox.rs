@@ -20,13 +20,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const BUTTON_WIDTH: f32 = 360.0;
-const POPUP_HEIGHT: f32 = 340.0;
-/// 字体列表宽度、两列之间的水平间隔、面板左 / 上 / 下内边距（点）。
+/// 字体列表基准宽度、两列之间的水平间隔、面板左 / 上内边距（点）。
 const LIST_WIDTH: f32 = 300.0;
 const COLUMN_GAP: f32 = 12.0;
 const POPUP_PADDING: f32 = 12.0;
+/// 字体列表要比基准宽度再少 3 物理像素。
+const LIST_WIDTH_TRIM: f32 = 3.0;
 /// 最长复选框到辅助窗口右边的物理像素间隔。
 const POPUP_RIGHT_GAP: f32 = 8.0;
+/// 预览底部到辅助窗口底部的物理像素间隔。
+const POPUP_BOTTOM_GAP: f32 = 10.0;
+const PREVIEW_HEIGHT: f32 = 80.0;
 const CHECK_LABEL_GAP: f32 = 6.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
@@ -211,7 +215,7 @@ impl QuickFontBox {
         let Some(window) = ctx.open_window(
             WindowOptions {
                 title: "字体".to_owned(),
-                size: (popup_width(ctx), POPUP_HEIGHT),
+                size: (popup_width(ctx), popup_height(ctx)),
                 min_size: None,
                 decorations: cloud_ui::Decorations::None,
                 top_most: true,
@@ -281,6 +285,12 @@ fn pick_initial_font(fonts: &[String]) -> String {
         .unwrap_or_else(|| "Segoe UI".to_owned())
 }
 
+/// 字体列表实际宽度（点）：基准宽度减去 3 物理像素。
+fn list_width(ctx: &Context) -> f32 {
+    let scale = ctx.dpi() as f32 / 96.0;
+    LIST_WIDTH - LIST_WIDTH_TRIM / scale
+}
+
 /// 五个复选框里最长的一行（复选框 + 6 + 标签）的宽度（点）。
 fn checkbox_column_width(ctx: &Context) -> f32 {
     let theme = Theme::light();
@@ -295,10 +305,36 @@ fn checkbox_column_width(ctx: &Context) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// 复选框列的高度（点）：编辑框 + 5 个复选框 + 行间隔。
+fn checkbox_column_height() -> f32 {
+    let theme = Theme::light();
+    theme.text_edit().height + CHECK_GAP + CHECK_ROW_HEIGHT * 5.0 + CHECK_GAP * 4.0
+}
+
 /// 让最长复选框右边缘到辅助窗口右边正好间隔 8 物理像素。
 fn popup_width(ctx: &Context) -> f32 {
     let scale = ctx.dpi() as f32 / 96.0;
-    POPUP_PADDING + LIST_WIDTH + COLUMN_GAP + checkbox_column_width(ctx) + POPUP_RIGHT_GAP / scale
+    POPUP_PADDING
+        + list_width(ctx)
+        + COLUMN_GAP
+        + checkbox_column_width(ctx)
+        + POPUP_RIGHT_GAP / scale
+}
+
+/// 辅助窗口高度：内容正好排到预览底部，底部再留 10 物理像素。
+fn popup_height(ctx: &Context) -> f32 {
+    let scale = ctx.dpi() as f32 / 96.0;
+    let theme = Theme::light();
+    let muted = theme.muted();
+    let (_, label_height) = ctx.measure_text("字体", muted.slot, muted.size);
+    let gap = 10.0 / scale;
+    POPUP_PADDING
+        + label_height
+        + gap
+        + checkbox_column_height()
+        + gap
+        + PREVIEW_HEIGHT
+        + POPUP_BOTTOM_GAP / scale
 }
 
 /// QuickFontBox 的内置辅助窗口。
@@ -524,13 +560,14 @@ impl Application for FontPopup {
         let scale = ctx.dpi() as f32 / 96.0;
         let gap = 10.0 / scale;
         let column_width = checkbox_column_width(ctx);
+        let font_list_width = list_width(ctx);
         view.column(
             cloud_ui::StackStyle {
                 gap,
                 padding: cloud_ui::Edges {
                     top: POPUP_PADDING,
                     right: POPUP_RIGHT_GAP / scale,
-                    bottom: POPUP_PADDING,
+                    bottom: POPUP_BOTTOM_GAP / scale,
                     left: POPUP_PADDING,
                 },
             },
@@ -544,8 +581,7 @@ impl Application for FontPopup {
                     numeric_mode: true,
                     ..theme.text_edit()
                 };
-                let list_height =
-                    size_style.height + CHECK_GAP + CHECK_ROW_HEIGHT * 5.0 + CHECK_GAP * 4.0;
+                let list_height = checkbox_column_height();
                 ui.row(cloud_ui::StackStyle::gap(COLUMN_GAP), |row| {
                     let font_list = row.text_list(
                         "font-list",
@@ -556,12 +592,12 @@ impl Application for FontPopup {
                             let mut list_style = theme.text_list();
                             list_style.auto_height = false;
                             list_style.height = Some(list_height);
-                            list_style.width = Some(LIST_WIDTH);
+                            list_style.width = Some(font_list_width);
                             list_style
                         },
                         self.list_state.clone(),
                     );
-                    row.set_width(font_list, LIST_WIDTH);
+                    row.set_width(font_list, font_list_width);
 
                     let style_column = row.column(cloud_ui::StackStyle::gap(CHECK_GAP), |right| {
                         let edit = right.text_edit("font-size", self.size_text.clone(), size_style);
@@ -606,7 +642,7 @@ impl Application for FontPopup {
                     },
                 );
                 ui.set_width_percent(preview, 1.0);
-                ui.set_height(preview, 80.0);
+                ui.set_height(preview, PREVIEW_HEIGHT);
             },
         );
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
