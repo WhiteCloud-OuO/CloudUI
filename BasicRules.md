@@ -15,6 +15,7 @@
 - 复合控件（`list_box` / `scrollable_page` / ComboBox / CalendarBox）的滚动、选中、弹窗状态由 `AppLayout` 自管理，通过 `LayoutEvent` 通知后端；
 - 低层输入值（文本、radio、check、switch、slide、原始 `drop_down_button`）由后端 data 控制；
 - 应用每帧调用一次 `AppLayout::update(ctx)`，不要自己拆 `sync` / `handle` / `take_events`；
+- 应用后端按控件拆分事件响应，顶层只做路由；
 - 绑定默认严格：缺失字段、类型错误、未知字段、状态控件重名都应直接报错，不静默兜底。
 
 ## 页面与文件

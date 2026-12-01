@@ -71,6 +71,19 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 `app_layout` 把 JSON 布局转成 `View` 控件树。基本规则是：应用界面设计尽可能写在 JSON 文件里，Rust 只保留状态、事件与交互逻辑；只有库内部控件测试、渲染 / 画布级原型可以直接用 Rust 搭 `View`。当前覆盖基础控件、`list_box`、`scrollable_page`、`combo_box`、`calendar_box` 与 `table`；复合控件的滚动 / 选中 / 展开状态由 `AppLayout` 持有，ComboBox / CalendarBox 的辅助窗口布局由控件内置，页面 JSON 不描述弹窗布局。应用每帧调用 `AppLayout::update`；绑定默认严格，未知字段、缺失绑定、类型错误和状态控件重名都会报错。格式与当前支持的节点见 [`app-layout.md`](app-layout.md)。
 
+## 应用后端组织
+
+推荐把后端事件按控件拆分，而不是把所有业务写进一个巨大的 `match event`：
+
+- `Application::update` 先调用一次 `AppLayout::update(ctx)`；返回值是该帧的 `LayoutEvent`；
+- 每个控件一个独立处理函数，例如 `on_click_button` / `on_theme_button` / `on_dropdown_edit`；
+- 同一控件的多个事件放在该函数内部处理；没有需要响应的事件不必写空分支；
+- 指针、窗口移动、Esc、托盘这类全局事件单独成函数；
+- 顶层只做路由：依次调用各控件处理函数，不承担具体业务分支；
+- 事件处理函数可以是普通方法；是否用宏、怎么路由属于应用侧实现，不影响 `AppLayout` 的 API。
+
+`Application::view` 仍然只准备数据并调用 `AppLayout::build`，不参与事件分发。
+
 ## 示例与安装包
 
 `apps/cloud-ui-demo` 是最小回归示例：
@@ -81,8 +94,8 @@ cargo run --release -p cloud-ui-demo
 
 它覆盖控件、列表盒、文本列表、文本编辑、对话框、托盘、蒙版、子窗口、下拉式列表等；主窗口布局在
 `src/demo.json`、P0 窗口在 `src/p0.json`、子窗口在 `src/child.json`，对应后端是同名 `.rs`，
-`main.rs` 只做入口与托盘选项。后端按控件拆成独立的事件处理函数，`src/macros.rs` 的
-`route!` / `region_button!` / `bool_control!` / `radio_group!` 只负责减少路由和单事件控件样板。
+`main.rs` 只做入口与托盘选项。后端按控件拆成独立的事件处理函数，`src/macros.rs` 是示例级宏，
+不是库 API。示例使用本地宏减少路由样板，宏不是 `cloud-ui` 公共 API，可按同样结构自行实现。
 主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、numeric_mode、
 CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
