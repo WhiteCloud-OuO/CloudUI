@@ -456,7 +456,9 @@ impl TextHostWindow {
         let y = if self.multiline {
             y
         } else {
-            y + (height.max(1) - host_height) / 2
+            // RichEdit 单行行框有轻微视觉下沉，在居中基础上向上偏 1 个物理像素。
+            let centered = y + (height.max(1) - host_height) / 2;
+            (centered - 1).max(y)
         };
         let bounds = (x, y, width.max(1), host_height);
         if self.bounds.get() == Some(bounds) {
