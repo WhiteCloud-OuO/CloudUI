@@ -19,7 +19,7 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowPos,
+    SWP_NOZORDER, SetWindowPos, ShowCursor,
 };
 
 const BUTTON_WIDTH: f32 = 300.0;
@@ -378,6 +378,8 @@ struct ColorPopup {
     pointer: Option<(f32, f32)>,
     /// 左键在色盘上按下后，移动鼠标继续选色。
     wheel_drag: bool,
+    /// 已经通过 `ShowCursor` 隐藏了指针；松开 / 关窗时按这个标记恢复，避免计数失衡。
+    cursor_hidden: bool,
 }
 
 impl ColorPopup {
@@ -398,6 +400,7 @@ impl ColorPopup {
             texts: std::array::from_fn(|index| initial.channel(Channel::ALL[index]).to_string()),
             pointer: None,
             wheel_drag: false,
+            cursor_hidden: false,
         }
     }
 
@@ -437,6 +440,17 @@ impl ColorPopup {
         }
     }
 
+    /// 选色时隐藏系统指针，避免指针挡住色盘；按标记配对恢复。
+    fn set_cursor_hidden(&mut self, hidden: bool) {
+        if self.cursor_hidden == hidden {
+            return;
+        }
+        self.cursor_hidden = hidden;
+        unsafe {
+            let _ = ShowCursor(!hidden);
+        }
+    }
+
     fn close(&self, ctx: &Context) {
         self.invalidate_owner();
         ctx.close();
@@ -463,6 +477,7 @@ impl ColorPopup {
 
 impl Drop for ColorPopup {
     fn drop(&mut self) {
+        self.set_cursor_hidden(false);
         self.open.set(false);
         self.invalidate_owner();
     }
@@ -502,7 +517,13 @@ impl Application for ColorPopup {
                     x,
                     y,
                 } => {
-                    self.wheel_drag = *pressed && self.pick_wheel(*x, *y);
+                    if *pressed {
+                        self.wheel_drag = self.pick_wheel(*x, *y);
+                        self.set_cursor_hidden(self.wheel_drag);
+                    } else {
+                        self.wheel_drag = false;
+                        self.set_cursor_hidden(false);
+                    }
                 }
                 AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
                     if *vk == 0x1B =>
