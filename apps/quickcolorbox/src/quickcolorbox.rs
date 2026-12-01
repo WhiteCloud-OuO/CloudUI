@@ -147,6 +147,22 @@ fn slider_rows(use_opacity: bool) -> usize {
     if use_opacity { 4 } else { 3 }
 }
 
+/// 弹出面板坐标 → 色盘上的 (色相, 饱和度)；圆外返回 `None`。
+///
+/// 手柄绘制和这里必须用同一个半径比例，点在手柄上才不会越点越往中心漂。
+fn wheel_pick(x: f32, y: f32) -> Option<(f32, f32)> {
+    let center = POPUP_PADDING + WHEEL_PANEL * 0.5;
+    let radius = WHEEL_SIZE * 0.5;
+    let dx = x - center;
+    let dy = y - center;
+    let distance = (dx * dx + dy * dy).sqrt();
+    if distance > radius {
+        return None;
+    }
+    let hue = dy.atan2(dx).rem_euclid(TAU) / TAU;
+    Some((hue, (distance / radius).clamp(0.0, 1.0)))
+}
+
 fn slider_column_height(use_opacity: bool) -> f32 {
     let rows = slider_rows(use_opacity) as f32;
     rows * SLIDER_ROW_HEIGHT + (rows - 1.0) * SLIDER_ROW_GAP
@@ -398,16 +414,9 @@ impl ColorPopup {
 
     /// 面板坐标 → 色盘选色；点在圆外返回 `false`。色盘按 HSV 明度 1 绘制，选色也用明度 1。
     fn pick_wheel(&mut self, x: f32, y: f32) -> bool {
-        let center = POPUP_PADDING + WHEEL_PANEL * 0.5;
-        let radius = WHEEL_SIZE * 0.5;
-        let dx = x - center;
-        let dy = y - center;
-        let distance = (dx * dx + dy * dy).sqrt();
-        if distance > radius {
+        let Some((hue, saturation)) = wheel_pick(x, y) else {
             return false;
-        }
-        let hue = dy.atan2(dx).rem_euclid(TAU) / TAU;
-        let saturation = (distance / radius).clamp(0.0, 1.0);
+        };
         let (r, g, b) = hsv_to_rgb(hue, saturation, 1.0);
         {
             let mut color = self.color.borrow_mut();
@@ -544,6 +553,8 @@ impl Application for ColorPopup {
                     );
                     top.set_width(wheel, WHEEL_PANEL);
                     top.set_height(wheel, WHEEL_PANEL);
+                    // 行默认垂直居中；透明色盘必须固定在左上角，鼠标选色坐标才和画出来的圆一致。
+                    top.set_align_self(wheel, Align::Start);
 
                     let right = top.column(StackStyle::gap(PREVIEW_GAP), |right| {
                         let preview = right.button(
@@ -589,6 +600,7 @@ impl Application for ColorPopup {
                         right.set_width(rows, PREVIEW_WIDTH);
                     });
                     top.set_width(right, PREVIEW_WIDTH);
+                    top.set_align_self(right, Align::Start);
                 });
             },
         );
@@ -646,9 +658,9 @@ fn draw_wheel(panel: &mut cloud_ui::SelfDrawingPanelContext<'_>, color: Rgba) {
     let radius = WHEEL_SIZE * 0.5;
     let angle = hue * TAU;
     let center = offset + radius;
-    let marker = (radius - 4.0).max(0.0);
-    let cx = center + angle.cos() * saturation * marker;
-    let cy = center + angle.sin() * saturation * marker;
+    // 手柄和选色使用同一个半径比例：点在手柄上算出来的饱和度不变，不会越点越往中心漂。
+    let cx = center + angle.cos() * saturation * radius;
+    let cy = center + angle.sin() * saturation * radius;
     panel.circle(cx, cy, 4.5, Color::rgba(0, 0, 0, 180));
     panel.circle(cx, cy, 3.0, Color::rgba(255, 255, 255, 230));
 }
@@ -761,5 +773,24 @@ mod tests {
             color.set_channel(channel, 9);
             assert_eq!(color.channel(channel), 9);
         }
+    }
+
+    #[test]
+    fn wheel_pick_matches_the_drawn_handle_position() {
+        let center = POPUP_PADDING + WHEEL_PANEL * 0.5;
+        let radius = WHEEL_SIZE * 0.5;
+        for hue in [0.0, 0.125, 0.5, 0.875] {
+            for saturation in [0.0, 0.25, 0.8, 1.0] {
+                let angle = hue * TAU;
+                let x = center + angle.cos() * saturation * radius;
+                let y = center + angle.sin() * saturation * radius;
+                let (picked_hue, picked_saturation) = wheel_pick(x, y).expect("圆内");
+                if saturation > 0.0 {
+                    assert!((picked_hue - hue).abs() < 0.001, "{hue} → {picked_hue}");
+                }
+                assert!((picked_saturation - saturation).abs() < 0.001);
+            }
+        }
+        assert!(wheel_pick(center + radius + 1.0, center).is_none());
     }
 }
