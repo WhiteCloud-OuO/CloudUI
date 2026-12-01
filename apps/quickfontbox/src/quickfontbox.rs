@@ -25,6 +25,9 @@ const POPUP_HEIGHT: f32 = 560.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
 const MIN_SIZE: u32 = 7;
+/// 复选框行高与行间垂直间隔（点）。
+const CHECK_ROW_HEIGHT: f32 = 20.0;
+const CHECK_GAP: f32 = 10.0;
 
 /// 当前字体选择。
 #[derive(Debug, Clone)]
@@ -493,30 +496,35 @@ impl Application for FontPopup {
         }
         view.background_rounded(theme.background, 10.0);
         view.column(cloud_ui::StackStyle::padded(8.0, 12.0), |ui| {
+            ui.label("字体", theme.muted());
+            let label = theme.label();
+            let size_style = TextEditStyle {
+                size: label.size,
+                font: label.slot,
+                text_color: Some(label.color),
+                numeric_mode: true,
+                ..theme.text_edit()
+            };
+            let list_height =
+                size_style.height + CHECK_GAP + CHECK_ROW_HEIGHT * 5.0 + CHECK_GAP * 4.0;
             ui.row(cloud_ui::StackStyle::gap(12.0), |row| {
-                let font_column = row.column(cloud_ui::StackStyle::gap(6.0), |left| {
-                    left.label("字体（单击选择）", theme.muted());
-                    let mut list_style = theme.text_list();
-                    list_style.auto_height = false;
-                    list_style.height = Some((height - 190.0).max(260.0));
-                    list_style.width = Some(300.0);
-                    left.text_list(
-                        "font-list",
-                        &self.fonts,
-                        "",
-                        false,
-                        list_style,
-                        self.list_state.clone(),
-                    );
-                });
-                row.set_width(font_column, 300.0);
+                let font_list = row.text_list(
+                    "font-list",
+                    &self.fonts,
+                    "",
+                    false,
+                    {
+                        let mut list_style = theme.text_list();
+                        list_style.auto_height = false;
+                        list_style.height = Some(list_height);
+                        list_style.width = Some(300.0);
+                        list_style
+                    },
+                    self.list_state.clone(),
+                );
+                row.set_width(font_list, 300.0);
 
-                let style_column = row.column(cloud_ui::StackStyle::gap(8.0), |right| {
-                    right.label("字号", theme.muted());
-                    let size_style = TextEditStyle {
-                        numeric_mode: true,
-                        ..theme.text_edit()
-                    };
+                let style_column = row.column(cloud_ui::StackStyle::gap(CHECK_GAP), |right| {
                     let edit = right.text_edit("font-size", self.size_text.clone(), size_style);
                     right.set_width(edit, 80.0);
 
@@ -527,12 +535,13 @@ impl Application for FontPopup {
                         ("font-underline", "下划线 U", selection.underline),
                         ("font-strike", "删除线 T", selection.strike),
                     ] {
-                        right.row(cloud_ui::StackStyle::gap(6.0), |line| {
+                        let line = right.row(cloud_ui::StackStyle::gap(6.0), |line| {
                             let mut style = theme.check_box();
                             style.value = value;
                             line.check_box(name, style);
                             line.label(label, theme.label());
                         });
+                        right.set_height(line, CHECK_ROW_HEIGHT);
                     }
                 });
                 row.set_width(style_column, 150.0);
