@@ -487,7 +487,7 @@ impl Application for FontPopup {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::dark();
+        let theme = Theme::light();
         let selection = self.selection.borrow().clone();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());

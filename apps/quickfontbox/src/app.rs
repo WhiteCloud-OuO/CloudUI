@@ -81,7 +81,7 @@ impl Application for App {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::dark();
+        let theme = Theme::light();
         let data = serde_json::to_value(AppData {
             summary: format!("当前：{}", self.font_box.borrow().summary()),
         })
