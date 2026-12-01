@@ -27,10 +27,12 @@ const BUTTON_WIDTH: f32 = 300.0;
 const POPUP_GAP: i32 = 8;
 const POPUP_PADDING: f32 = 12.0;
 const POPUP_GAP_X: f32 = 12.0;
-const WHEEL_PANEL: f32 = 90.0;
-const WHEEL_SIZE: f32 = 84.0;
+const WHEEL_PANEL: f32 = 170.0;
+const WHEEL_SIZE: f32 = 160.0;
 const PREVIEW_WIDTH: f32 = 260.0;
-const PREVIEW_HEIGHT: f32 = 90.0;
+const PREVIEW_HEIGHT: f32 = 34.0;
+/// 顶部一行的高度：色盘面板决定（文本按钮可能更矮，贴在右上角）。
+const TOP_ROW_HEIGHT: f32 = WHEEL_PANEL;
 const SLIDER_ROW_HEIGHT: f32 = 34.0;
 const SLIDER_ROW_GAP: f32 = 8.0;
 /// 滑轨宽度（物理像素）。
@@ -150,7 +152,7 @@ fn popup_width() -> f32 {
 fn popup_height(use_opacity: bool) -> f32 {
     let rows = slider_rows(use_opacity) as f32;
     POPUP_PADDING * 2.0
-        + PREVIEW_HEIGHT
+        + TOP_ROW_HEIGHT
         + POPUP_GAP_X
         + rows * SLIDER_ROW_HEIGHT
         + (rows - 1.0) * SLIDER_ROW_GAP
@@ -352,6 +354,8 @@ struct ColorPopup {
     /// 按 R / G / B / A 顺序保存编辑框里的文本（保留用户正在输入的原样）。
     texts: [String; 4],
     pointer: Option<(f32, f32)>,
+    /// 左键在色盘上按下后，移动鼠标继续选色。
+    wheel_drag: bool,
 }
 
 impl ColorPopup {
@@ -371,6 +375,7 @@ impl ColorPopup {
             use_opacity,
             texts: std::array::from_fn(|index| initial.channel(Channel::ALL[index]).to_string()),
             pointer: None,
+            wheel_drag: false,
         }
     }
 
@@ -383,6 +388,32 @@ impl ColorPopup {
     fn commit(&mut self, channel: Channel) {
         let value = self.texts[channel.index()].parse::<u8>().unwrap_or(0);
         self.set_channel(channel, value);
+    }
+
+    /// 面板坐标 → 色盘选色；点在圆外返回 `false`。色盘按 HSV 明度 1 绘制，选色也用明度 1。
+    fn pick_wheel(&mut self, x: f32, y: f32) -> bool {
+        let center = POPUP_PADDING + WHEEL_PANEL * 0.5;
+        let radius = WHEEL_SIZE * 0.5;
+        let dx = x - center;
+        let dy = y - center;
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance > radius {
+            return false;
+        }
+        let hue = dy.atan2(dx).rem_euclid(TAU) / TAU;
+        let saturation = (distance / radius).clamp(0.0, 1.0);
+        let (r, g, b) = hsv_to_rgb(hue, saturation, 1.0);
+        {
+            let mut color = self.color.borrow_mut();
+            color.r = r;
+            color.g = g;
+            color.b = b;
+        }
+        self.texts[0] = r.to_string();
+        self.texts[1] = g.to_string();
+        self.texts[2] = b.to_string();
+        self.invalidate_owner();
+        true
     }
 
     fn invalidate_owner(&self) {
@@ -450,13 +481,26 @@ impl Application for ColorPopup {
                         self.commit(channel);
                     }
                 }
+                AppEvent::MouseButton {
+                    button: cloud_ui::MouseButton::Left,
+                    pressed,
+                    x,
+                    y,
+                } => {
+                    self.wheel_drag = *pressed && self.pick_wheel(*x, *y);
+                }
                 AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
                     if *vk == 0x1B =>
                 {
                     self.close(ctx);
                 }
                 AppEvent::Focused(false) => self.on_focus(ctx, event),
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseMoved { x, y } => {
+                    self.pointer = Some((*x, *y));
+                    if self.wheel_drag {
+                        self.pick_wheel(*x, *y);
+                    }
+                }
                 AppEvent::MouseLeft => self.pointer = None,
                 _ => {}
             }
@@ -499,6 +543,7 @@ impl Application for ColorPopup {
                         top.button(preview_name.clone(), color.hex(use_opacity), preview_style);
                     top.set_width(preview, PREVIEW_WIDTH);
                     top.set_height(preview, PREVIEW_HEIGHT);
+                    top.set_align_self(preview, Align::Start);
                 });
 
                 ui.row(StackStyle::gap(POPUP_GAP_X), |bottom| {
@@ -513,6 +558,9 @@ impl Application for ColorPopup {
                                 line.set_align_self(label, Align::Center);
 
                                 let mut rail = theme.numeric_slide_rail();
+                                rail.value = i64::from(color.channel(channel));
+                                rail.minimum = 0;
+                                rail.maximum = 255;
                                 rail.width = SLIDER_WIDTH;
                                 rail.sliding_slot_color = theme.border;
                                 rail.slider_color = channel_color(channel);
@@ -700,14 +748,14 @@ mod tests {
 
     #[test]
     fn popup_height_grows_for_the_alpha_row() {
-        assert_eq!(popup_width(), 386.0);
+        assert_eq!(popup_width(), 466.0);
         assert_eq!(
             popup_height(false),
-            24.0 + 90.0 + 12.0 + 3.0 * 34.0 + 2.0 * 8.0
+            24.0 + 170.0 + 12.0 + 3.0 * 34.0 + 2.0 * 8.0
         );
         assert_eq!(
             popup_height(true),
-            24.0 + 90.0 + 12.0 + 4.0 * 34.0 + 3.0 * 8.0
+            24.0 + 170.0 + 12.0 + 4.0 * 34.0 + 3.0 * 8.0
         );
     }
 
