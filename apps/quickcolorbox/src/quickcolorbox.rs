@@ -1,7 +1,7 @@
 //! QuickColorBox：下拉式颜色选择复合控件 + 其内置调色辅助窗口。
 //!
 //! 按钮显示大写颜色值：`use_opacity == false` 是 `#RRGGBB`，`true` 是 `#AARRGGBB`。
-//! 辅助窗口左上角是 HSV 色盘，右上角是实时颜色预览按钮，右下角是 RGB(A) 滑轨与
+//! 辅助窗口左上角是 HSV 色盘，右上角是实时颜色预览（自绘面板，带透明栅格），右下角是 RGB(A) 滑轨与
 //! 0-255 整数编辑框；只有 `use_opacity == true` 时出现 alpha 行。
 
 use std::cell::{Cell, RefCell};
@@ -34,9 +34,9 @@ const PREVIEW_HEIGHT: f32 = 34.0;
 const PREVIEW_RADIUS: f32 = 10.0;
 /// 透明度栅格的格子边长（点）。
 const CHECKER_CELL: f32 = 8.0;
-/// 文本按钮与第一条滑轨之间的距离（像素）。
+/// 预览面板与第一条滑轨之间的距离（像素）。
 const PREVIEW_GAP: f32 = 10.0;
-/// 顶部一行的高度：左色盘与右侧「按钮 + 滑轨」列取较高者。
+/// 顶部一行的高度：左色盘与右侧「预览 + 滑轨」列取较高者。
 const TOP_ROW_HEIGHT: f32 = WHEEL_PANEL;
 const SLIDER_ROW_HEIGHT: f32 = 34.0;
 const SLIDER_ROW_GAP: f32 = 8.0;
@@ -672,7 +672,7 @@ fn draw_preview(
     );
 }
 
-/// 生成白 / 淡灰交替的透明栅格；圆角外透明，和预览按钮的圆角一致。
+/// 生成白 / 淡灰交替的透明栅格；圆角外透明，和预览面板的圆角一致。
 fn checkerboard_pixmap(width: u32, height: u32, radius: f32, cell: u32) -> Arc<Pixmap> {
     let mut pixmap = Pixmap::new(width, height).expect("透明栅格位图");
     {
