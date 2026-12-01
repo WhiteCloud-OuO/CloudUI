@@ -4,8 +4,8 @@
 //! 后端：本文件（状态、主题切换、按钮事件、消息对话框）。
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, CLOSE_ACTION, Context, MessageDialog, Theme, View,
-    WindowOptions, run_native,
+    AppEvent, AppLayout, Application, Context, MessageDialog, Theme, View, WindowOptions,
+    run_native,
 };
 use cloud_ui_render::Document;
 use serde_json::json;
@@ -35,7 +35,6 @@ impl Application for Hello {
                     dialog.style.text_size = Some(15.0);
                     dialog.show();
                 }
-                AppEvent::RegionClicked(name) if name == CLOSE_ACTION => ctx.close(),
                 AppEvent::Key {
                     vk: 0x1B,
                     pressed: true,

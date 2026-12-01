@@ -49,7 +49,8 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `Decorations::System`：普通系统边框窗口，`StretchDIBits` 贴客户区；
 - `Decorations::None`：`WS_POPUP | WS_EX_LAYERED`，四周按 `Shadow::panel().margin()` 留透明边，`UpdateLayeredWindow` 整块贴图；隐藏区域 `WM_NCHITTEST` 返回 `HTTRANSPARENT`；
 - `shadow` / `corner_radius` 控制无边框阴影和可见圆角；
-- `caption_height` 决定自绘标题栏拖动区；`TitleBar` 提供最小化 / 最大化 / 关闭按钮；
+- `caption_height` 决定自绘标题栏拖动区；`TitleBar` 提供最小化 / 最大化 / 关闭按钮，
+  三个按钮由窗口壳自动执行，应用不用处理 `RegionClicked`；
 - `WindowOptions::movable = false` 时 `WM_NCHITTEST` 不返回 `HTCAPTION`，并吞掉 `WM_SYSCOMMAND` 的 `SC_MOVE` / `SC_SIZE`，用来做不可拖动的弹出列表；
 - `mask`（`WindowMask`）是一块跟住客户区的分层蒙版窗，用于调暗 / 屏蔽下层；
 - `WM_MOVE` 派 `AppEvent::Moved`，供辅助窗口按 `region_screen_rect` 重新锚定。

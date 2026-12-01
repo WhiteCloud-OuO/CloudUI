@@ -4,8 +4,8 @@
 //! `打叉.svg`（编译期读入）；形状用 `fill="currentColor"`，运行时把主题色写进根节点
 //! `color`，SVG 自带的其他填色保持原样。
 //!
-//! 标题栏本身只是一行控件：按钮把名字写进 `Document.regions`，应用收到
-//! `AppEvent::RegionClicked` 后调 `Context::minimize` / `toggle_maximize` / `close`；
+//! 标题栏本身只是一行控件：按钮把名字写进 `Document.regions`；窗口壳拦截这三个保留名字，
+//! 自动执行最小化 / 最大化切换 / 关闭，应用不需要再收到 `AppEvent::RegionClicked` 或手写处理；
 //! 空白处由 `WindowOptions::caption_height` 交给窗口拖动。
 
 use cloud_ui_core::{Edges, Node, NodeId, NodeKind, Rect, Size, SizeSpec};
@@ -127,7 +127,7 @@ impl Default for TitleBarStyle {
 impl View {
     /// 加一行标题栏：标题 + 最小化 / 最大化（还原）/ 关闭。
     ///
-    /// 三个按钮分别派 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`；
+    /// 三个按钮 names 由窗口壳拦截并自动执行最小化 / 最大化切换 / 关闭，应用不用手写处理；
     /// 空白处不算区域，窗口层按 `WindowOptions::caption_height` 当标题拖动。
     pub fn title_bar(
         &mut self,

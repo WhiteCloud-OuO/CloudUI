@@ -77,6 +77,7 @@ use crate::window_class::WindowClass;
 mod tray;
 
 use crate::mask::{MaskWindow, WindowMask};
+use crate::view::{CLOSE_ACTION, MAXIMIZE_ACTION, MINIMIZE_ACTION};
 use tray::TrayIcon;
 pub use tray::{TrayEvent, TrayMenuItem, TrayOptions};
 
@@ -1036,6 +1037,16 @@ impl AppWindow {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
+    }
+
+    /// 自绘标题栏右上角的三个按钮由窗口壳直接执行，不再派给应用。
+    fn title_bar_action(&mut self, hwnd: HWND, name: &str) -> bool {
+        let Some(command) = window_command_for_action(name) else {
+            return false;
+        };
+        self.pending_command = Some(command);
+        self.redraw(hwnd);
+        true
     }
 
     /// 指针落在哪条滚动条的轨道上（从后往前找，和命中测试顺序一致）。
@@ -2132,6 +2143,7 @@ unsafe extern "system" fn wndproc(
                 } else if message == WM_LBUTTONUP
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
+                    && !window.title_bar_action(hwnd, &name)
                 {
                     window.push(hwnd, AppEvent::RegionClicked(name));
                 }
@@ -2546,6 +2558,15 @@ fn is_zoomed(hwnd: HWND) -> bool {
 fn taskbar_created_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
     *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+fn window_command_for_action(name: &str) -> Option<WindowCommand> {
+    match name {
+        MINIMIZE_ACTION => Some(WindowCommand::Minimize),
+        MAXIMIZE_ACTION => Some(WindowCommand::ToggleMaximize),
+        CLOSE_ACTION => Some(WindowCommand::Close),
+        _ => None,
+    }
 }
 
 fn apply_window_command(hwnd: HWND, command: WindowCommand) {

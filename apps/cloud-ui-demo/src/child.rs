@@ -1,8 +1,7 @@
 //! 子窗口后端：状态、事件与动态数据；界面在 `child.json`。
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, CLOSE_ACTION, Context, LayoutError, Theme, View,
-    WindowOptions,
+    AppEvent, AppLayout, Application, Context, LayoutError, Theme, View, WindowOptions,
 };
 use cloud_ui_render::Document;
 use serde::Serialize;
@@ -58,10 +57,6 @@ impl Child {
             ctx.close();
         }
     }
-
-    region_button!(on_close_button, CLOSE_ACTION, |_demo, ctx| {
-        ctx.close();
-    });
 }
 
 impl Application for Child {
@@ -76,7 +71,6 @@ impl Application for Child {
                 on_pointer,
                 on_child_text,
                 on_escape,
-                on_close_button,
             );
         }
     }

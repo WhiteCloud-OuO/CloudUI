@@ -7,9 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, CLOSE_ACTION, Context, Decorations, MAXIMIZE_ACTION,
-    MINIMIZE_ACTION, MessageDialog, TextInputDialog, TextListDialog, Theme, TrayEvent, View,
-    WindowId, WindowMask, WindowOptions,
+    AppEvent, AppLayout, Application, Context, Decorations, MessageDialog, TextInputDialog,
+    TextListDialog, Theme, TrayEvent, View, WindowId, WindowMask, WindowOptions,
 };
 use cloud_ui_render::Document;
 use serde::Serialize;
@@ -458,18 +457,6 @@ impl Demo {
         ctx.hide();
     });
 
-    region_button!(on_minimize_button, MINIMIZE_ACTION, |_demo, ctx| {
-        ctx.minimize();
-    });
-
-    region_button!(on_maximize_button, MAXIMIZE_ACTION, |_demo, ctx| {
-        ctx.toggle_maximize();
-    });
-
-    region_button!(on_close_button, CLOSE_ACTION, |_demo, ctx| {
-        ctx.close();
-    });
-
     radio_group!(on_radio_demo, "radio-", radio_choice, radio_event);
     radio_group!(on_radio_demo2, "radio2-", radio_choice2, radio_event2);
 
@@ -571,9 +558,6 @@ impl Application for Demo {
                 on_p0_button,
                 on_open_button,
                 on_hide_button,
-                on_minimize_button,
-                on_maximize_button,
-                on_close_button,
                 on_radio_demo,
                 on_radio_demo2,
                 on_check_a,

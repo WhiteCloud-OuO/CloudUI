@@ -119,7 +119,8 @@ pub trait Application {
 `View::title_bar(title, style, maximized)` 是普通控件，不依赖窗口模板：
 
 - 标题 + 右侧三个按钮；动作名是 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`，
-  应用在 `RegionClicked` 里分别调 `Context::minimize()` / `toggle_maximize()` / `close()`；
+  窗口壳拦截这三个保留名字并自动执行最小化 / 最大化切换 / 关闭，应用**不需要**再写
+  `RegionClicked` 分支；独立窗口和辅助窗口共用同一窗口壳；
 - 最小化 / 最大化 / 还原缺省使用**设备像素字形**：线宽统一为 `round(1.2 × DPI/96)` 个像素，
   不经过 SVG 等比缩放，避免「最小化 2px、最大化 1px」；
 - 关闭按钮始终使用 SVG；`currentColor` 跟随主题，其它填充色保持源色；
