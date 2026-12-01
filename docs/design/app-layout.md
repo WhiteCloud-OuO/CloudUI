@@ -314,9 +314,9 @@ fn update(&mut self, ctx: &mut Context) {
 
 - 普通应用只调 `update`；`sync` / `handle` / `take_events` 保留给需要拆开流程的场景；
 - 需要读当前值用 `list_selected(name)` / `combo_selected(name)` / `combo_text(name)` /
-  `calendar_selected(name)`；
-- 需要从后端改选中项用 `set_list_selected` / `set_combo_selected` /
-  `set_calendar_selected`（找不到控件时返回 `false`）；
+  `calendar_selected(name)` / `calendar_month_mode(name)`；
+- 需要从后端改选中项或月份模式用 `set_list_selected` / `set_combo_selected` /
+  `set_calendar_selected` / `set_calendar_month_mode`（找不到控件时返回 `false`）；
 - `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开；
 - **辅助窗口是控件内置布局**：`combo_box` / `calendar_box` 的 JSON 只声明按钮、选项 / 日期与
   必要尺寸，不写第二份弹窗布局；应用也不需要在 Rust 里再搭一个弹窗 `View`；

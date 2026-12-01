@@ -107,6 +107,13 @@ CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打
 cargo run --release -p quickfontbox
 ```
 
+`apps/calendarbox` 是 CalendarBox 复合控件 demo：主页面在 `app.json`，后端在 `app.rs`，
+覆盖日期 / 月份模式切换、JSON 初始 `month_mode` 与外部 `set_calendar_month_mode`。
+
+```bash
+cargo run --release -p calendarbox
+```
+
 ## 边界
 
 - 本文档和 `cloud-ui` 只描述通用 Windows 应用 UI；

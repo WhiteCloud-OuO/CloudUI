@@ -399,9 +399,8 @@ impl CalendarBox {
     /// 设置月份模式；展开着的辅助窗口同步切换。
     pub fn set_month_mode(&mut self, month_mode: bool) {
         self.month_mode = month_mode;
-        if self.window.is_some() {
-            self.shared.borrow_mut().month_mode = month_mode;
-        }
+        // 共享状态始终跟着属性走：窗口没展开时也要让首次 `sync` 读到新值。
+        self.shared.borrow_mut().month_mode = month_mode;
         self.refresh();
     }
 
@@ -740,6 +739,10 @@ impl CalendarPopup {
     fn set_month_mode(&mut self, month_mode: bool) {
         self.month_mode = month_mode;
         self.shared.borrow_mut().month_mode = month_mode;
+        // 让主窗口也重画一帧，外部状态（例如模式标签）才能跟上。
+        unsafe {
+            let _ = InvalidateRect(Some(self.owner), None, false);
+        }
     }
 
     fn apply_wheel(&mut self, delta: f32) {
@@ -1277,6 +1280,9 @@ mod tests {
         let mut calendar = CalendarBox::new("date", CalendarStyle::default());
         assert!(!calendar.month_mode());
         calendar.set_month_mode(true);
+        assert!(calendar.month_mode());
+        // 没有窗口时 sync 不能把初始属性冲掉。
+        calendar.sync();
         assert!(calendar.month_mode());
     }
 

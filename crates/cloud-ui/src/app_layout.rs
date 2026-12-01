@@ -675,6 +675,20 @@ impl AppLayout {
         true
     }
 
+    /// `calendar_box` 当前是否处于月份模式；控件还没建出来时为 `None`。
+    pub fn calendar_month_mode(&self, name: &str) -> Option<bool> {
+        self.state.calendars.get(name).map(CalendarBox::month_mode)
+    }
+
+    /// 设置 `calendar_box` 的月份模式；控件还没建出来时返回 `false`。
+    pub fn set_calendar_month_mode(&mut self, name: &str, month_mode: bool) -> bool {
+        let Some(calendar) = self.state.calendars.get_mut(name) else {
+            return false;
+        };
+        calendar.set_month_mode(month_mode);
+        true
+    }
+
     /// 把 JSON 界面展开到这一帧的 [`View`]。
     ///
     /// `data` 是 `{{...}}` 数据绑定的来源；`maximized` 只影响根背景圆角与标题栏按钮。
