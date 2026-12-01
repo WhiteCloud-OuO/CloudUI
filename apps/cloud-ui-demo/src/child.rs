@@ -5,7 +5,14 @@ use cloud_ui::{
     WindowOptions,
 };
 use cloud_ui_render::Document;
-use serde_json::json;
+use serde::Serialize;
+
+/// `child.json` 的数据绑定字段。
+#[derive(Serialize)]
+struct ChildData {
+    text: String,
+    text_text: String,
+}
 
 pub(crate) struct Child {
     layout: AppLayout,
@@ -31,9 +38,8 @@ impl Child {
 
 impl Application for Child {
     fn update(&mut self, ctx: &mut Context) {
-        self.layout.sync(ctx);
+        let _ = self.layout.update(ctx);
         for event in ctx.events() {
-            self.layout.handle(ctx, event);
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
@@ -49,16 +55,16 @@ impl Application for Child {
                 _ => {}
             }
         }
-        let _ = self.layout.take_events();
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
         let theme = Theme::dark();
-        let data = json!({
-            "text": self.text.clone(),
-            "text_text": format!("输入：{}", self.text),
-        });
+        let data = serde_json::to_value(ChildData {
+            text: self.text.clone(),
+            text_text: format!("输入：{}", self.text),
+        })
+        .expect("序列化子窗口数据失败");
 
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
@@ -79,7 +85,15 @@ mod tests {
     fn child_layout_builds() {
         let mut child = Child::new().expect("child.json");
         let theme = Theme::dark();
-        let data = json!({ "text": "", "text_text": "输入：" });
+        let data = serde_json::to_value(ChildData {
+            text: String::new(),
+            text_text: "输入：".to_owned(),
+        })
+        .expect("序列化子窗口数据失败");
+        child
+            .layout
+            .validate_data(&data)
+            .expect("child.json 绑定应与 ChildData 对齐");
         let mut view = View::new(440.0, 300.0);
         child.layout.build(&mut view, &theme, &data, false);
         let _ =

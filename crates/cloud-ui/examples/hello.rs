@@ -18,9 +18,8 @@ struct Hello {
 
 impl Application for Hello {
     fn update(&mut self, ctx: &mut Context) {
-        self.layout.sync(ctx);
+        let layout_events = self.layout.update(ctx);
         for event in ctx.events() {
-            self.layout.handle(ctx, event);
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
@@ -45,7 +44,7 @@ impl Application for Hello {
             }
         }
         // JSON 里的 list_box / combo_box / calendar_box 把用户操作通过这里交给后端。
-        for event in self.layout.take_events() {
+        for event in layout_events {
             tracing::debug!(?event, "布局控件事件");
         }
     }

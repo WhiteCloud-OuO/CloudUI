@@ -17,18 +17,20 @@
 //! `docs/design/ui-layout.md`。
 //!
 //! 复合控件（`list_box` / `scrollable_page` / `combo_box` / `calendar_box`）的跨帧状态由
-//! [`AppLayout`] 持有；应用在 `Application::update` 里每帧调用 [`AppLayout::sync`]，对每个事件调用
-//! [`AppLayout::handle`]，再用 [`AppLayout::take_events`] 取走 [`LayoutEvent`]。
+//! [`AppLayout`] 持有；应用在 `Application::update` 里每帧调用 [`AppLayout::update`]，
+//! 一次完成同步、事件分发与 [`LayoutEvent`] 收集。低层输入值（文本 / radio / check / switch /
+//! slide / 原始 `drop_down_button`）由后端 data 控制。
 //!
 //! ComboBox / CalendarBox 的辅助窗口（列表 / 日历面板）布局是控件内置的：JSON 只声明按钮、
 //! 选项 / 日期与必要尺寸，不描述弹窗布局，应用也不需要再手搭一份弹窗 `View`。
 //!
 //! 文本字段支持 `{{path.to.value}}` 数据绑定，值来自每帧传入的 `serde_json::Value`；
 //! bool / 数字字段（单选、复选、开关、滑轨值、下拉展开态、页面高度等）也支持同样的绑定。
-//! 缺失字段记警告并按缺省值处理。`custom` 节点是画布 / 动态内容的例外：
+//! 绑定默认严格：缺失、类型错误、未知字段、状态控件重名都会报错；应用可先调用
+//! [`AppLayout::validate_data`] 取得完整错误列表。`custom` 节点是画布 / 动态内容的例外：
 //! JSON 只留位置，Rust 侧用 [`AppLayout::register_custom`] 注册构建器。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
@@ -52,7 +54,63 @@ pub struct AppLayout {
     state: LayoutState,
     /// `custom` 节点名 → 后端注册的 Rust 构建器（画布 / 动态控件例外）。
     custom: HashMap<String, CustomBuilder>,
+    /// 解析时收集的 `{{path}}` 绑定；`build` 前用它校验 data。
+    bindings: Vec<Binding>,
 }
+
+/// 绑定类型；严格校验要求 data 里的值类型匹配。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum BindingKind {
+    Text,
+    Bool,
+    Number,
+}
+
+impl BindingKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Bool => "bool",
+            Self::Number => "number",
+        }
+    }
+}
+
+/// 一条 `{{path}}` 绑定。
+#[derive(Debug, Clone)]
+struct Binding {
+    path: String,
+    kind: BindingKind,
+    location: String,
+}
+
+/// 一条绑定校验错误。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindingError {
+    /// 绑定路径。
+    pub path: String,
+
+    /// 期望的 data 类型。
+    pub expected: &'static str,
+
+    /// 实际类型 / 缺失。
+    pub actual: String,
+
+    /// 出错的节点或字段。
+    pub location: String,
+}
+
+impl fmt::Display for BindingError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{}：{{{{{}}}}} 期望 {}，实际 {}",
+            self.location, self.path, self.expected, self.actual
+        )
+    }
+}
+
+impl std::error::Error for BindingError {}
 
 /// `custom` 节点的 Rust 构建器：前端 JSON 只给位置，后端决定画什么。
 pub type CustomBuilder = Box<dyn Fn(&mut View, &Theme, &Value, &str) -> NodeId>;
@@ -357,6 +415,7 @@ impl AppLayout {
         let root = value
             .as_object()
             .ok_or_else(|| LayoutError::new("根必须是对象"))?;
+        allow_fields(root, "根对象", &["version", "window", "page"])?;
         if let Some(version) = root.get("version").and_then(Value::as_u64)
             && version != 2
         {
@@ -374,13 +433,17 @@ impl AppLayout {
             .get("page")
             .ok_or_else(|| LayoutError::new("缺 page 节点"))?;
         let page = parse_node(page)?;
+        validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
+        let mut bindings = Vec::new();
+        collect_bindings(&page, &mut bindings);
         Ok(Self {
             window,
             page,
             state,
             custom: HashMap::new(),
+            bindings,
         })
     }
 
@@ -415,6 +478,18 @@ impl AppLayout {
         options
     }
 
+    /// 每帧调用一次：同步弹出窗、处理本帧全部事件、返回布局控件事件。
+    ///
+    /// 普通应用用这个入口即可；`sync` / `handle` / `take_events` 留给需要自己拆分流程的场景。
+    #[must_use]
+    pub fn update(&mut self, ctx: &Context) -> Vec<LayoutEvent> {
+        self.sync(ctx);
+        for event in ctx.events() {
+            self.handle(ctx, event);
+        }
+        self.take_events()
+    }
+
     /// 每帧在 `Application::update` 里、处理事件前调用：推进下拉框 / 日历的弹出窗状态。
     pub fn sync(&mut self, ctx: &Context) {
         for combo in self.state.combos.values_mut() {
@@ -427,8 +502,7 @@ impl AppLayout {
 
     /// 把这一帧的应用事件转给布局里的复合控件，并收集界面事件。
     ///
-    /// 必须在 `Application::update` 里对每个 `AppEvent` 调用一次；否则 `list_box` 选中、
-    /// ComboBox / CalendarBox 的展开与选择都不会更新。
+    /// 通常由 [`AppLayout::update`] 调用；只有自己拆分同步 / 事件流程时才直接调它。
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
         // 同一时间只保留一个下拉式辅助窗口，避免两个顶层弹出窗互相抢焦点。
         if let AppEvent::DropDownButtonChanged {
@@ -503,6 +577,47 @@ impl AppLayout {
         std::mem::take(&mut self.state.events)
     }
 
+    /// 严格校验 `data` 是否覆盖所有 `{{path}}` 绑定，且类型匹配。
+    ///
+    /// 文本绑定要求字符串，bool 绑定要求布尔值，数字绑定要求数字；缺失也报错。
+    /// `build` 在 debug 构建里会做同样校验并断言；启动 / 测试可显式调用它拿到完整错误列表。
+    pub fn validate_data(&self, data: &Value) -> Result<(), Vec<BindingError>> {
+        let mut seen = HashSet::new();
+        let mut errors = Vec::new();
+        for binding in &self.bindings {
+            if !seen.insert((binding.path.as_str(), binding.kind)) {
+                continue;
+            }
+            let Some(value) = lookup_value(data, &binding.path) else {
+                errors.push(BindingError {
+                    path: binding.path.clone(),
+                    expected: binding.kind.label(),
+                    actual: "缺失".to_owned(),
+                    location: binding.location.clone(),
+                });
+                continue;
+            };
+            let matches = match binding.kind {
+                BindingKind::Text => matches!(value, Value::String(_)),
+                BindingKind::Bool => matches!(value, Value::Bool(_)),
+                BindingKind::Number => matches!(value, Value::Number(_)),
+            };
+            if !matches {
+                errors.push(BindingError {
+                    path: binding.path.clone(),
+                    expected: binding.kind.label(),
+                    actual: value_type(value).to_owned(),
+                    location: binding.location.clone(),
+                });
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     /// 是否有下拉框 / 日历的辅助窗口开着。
     pub fn popup_open(&self) -> bool {
         self.state.combos.values().any(ComboBox::is_expanded)
@@ -532,11 +647,50 @@ impl AppLayout {
             .and_then(CalendarBox::selected)
     }
 
+    /// 设置 `list_box` 选中行；找不到控件时返回 `false`。
+    pub fn set_list_selected(&mut self, name: &str, index: Option<usize>) -> bool {
+        let Some(list) = self.state.lists.get_mut(name) else {
+            return false;
+        };
+        list.selected = index;
+        true
+    }
+
+    /// 设置 `combo_box` 选中项；控件还没建出来时返回 `false`。
+    pub fn set_combo_selected(&mut self, name: &str, index: Option<usize>) -> bool {
+        let Some(combo) = self.state.combos.get_mut(name) else {
+            return false;
+        };
+        combo.set_selected(index);
+        true
+    }
+
+    /// 设置 `calendar_box` 选中日期；控件还没建出来时返回 `false`。
+    pub fn set_calendar_selected(&mut self, name: &str, date: Option<CalendarDate>) -> bool {
+        let Some(calendar) = self.state.calendars.get_mut(name) else {
+            return false;
+        };
+        calendar.set_selected(date);
+        true
+    }
+
     /// 把 JSON 界面展开到这一帧的 [`View`]。
     ///
     /// `data` 是 `{{...}}` 数据绑定的来源；`maximized` 只影响根背景圆角与标题栏按钮。
     /// `list_box`、`scrollable_page`、ComboBox、CalendarBox 的跨帧状态保存在 `AppLayout` 里。
+    /// 绑定校验失败时 debug 构建会断言，release 只记录 `tracing::error!`。
     pub fn build(&mut self, view: &mut View, theme: &Theme, data: &Value, maximized: bool) {
+        if let Err(errors) = self.validate_data(data) {
+            for error in &errors {
+                tracing::error!(%error, "布局绑定校验失败");
+            }
+            debug_assert!(
+                errors.is_empty(),
+                "布局绑定校验失败：{} 项，首项：{}",
+                errors.len(),
+                errors[0]
+            );
+        }
         let radius = if maximized {
             0.0
         } else {
@@ -956,6 +1110,212 @@ fn collect_state(node: &Node, state: &mut LayoutState) {
     }
 }
 
+fn value_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn visit_text_bindings(text: &str, mut visit: impl FnMut(&str)) {
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let path = after[..end].trim();
+        if !path.is_empty() {
+            visit(path);
+        }
+        rest = &after[end + 2..];
+    }
+}
+
+fn collect_text_bindings(text: &str, location: String, bindings: &mut Vec<Binding>) {
+    visit_text_bindings(text, |path| {
+        bindings.push(Binding {
+            path: path.to_owned(),
+            kind: BindingKind::Text,
+            location: location.clone(),
+        });
+    });
+}
+
+fn collect_bool_binding(value: &BoolSpec, location: String, bindings: &mut Vec<Binding>) {
+    if let BoolSpec::Binding(path) = value {
+        bindings.push(Binding {
+            path: path.clone(),
+            kind: BindingKind::Bool,
+            location,
+        });
+    }
+}
+
+fn collect_number_binding(value: &NumberSpec, location: String, bindings: &mut Vec<Binding>) {
+    if let NumberSpec::Binding(path) = value {
+        bindings.push(Binding {
+            path: path.clone(),
+            kind: BindingKind::Number,
+            location,
+        });
+    }
+}
+
+fn collect_bindings(node: &Node, bindings: &mut Vec<Binding>) {
+    match node {
+        Node::Stack { children, .. } | Node::Panel { children, .. } => {
+            for child in children {
+                collect_bindings(child, bindings);
+            }
+        }
+        Node::Text { text, .. } => collect_text_bindings(text, "label".to_owned(), bindings),
+        Node::TextBlock { text, .. } => {
+            collect_text_bindings(text, "text_block".to_owned(), bindings);
+        }
+        Node::Button { name, text } => {
+            collect_text_bindings(text, format!("button {name}"), bindings);
+        }
+        Node::TextEdit { name, text, .. } => {
+            collect_text_bindings(text, format!("text_edit {name}"), bindings);
+        }
+        Node::TextBox {
+            name,
+            text,
+            auto_wrap,
+            ..
+        } => {
+            collect_text_bindings(text, format!("text_box {name}"), bindings);
+            if let Some(auto_wrap) = auto_wrap {
+                collect_bool_binding(auto_wrap, format!("text_box {name}.auto_wrap"), bindings);
+            }
+        }
+        Node::RadioButton { name, value, .. } => {
+            collect_bool_binding(value, format!("radio_button {name}.value"), bindings);
+        }
+        Node::CheckBox { name, value, .. } => {
+            collect_bool_binding(value, format!("check_box {name}.value"), bindings);
+        }
+        Node::Switch { name, value, .. } => {
+            collect_bool_binding(value, format!("switch {name}.value"), bindings);
+        }
+        Node::NumericSlideRail { name, value, .. } => {
+            collect_number_binding(value, format!("numeric_slide_rail {name}.value"), bindings);
+        }
+        Node::DropDownButton {
+            name,
+            text,
+            expanded,
+            ..
+        } => {
+            collect_text_bindings(text, format!("drop_down_button {name}"), bindings);
+            collect_bool_binding(
+                expanded,
+                format!("drop_down_button {name}.expanded"),
+                bindings,
+            );
+        }
+        Node::ListBox { name, items, .. } => {
+            for (index, item) in items.iter().enumerate() {
+                collect_text_bindings(
+                    &item.title,
+                    format!("list_box {name}.items[{index}].title"),
+                    bindings,
+                );
+                if let Some(detail) = &item.detail {
+                    collect_text_bindings(
+                        detail,
+                        format!("list_box {name}.items[{index}].detail"),
+                        bindings,
+                    );
+                }
+            }
+        }
+        Node::ScrollablePage {
+            name,
+            height,
+            children,
+            ..
+        } => {
+            collect_number_binding(height, format!("scrollable_page {name}.height"), bindings);
+            for child in children {
+                collect_bindings(child, bindings);
+            }
+        }
+        Node::ComboBox { name, items, .. } => {
+            for (index, item) in items.iter().enumerate() {
+                collect_text_bindings(item, format!("combo_box {name}.items[{index}]"), bindings);
+            }
+        }
+        Node::CalendarBox { .. } => {}
+        Node::Table(table) => {
+            for (index, cell) in table.header.iter().enumerate() {
+                collect_text_bindings(&cell.text, format!("table.header[{index}]"), bindings);
+            }
+            for (row, cells) in table.rows.iter().enumerate() {
+                for (column, cell) in cells.iter().enumerate() {
+                    collect_text_bindings(
+                        &cell.text,
+                        format!("table.rows[{row}][{column}]"),
+                        bindings,
+                    );
+                }
+            }
+        }
+        Node::Custom { .. } | Node::FlexSpacer | Node::Spacer { .. } => {}
+    }
+}
+
+fn validate_unique_names(node: &Node) -> Result<(), LayoutError> {
+    fn walk(
+        node: &Node,
+        names: &mut HashSet<String>,
+        radios: &mut HashMap<(String, u64), String>,
+    ) -> Result<(), LayoutError> {
+        let name = match node {
+            Node::ListBox { name, .. }
+            | Node::ScrollablePage { name, .. }
+            | Node::ComboBox { name, .. }
+            | Node::CalendarBox { name, .. }
+            | Node::Custom { name } => Some(name),
+            _ => None,
+        };
+        if let Some(name) = name
+            && !names.insert(name.clone())
+        {
+            return Err(LayoutError::new(format!(
+                "控件名 {name} 重复（list_box / scrollable_page / combo_box / calendar_box / custom 必须唯一）"
+            )));
+        }
+        if let Node::RadioButton {
+            name, group, index, ..
+        } = node
+            && let Some(previous) = radios.insert((group.clone(), *index), name.clone())
+        {
+            return Err(LayoutError::new(format!(
+                "单选按钮 {name} 与 {previous} 的 group `{group}` / index {index} 重复"
+            )));
+        }
+        match node {
+            Node::Stack { children, .. }
+            | Node::Panel { children, .. }
+            | Node::ScrollablePage { children, .. } => {
+                for child in children {
+                    walk(child, names, radios)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    walk(node, &mut HashSet::new(), &mut HashMap::new())
+}
+
 fn default_window() -> WindowSpec {
     WindowSpec {
         title: "CloudUI".to_owned(),
@@ -971,6 +1331,18 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
     let object = value
         .as_object()
         .ok_or_else(|| LayoutError::new("window 必须是对象"))?;
+    allow_fields(
+        object,
+        "window",
+        &[
+            "title",
+            "size",
+            "decorations",
+            "title_bar",
+            "caption_height",
+            "corner_radius",
+        ],
+    )?;
     let title = object
         .get("title")
         .and_then(Value::as_str)
@@ -1028,6 +1400,74 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
         .as_object()
         .ok_or_else(|| LayoutError::new("节点必须是对象"))?;
     let kind = object.get("type").and_then(Value::as_str).unwrap_or("stem");
+    let allowed: Option<&[&str]> = match kind {
+        "page" | "stem" => Some(&["type", "layout", "padding", "children"]),
+        "panel" => Some(&["type", "padding", "children"]),
+        "text" | "label" => Some(&["type", "text", "style"]),
+        "text_block" => Some(&[
+            "type",
+            "text",
+            "style",
+            "auto_wrap",
+            "max_lines",
+            "ellipsis",
+        ]),
+        "text_button" | "button" => Some(&["type", "name", "text"]),
+        "text_edit" => Some(&["type", "name", "text", "numeric_mode"]),
+        "text_box" => Some(&["type", "name", "text", "height", "auto_wrap"]),
+        "list_box" => Some(&["type", "name", "height", "items", "selected"]),
+        "scrollable_page" => Some(&[
+            "type",
+            "name",
+            "height",
+            "padding",
+            "gap",
+            "client_gap",
+            "scrollbar",
+            "children",
+        ]),
+        "combo_box" | "combobox" | "combo" => Some(&[
+            "type",
+            "name",
+            "items",
+            "selected",
+            "placeholder",
+            "width",
+            "editable",
+            "max_list_height",
+        ]),
+        "calendar_box" | "calendar" => {
+            Some(&["type", "name", "selected", "today", "width", "placeholder"])
+        }
+        "table" => Some(&[
+            "type",
+            "columns",
+            "header",
+            "rows",
+            "row_gap",
+            "padding",
+            "cell_padding",
+            "header_background",
+            "separator",
+            "full_width",
+        ]),
+        "radio_button" | "radio" => Some(&["type", "name", "group", "index", "value", "enabled"]),
+        "check_box" | "checkbox" => Some(&["type", "name", "value", "enabled"]),
+        "switch" => Some(&["type", "name", "value", "enabled"]),
+        "numeric_slide_rail" | "slide_rail" => Some(&[
+            "type", "name", "width", "minimum", "maximum", "value", "enabled",
+        ]),
+        "drop_down_button" | "dropdown_button" => {
+            Some(&["type", "name", "text", "width", "editable", "expanded"])
+        }
+        "flex_spacer" => Some(&["type"]),
+        "custom" => Some(&["type", "name"]),
+        "spacer" => Some(&["type", "width", "height"]),
+        _ => None,
+    };
+    if let Some(allowed) = allowed {
+        allow_fields(object, kind, allowed)?;
+    }
     match kind {
         "page" | "stem" => parse_stack(object),
         "panel" => parse_panel(object),
@@ -1149,6 +1589,22 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
     }
 }
 
+fn allow_fields(
+    object: &serde_json::Map<String, Value>,
+    node: &str,
+    allowed: &[&str],
+) -> Result<(), LayoutError> {
+    for key in object.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(LayoutError::new(format!(
+                "{node} 不支持字段 {key}（支持：{}）",
+                allowed.join(" / ")
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn parse_text_style(
     object: &serde_json::Map<String, Value>,
     node: &str,
@@ -1182,6 +1638,7 @@ fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layou
                 action: None,
             }),
             Value::Object(item) => {
+                allow_fields(item, &field, &["title", "text", "detail", "action"])?;
                 let title = item
                     .get("title")
                     .or_else(|| item.get("text"))
@@ -1361,6 +1818,7 @@ fn parse_table_cell(value: &Value, field: &str) -> Result<TableCellSpec, LayoutE
             span: 1,
         }),
         Value::Object(cell) => {
+            allow_fields(cell, field, &["text", "style", "span"])?;
             let text = cell
                 .get("text")
                 .and_then(Value::as_str)
@@ -1634,7 +2092,14 @@ fn parse_drop_down_button(object: &serde_json::Map<String, Value>) -> Result<Nod
 }
 
 fn parse_stack(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
-    let layout = object.get("layout").and_then(Value::as_object);
+    let layout = match object.get("layout") {
+        None => None,
+        Some(Value::Object(layout)) => Some(layout),
+        Some(_) => return Err(LayoutError::new("layout 必须是对象")),
+    };
+    if let Some(layout) = layout {
+        allow_fields(layout, "layout", &["direction", "gap", "padding"])?;
+    }
     let direction = match layout
         .and_then(|layout| layout.get("direction"))
         .and_then(Value::as_str)
@@ -1889,6 +2354,15 @@ mod tests {
             layout.calendar_selected("date"),
             CalendarDate::new(2026, 11, 15)
         );
+        assert!(layout.set_combo_selected("combo", Some(0)));
+        assert_eq!(layout.combo_selected("combo"), Some(0));
+        assert!(layout.set_calendar_selected("date", CalendarDate::new(2026, 12, 1)));
+        assert_eq!(
+            layout.calendar_selected("date"),
+            CalendarDate::new(2026, 12, 1)
+        );
+        assert!(!layout.set_combo_selected("missing", Some(0)));
+        assert!(!layout.set_calendar_selected("missing", None));
     }
 
     #[test]
@@ -1935,6 +2409,93 @@ mod tests {
             element,
             cloud_ui_render::Element::Text { text, .. } if text == "自定义画布"
         )));
+    }
+
+    #[test]
+    fn validates_binding_paths_and_types() {
+        let layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "label", "text": "你好，{{user.name}}" },
+                    { "type": "check_box", "name": "on", "value": "{{enabled}}" }
+                ] }
+            }"#,
+        )
+        .expect("binding layout");
+
+        let errors = layout
+            .validate_data(&serde_json::json!({}))
+            .expect_err("缺失绑定应报错");
+        assert_eq!(errors.len(), 2, "每个路径应各报一次");
+        assert!(errors.iter().any(|error| error.path == "user.name"));
+        assert!(errors.iter().any(|error| error.path == "enabled"));
+
+        let errors = layout
+            .validate_data(&serde_json::json!({
+                "user": { "name": 3 },
+                "enabled": "true"
+            }))
+            .expect_err("类型不匹配应报错");
+        assert_eq!(errors.len(), 2);
+
+        layout
+            .validate_data(&serde_json::json!({
+                "user": { "name": "Ada" },
+                "enabled": true
+            }))
+            .expect("类型匹配");
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_duplicate_stateful_names() {
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "label", "text": "x", "colour": "red" }
+                ] }
+            }"#,
+        )
+        .expect_err("未知字段");
+        assert!(error.to_string().contains("不支持字段 colour"));
+
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "list_box", "name": "same", "items": [] },
+                    { "type": "list_box", "name": "same", "items": [] }
+                ] }
+            }"#,
+        )
+        .expect_err("重名");
+        assert!(error.to_string().contains("控件名 same 重复"));
+
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "radio_button", "name": "a", "group": "g", "index": 0 },
+                    { "type": "radio_button", "name": "b", "group": "g", "index": 0 }
+                ] }
+            }"#,
+        )
+        .expect_err("单选按钮组重复");
+        assert!(error.to_string().contains("group `g` / index 0 重复"));
+    }
+
+    #[test]
+    fn list_selection_can_be_set() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "list_box", "name": "recent", "selected": 0,
+                      "items": ["甲", "乙"] }
+                ] }
+            }"#,
+        )
+        .expect("list layout");
+        assert_eq!(layout.list_selected("recent"), Some(0));
+        assert!(layout.set_list_selected("recent", Some(1)));
+        assert_eq!(layout.list_selected("recent"), Some(1));
+        assert!(!layout.set_list_selected("missing", Some(0)));
     }
 
     #[test]

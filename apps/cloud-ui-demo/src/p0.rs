@@ -5,7 +5,18 @@ use cloud_ui::{
     SelfDrawingPanelStyle, SelfDrawingPanelText, Theme, View, WindowOptions,
 };
 use cloud_ui_render::Document;
-use serde_json::json;
+use serde::Serialize;
+
+/// `p0.json` 的数据绑定字段。
+#[derive(Serialize)]
+struct P0Data {
+    combo_status: String,
+    calendar_status: String,
+    numeric: String,
+    numeric_text: String,
+    page_height: f32,
+    canvas_text: String,
+}
 
 pub(crate) struct P0Demo {
     layout: AppLayout,
@@ -67,9 +78,8 @@ impl P0Demo {
 
 impl Application for P0Demo {
     fn update(&mut self, ctx: &mut Context) {
-        self.layout.sync(ctx);
+        let layout_events = self.layout.update(ctx);
         for event in ctx.events() {
-            self.layout.handle(ctx, event);
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
@@ -87,7 +97,7 @@ impl Application for P0Demo {
                 _ => {}
             }
         }
-        for event in self.layout.take_events() {
+        for event in layout_events {
             match event {
                 LayoutEvent::ComboChanged { index, .. } => {
                     self.combo_status = format!("选中下标 {index}");
@@ -106,14 +116,15 @@ impl Application for P0Demo {
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
         let theme = Theme::dark();
-        let data = json!({
-            "combo_status": self.combo_status.clone(),
-            "calendar_status": self.calendar_status.clone(),
-            "numeric": self.numeric.clone(),
-            "numeric_text": format!("值：{}", self.numeric),
-            "page_height": (height - 210.0).max(260.0),
-            "canvas_text": format!("自绘面板点击：{} 次", self.canvas_clicks),
-        });
+        let data = serde_json::to_value(P0Data {
+            combo_status: self.combo_status.clone(),
+            calendar_status: self.calendar_status.clone(),
+            numeric: self.numeric.clone(),
+            numeric_text: format!("值：{}", self.numeric),
+            page_height: (height - 210.0).max(260.0),
+            canvas_text: format!("自绘面板点击：{} 次", self.canvas_clicks),
+        })
+        .expect("序列化 P0 数据失败");
 
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
@@ -134,14 +145,18 @@ mod tests {
     fn p0_layout_builds() {
         let mut p0 = P0Demo::new().expect("p0.json");
         let theme = Theme::dark();
-        let data = json!({
-            "combo_status": "未选择",
-            "calendar_status": "2026-11-15",
-            "numeric": "42",
-            "numeric_text": "值：42",
-            "page_height": 990.0,
-            "canvas_text": "自绘面板点击：0 次",
-        });
+        let data = serde_json::to_value(P0Data {
+            combo_status: "未选择".to_owned(),
+            calendar_status: "2026-11-15".to_owned(),
+            numeric: "42".to_owned(),
+            numeric_text: "值：42".to_owned(),
+            page_height: 990.0,
+            canvas_text: "自绘面板点击：0 次".to_owned(),
+        })
+        .expect("序列化 P0 数据失败");
+        p0.layout
+            .validate_data(&data)
+            .expect("p0.json 绑定应与 P0Data 对齐");
         let mut view = View::new(820.0, 1200.0);
         p0.layout.build(&mut view, &theme, &data, false);
         let document =

@@ -9,7 +9,7 @@ use cloud_ui::{
     WindowId, WindowMask, WindowOptions,
 };
 use cloud_ui_render::Document;
-use serde_json::json;
+use serde::Serialize;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,6 +23,45 @@ use crate::p0::P0Demo;
 
 /// 下拉列表辅助窗口与按钮之间的垂直间隔（物理像素）。
 const LIST_POPUP_GAP: i32 = 8;
+
+/// `demo.json` 的数据绑定字段；用结构体生成 data，字段名由编译器检查。
+#[derive(Serialize)]
+struct DemoData {
+    dpi_text: String,
+    dialog_result_text: String,
+    theme_label: String,
+    typed: String,
+    typed_text: String,
+    double_click_text: String,
+    wrap_label: String,
+    radio0: bool,
+    radio1: bool,
+    radio2: bool,
+    radio_value_text: String,
+    radio_event_text: String,
+    radio20: bool,
+    radio21: bool,
+    radio22: bool,
+    radio2_value_text: String,
+    radio2_event_text: String,
+    check_a: bool,
+    check_b: bool,
+    check_event_text: String,
+    switch_a: bool,
+    switch_b: bool,
+    switch_event_text: String,
+    slide_value: i64,
+    slide_text: String,
+    dropdown_text: String,
+    dropdown_expanded: bool,
+    dropdown_expanded_edit: bool,
+    notes: String,
+    wrap_notes: bool,
+    list_selected_text: String,
+    click_text: String,
+    mask_label: String,
+    list_dialog_label: String,
+}
 
 pub(crate) struct Demo {
     layout: AppLayout,
@@ -194,75 +233,84 @@ impl Demo {
         self.list_open.set(false);
     }
     /// 当前帧交给 JSON 数据绑定的值。
-    fn data(&self, width: f32, height: f32, dpi: u32) -> serde_json::Value {
-        json!({
-            "dpi_text": format!("DPI {dpi} · 客户区 {width:.0} × {height:.0} 点"),
-            "dialog_result_text": self.dialog_result.map_or_else(
+    fn data(&self, width: f32, height: f32, dpi: u32) -> DemoData {
+        DemoData {
+            dpi_text: format!("DPI {dpi} · 客户区 {width:.0} × {height:.0} 点"),
+            dialog_result_text: self.dialog_result.map_or_else(
                 || "对话框结果：—".to_owned(),
                 |result| format!("对话框结果：{result}"),
             ),
-            "theme_label": if self.light { "深色" } else { "浅色" },
-            "typed": self.typed.clone(),
-            "typed_text": format!("输入：{}", self.typed),
-            "double_click_text": self.double_click.as_deref().map_or_else(
-                || "双击：—".to_owned(),
-                |name| format!("双击：{name}"),
-            ),
-            "wrap_label": if self.wrap_notes { "多行：横向" } else { "多行：换行" },
-            "radio0": self.radio_choice == 0,
-            "radio1": self.radio_choice == 1,
-            "radio2": self.radio_choice == 2,
-            "radio_value_text": format!("true 序号：{}", self.radio_choice),
-            "radio_event_text": self.radio_event.as_deref().map_or_else(
+            theme_label: if self.light { "深色" } else { "浅色" }.to_owned(),
+            typed: self.typed.clone(),
+            typed_text: format!("输入：{}", self.typed),
+            double_click_text: self
+                .double_click
+                .as_deref()
+                .map_or_else(|| "双击：—".to_owned(), |name| format!("双击：{name}")),
+            wrap_label: if self.wrap_notes {
+                "多行：横向"
+            } else {
+                "多行：换行"
+            }
+            .to_owned(),
+            radio0: self.radio_choice == 0,
+            radio1: self.radio_choice == 1,
+            radio2: self.radio_choice == 2,
+            radio_value_text: format!("true 序号：{}", self.radio_choice),
+            radio_event_text: self.radio_event.as_deref().map_or_else(
                 || "最近改变：—".to_owned(),
                 |event| format!("最近改变：{event}"),
             ),
-            "radio20": self.radio_choice2 == 0,
-            "radio21": self.radio_choice2 == 1,
-            "radio22": self.radio_choice2 == 2,
-            "radio2_value_text": format!("true 序号：{}", self.radio_choice2),
-            "radio2_event_text": self.radio_event2.as_deref().map_or_else(
+            radio20: self.radio_choice2 == 0,
+            radio21: self.radio_choice2 == 1,
+            radio22: self.radio_choice2 == 2,
+            radio2_value_text: format!("true 序号：{}", self.radio_choice2),
+            radio2_event_text: self.radio_event2.as_deref().map_or_else(
                 || "最近改变：—".to_owned(),
                 |event| format!("最近改变：{event}"),
             ),
-            "check_a": self.check_a,
-            "check_b": self.check_b,
-            "check_event_text": self.check_event.as_deref().map_or_else(
+            check_a: self.check_a,
+            check_b: self.check_b,
+            check_event_text: self.check_event.as_deref().map_or_else(
                 || "最近改变：—".to_owned(),
                 |event| format!("最近改变：{event}"),
             ),
-            "switch_a": self.switch_a,
-            "switch_b": self.switch_b,
-            "switch_event_text": self.switch_event.as_deref().map_or_else(
+            switch_a: self.switch_a,
+            switch_b: self.switch_b,
+            switch_event_text: self.switch_event.as_deref().map_or_else(
                 || "最近改变：—".to_owned(),
                 |event| format!("最近改变：{event}"),
             ),
-            "slide_value": self.slide_value,
-            "slide_text": format!("{} / 100", self.slide_value),
-            "dropdown_text": self.dropdown_text.clone(),
-            "dropdown_expanded": self.dropdown_expanded,
-            "dropdown_expanded_edit": self.dropdown_expanded_edit,
-            "notes": self.notes.clone(),
-            "wrap_notes": self.wrap_notes,
-            "list_selected_text": self.layout.list_selected("list").map_or_else(
+            slide_value: self.slide_value,
+            slide_text: format!("{} / 100", self.slide_value),
+            dropdown_text: self.dropdown_text.clone(),
+            dropdown_expanded: self.dropdown_expanded,
+            dropdown_expanded_edit: self.dropdown_expanded_edit,
+            notes: self.notes.clone(),
+            wrap_notes: self.wrap_notes,
+            list_selected_text: self.layout.list_selected("list").map_or_else(
                 || "列表盒（选中：无）".to_owned(),
                 |index| format!("列表盒（选中：第 {} 项）", index + 1),
             ),
-            "click_text": format!("点我（{}）", self.clicks),
-            "mask_label": if self.masked { "关闭蒙版" } else { "窗口蒙版" },
-            "list_dialog_label": match self.list_dialog_result {
+            click_text: format!("点我（{}）", self.clicks),
+            mask_label: if self.masked {
+                "关闭蒙版"
+            } else {
+                "窗口蒙版"
+            }
+            .to_owned(),
+            list_dialog_label: match self.list_dialog_result {
                 Some(index) => format!("列表对话框（{index}）"),
                 None => "列表对话框".to_owned(),
             },
-        })
+        }
     }
 }
 
 impl Application for Demo {
     fn update(&mut self, ctx: &mut Context) {
-        self.layout.sync(ctx);
+        let _ = self.layout.update(ctx);
         for event in ctx.events() {
-            self.layout.handle(ctx, event);
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
@@ -420,8 +468,7 @@ impl Application for Demo {
                 _ => {}
             }
         }
-        // 主页面 list_box 的选中状态由 AppLayout 维护；这里只取走事件，避免队列累积。
-        let _ = self.layout.take_events();
+        // 主页面 list_box 的选中状态由 AppLayout 维护；update 里已经取走布局事件。
         if let Some(text) = self.list_selection.borrow_mut().take() {
             self.list_window = None;
             self.list_anchor = None;
@@ -435,7 +482,8 @@ impl Application for Demo {
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
         let theme = self.theme();
-        let data = self.data(width, height, ctx.dpi());
+        let data = serde_json::to_value(self.data(width, height, ctx.dpi()))
+            .expect("序列化 demo 数据失败");
 
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
@@ -457,7 +505,11 @@ mod tests {
         let layout = AppLayout::parse(include_str!("demo.json")).expect("demo.json");
         let mut demo = Demo::new(layout);
         let theme = demo.theme();
-        let data = demo.data(820.0, 1180.0, 96);
+        let data =
+            serde_json::to_value(demo.data(820.0, 1180.0, 96)).expect("序列化 demo 数据失败");
+        demo.layout
+            .validate_data(&data)
+            .expect("demo.json 绑定应与 DemoData 对齐");
         let mut view = View::new(820.0, 1180.0);
         demo.layout.build(&mut view, &theme, &data, false);
         let _ =

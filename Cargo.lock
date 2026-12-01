@@ -187,6 +187,7 @@ dependencies = [
  "cloud-ui",
  "cloud-ui-render",
  "embed-manifest",
+ "serde",
  "serde_json",
  "tracing",
  "tracing-subscriber",

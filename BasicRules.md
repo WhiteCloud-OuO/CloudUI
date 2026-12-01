@@ -10,6 +10,13 @@
 - 例外：库内部控件测试、渲染 / 画布级原型、动态内容暂时无法用 JSON 表达的部分可以直接使用 `View`；例外应尽量局限在测试或临时原型里。
 - 布局格式、加载 API、数据绑定和当前支持的节点见 [docs/design/app-layout.md](docs/design/app-layout.md)。
 
+## 状态与绑定
+
+- 复合控件（`list_box` / `scrollable_page` / ComboBox / CalendarBox）的滚动、选中、弹窗状态由 `AppLayout` 自管理，通过 `LayoutEvent` 通知后端；
+- 低层输入值（文本、radio、check、switch、slide、原始 `drop_down_button`）由后端 data 控制；
+- 应用每帧调用一次 `AppLayout::update(ctx)`，不要自己拆 `sync` / `handle` / `take_events`；
+- 绑定默认严格：缺失字段、类型错误、未知字段、状态控件重名都应直接报错，不静默兜底。
+
 ## 页面与文件
 
 - 一个页面的布局写在一个 JSON 文件里，不按控件 / 区域拆成多份；当前 `AppLayout` 的一个 JSON 对应一个窗口的根页面。

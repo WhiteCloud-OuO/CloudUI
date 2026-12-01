@@ -273,21 +273,34 @@ data 里取；`text` 字段同理。
 `AppLayout::register_custom(name, |view, theme, data, name| { ... })` 注册构建器。
 普通控件不要走 `custom`；只有 `self_drawing_panel` 这类无法用 JSON 表达的内容才用它。
 
-## 4. 复合控件状态与事件
+## 4. 状态归属、生命周期与事件
 
-`AppLayout` 自己保存 `list_box` / `scrollable_page` / `combo_box` / `calendar_box` 的跨帧
-状态（滚动句柄、选中行、展开的辅助窗口等），所以 `build` 需要 `&mut self`：
+### 4.1 状态归属
+
+| 状态 | 归属 | 通道 |
+|---|---|---|
+| 滚动偏移、滚动条拖动、弹出窗、动画 | `AppLayout` | 内部状态，不进 data |
+| `list_box` 选中、ComboBox 选中 / 文字、CalendarBox 日期 | `AppLayout` | `LayoutEvent` + getter / setter |
+| `text_edit` / `text_box` 文本 | 后端 | data 绑定 + `AppEvent` |
+| radio / check / switch / slide | 后端 | data 绑定 + `AppEvent` |
+| 原始 `drop_down_button` 的 text / expanded | 后端 | data 绑定 + `AppEvent` |
+
+- 复合控件（列表、可滚动页面、ComboBox、CalendarBox）自己维护滚动 / 选中 / 弹窗状态；
+- 低层输入控件保持受控，不在 `AppLayout` 里再存一份值；
+- 原始 `drop_down_button` 是低层控件，`expanded` 由后端 data 控制；ComboBox / CalendarBox
+  才是自管理辅助窗口的复合控件。
+
+### 4.2 每帧生命周期
+
+`AppLayout::update(ctx)` 一次完成同步、事件分发和事件收集：
 
 ```rust
 fn update(&mut self, ctx: &mut Context) {
-    // 先推进弹出窗 / 辅助窗口状态。
-    self.layout.sync(ctx);
+    let layout_events = self.layout.update(ctx);
     for event in ctx.events() {
-        // 把事件转给布局里的复合控件。
-        self.layout.handle(ctx, event);
         // 应用自己的后端逻辑照常处理事件。
     }
-    for event in self.layout.take_events() {
+    for event in layout_events {
         match event {
             LayoutEvent::ListSelected { name, index } => { /* ... */ }
             LayoutEvent::ComboChanged { name, index } => { /* ... */ }
@@ -298,15 +311,15 @@ fn update(&mut self, ctx: &mut Context) {
 }
 ```
 
-- `sync` 在每帧处理事件前调用一次；
-- `handle` 对每个 `AppEvent` 调用一次；
-- `take_events` 取走这一轮累积的 `LayoutEvent`，后端按控件名分派业务逻辑；
-- 需要读当前值时用 `list_selected(name)` / `combo_selected(name)` / `combo_text(name)` /
+- 普通应用只调 `update`；`sync` / `handle` / `take_events` 保留给需要拆开流程的场景；
+- 需要读当前值用 `list_selected(name)` / `combo_selected(name)` / `combo_text(name)` /
   `calendar_selected(name)`；
+- 需要从后端改选中项用 `set_list_selected` / `set_combo_selected` /
+  `set_calendar_selected`（找不到控件时返回 `false`）；
 - `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开；
 - **辅助窗口是控件内置布局**：`combo_box` / `calendar_box` 的 JSON 只声明按钮、选项 / 日期与
   必要尺寸，不写第二份弹窗布局；应用也不需要在 Rust 里再搭一个弹窗 `View`；
-- 多个下拉式辅助窗口互斥由 `AppLayout::handle` 处理，不需要应用自己关另一个。
+- 多个下拉式辅助窗口互斥由 `AppLayout::update` 内部处理，不需要应用自己关另一个。
 
 `Application::view` 仍然只准备数据和调用 `build`：
 
@@ -315,13 +328,27 @@ let data = json!({ "user": self.user });
 self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
 ```
 
-## 5. 数据绑定
+## 5. 数据绑定与校验
 
 - 文本字段支持 `{{path.to.value}}`，路径按 `.` 取对象字段，数字下标取数组元素；
 - bool / 数字字段（`value` / `expanded` / `auto_wrap` / `scrollable_page.height` 等）也支持同样的绑定；
 - 值来自 `build` 每帧传入的 `serde_json::Value`；
-- 缺失字段记一条 `tracing::warn!` 并按空串 / 缺省值处理；
 - 不支持表达式、函数调用或嵌套 `{{}}`。
+
+绑定**默认严格**：
+
+- 文本绑定要求字符串，bool 绑定要求布尔值，数字绑定要求数字；缺失或类型错误都算错误；
+- 启动 / 测试可调用：
+  ```rust
+  layout.validate_data(&data)?;
+  ```
+  一次返回全部 `BindingError`；
+- `build` 在 debug 构建里会做同样校验并断言；release 记录 `tracing::error!` 后继续绘制；
+- JSON 里未知字段直接报错，不会静默忽略；
+- `list_box` / `scrollable_page` / `combo_box` / `calendar_box` / `custom` 的名字必须唯一。
+
+demo 的 data 用 `#[derive(Serialize)]` 结构体生成，再由测试调用 `validate_data`，避免手写
+`json!` 时字段名和 JSON 绑定对不上。
 
 按状态切换文字、按钮标签时，由 Rust 改变量再传入 data，不需要改 JSON 结构。
 
@@ -340,7 +367,9 @@ responsive、子页面、数据上下文、状态值等）见 [`ui-layout.md`](u
 - 建议对应这个页面的后端逻辑文件与布局文件**同名（不含后缀）**：`cloud-ui.json` ↔ `cloud-ui.rs`；
   目录可以不同，但文件主名保持一致。
 - 控件 `name` 必须非空；应用按它处理 `RegionClicked` / `TextChanged`。
-- 复合控件的滚动 / 选中 / 展开状态由 `AppLayout` 保存；后端不要再另存一份界面状态。
+- 复合控件的滚动 / 选中 / 展开状态由 `AppLayout` 保存；低层输入值由后端 data 控制；
+  后端不要再另存一份复合控件的界面状态。
+- 绑定默认严格：缺失、类型错误、未知字段、状态控件重名都在加载 / 构建时报错。
 - 布局文件只描述界面，不写事件处理、不写业务状态。
 - 修改 JSON 不需要改 Rust 代码；只有新增节点类型 / 绑定语义才需要扩展加载器。
 - 加载器缺节点类型时补加载器，不要为了绕过一个字段把整页退回 Rust 手搭 `View`。
