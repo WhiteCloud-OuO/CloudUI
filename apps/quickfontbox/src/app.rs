@@ -3,7 +3,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, Theme, View};
+use cloud_ui::{
+    AppEvent, AppLayout, Application, CLOSE_ACTION, Context, MAXIMIZE_ACTION, MINIMIZE_ACTION,
+    Theme, View,
+};
 use cloud_ui_render::Document;
 use serde::Serialize;
 
@@ -53,6 +56,30 @@ impl App {
         }
     }
 
+    fn on_minimize_button(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RegionClicked(name) = event
+            && name == MINIMIZE_ACTION
+        {
+            ctx.minimize();
+        }
+    }
+
+    fn on_maximize_button(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RegionClicked(name) = event
+            && name == MAXIMIZE_ACTION
+        {
+            ctx.toggle_maximize();
+        }
+    }
+
+    fn on_close_button(&mut self, ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RegionClicked(name) = event
+            && name == CLOSE_ACTION
+        {
+            ctx.close();
+        }
+    }
+
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
         if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
             && *vk == 0x1B
@@ -75,6 +102,9 @@ impl Application for App {
             self.on_pointer(ctx, event);
             self.on_quick_font_box(ctx, event);
             self.on_window_moved(ctx, event);
+            self.on_minimize_button(ctx, event);
+            self.on_maximize_button(ctx, event);
+            self.on_close_button(ctx, event);
             self.on_escape(ctx, event);
         }
     }
