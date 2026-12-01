@@ -21,6 +21,9 @@ const DEFAULT_SCROLLBAR_BACKGROUND: Color = Color::rgb(0xC8, 0xC8, 0xC8);
 /// 缺省滚动条滑块颜色。
 const DEFAULT_SCROLLBAR_THUMB: Color = Color::rgb(0x88, 0x88, 0x88);
 
+/// 滚动条滑块最短长度 = 滚动条厚度 × 该比例：水平滚动条取高度，垂直滚动条取宽度。
+pub const SCROLLBAR_MIN_THUMB_RATIO: f32 = 1.5;
+
 /// 缺省编辑框边框颜色。
 const DEFAULT_EDIT_BORDER: Color = Color::rgb(0xC8, 0xC8, 0xC8);
 
@@ -524,10 +527,12 @@ impl ScrollBar {
         }
     }
 
-    /// 滑块长度：轨道 1/4，至少一个厚度，最长整条轨道。
+    /// 滑块长度：轨道 1/4，至少 1.5 个厚度，最长整条轨道。
     fn thumb_length(&self) -> f32 {
         let track = self.track_length().max(1.0);
-        (track * 0.25).max(self.thickness()).min(track)
+        (track * 0.25)
+            .max(self.thickness() * SCROLLBAR_MIN_THUMB_RATIO)
+            .min(track)
     }
 
     fn ratio(&self) -> f32 {
@@ -1046,7 +1051,9 @@ impl ListBox {
         if content <= view || content <= 0.0 {
             return (tx, ty, tw, 0.0);
         }
-        let length = (th * view / content).max(1.0).min(th);
+        let length = (th * view / content)
+            .max(tw * SCROLLBAR_MIN_THUMB_RATIO)
+            .min(th);
         let travel = (th - length).max(0.0);
         let max_scroll = (content - view).max(0.0);
         let offset = self.scroll_offset.clamp(0.0, max_scroll);
@@ -1065,7 +1072,9 @@ impl ListBox {
         if content <= view || content <= 0.0 {
             return (tx, ty, 0.0, th);
         }
-        let length = (tw * view / content).max(1.0).min(tw);
+        let length = (tw * view / content)
+            .max(th * SCROLLBAR_MIN_THUMB_RATIO)
+            .min(tw);
         let travel = (tw - length).max(0.0);
         let max_scroll = (content - view).max(0.0);
         let offset = self.h_scroll_offset.clamp(0.0, max_scroll);
@@ -1369,7 +1378,7 @@ impl TextBoxScroll {
         }
     }
 
-    /// 滑块长度按可见页占整段内容的比例算，至少一个滚动条厚度。
+    /// 滑块长度按可见页占整段内容的比例算，至少 1.5 个滚动条厚度。
     fn thumb_length(&self, track: f32, thickness: f32) -> f32 {
         if track <= 0.0 {
             return 0.0;
@@ -1377,7 +1386,9 @@ impl TextBoxScroll {
         let span = self.max.saturating_sub(self.min) as f64;
         let page = self.page.max(1) as f64;
         let length = track as f64 * page / (span + page).max(1.0);
-        (length as f32).max(thickness).min(track)
+        (length as f32)
+            .max(thickness * SCROLLBAR_MIN_THUMB_RATIO)
+            .min(track)
     }
 }
 
@@ -1835,6 +1846,68 @@ mod tests {
             hovered_index: None,
             region_name: "list".to_owned(),
         }
+    }
+
+    /// 滑块最短长度 = 厚度 × 1.5，且不能超过轨道。
+    #[test]
+    fn scroll_bar_thumb_keeps_one_and_a_half_thickness() {
+        let horizontal = ScrollBar {
+            x: 0.0,
+            y: 0.0,
+            width: 20.0,
+            height: 8.0,
+            background: None,
+            thumb: None,
+            axis: ScrollAxis::Horizontal,
+            value: 0,
+            min: 0,
+            max: 100,
+            step: 1,
+            region_name: "bar".to_owned(),
+        };
+        assert_eq!(horizontal.thumb_rect().2, 8.0 * SCROLLBAR_MIN_THUMB_RATIO);
+
+        let vertical = ScrollBar {
+            width: 8.0,
+            height: 20.0,
+            axis: ScrollAxis::Vertical,
+            ..horizontal.clone()
+        };
+        assert_eq!(vertical.thumb_rect().3, 8.0 * SCROLLBAR_MIN_THUMB_RATIO);
+
+        let short = ScrollBar {
+            width: 9.0,
+            height: 8.0,
+            ..horizontal
+        };
+        assert_eq!(short.thumb_rect().2, 9.0, "滑块不能超过整条轨道");
+    }
+
+    /// 列表盒的竖向 / 横向滑块同样遵守 1.5 倍厚度下限。
+    #[test]
+    fn list_box_thumb_keeps_one_and_a_half_thickness() {
+        let mut list = test_list(0.0);
+        let min = ListBox::SCROLLBAR_THICKNESS * SCROLLBAR_MIN_THUMB_RATIO;
+
+        list.content_height = 100_000.0;
+        assert_eq!(list.thumb_rect().3, min);
+
+        list.content_width = 100_000.0;
+        assert_eq!(list.h_thumb_rect().2, min);
+    }
+
+    /// 多行文本框的内部滚动条遵守同一条下限。
+    #[test]
+    fn text_box_scroll_thumb_keeps_one_and_a_half_thickness() {
+        let scroll = TextBoxScroll {
+            min: 0,
+            max: 100_000,
+            value: 0,
+            page: 1,
+            visible: true,
+        };
+        assert_eq!(scroll.thumb_length(100.0, 8.0), 12.0);
+        assert_eq!(scroll.thumb_length(10.0, 8.0), 10.0, "滑块不能超过整条轨道");
     }
 
     /// 绘制时只留下完整落在内容区里的行；贴底时优先保证最后一行完整。

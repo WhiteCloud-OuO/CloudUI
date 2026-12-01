@@ -37,8 +37,8 @@ pub use color::Color;
 pub use control::{
     ButtonColors, ButtonShadow, ButtonShape, ButtonState, ButtonText, DefaultButton, FlatSvgButton,
     Label, LabelRun, ListBox, ListBoxAlign, ListBoxHit, ListBoxRow, ListBoxWindow, Panel,
-    RowBackground, ScrollAxis, ScrollBar, StaticImage, StaticShape, SvgAlign, TextBlock, TextBox,
-    TextBoxScroll, TextEdit, wrap_text, wrap_text_limited,
+    RowBackground, SCROLLBAR_MIN_THUMB_RATIO, ScrollAxis, ScrollBar, StaticImage, StaticShape,
+    SvgAlign, TextBlock, TextBox, TextBoxScroll, TextEdit, wrap_text, wrap_text_limited,
 };
 /// 脚本窗口 / 面板的内容：**声明式**元素表（display list），由 [`Renderer::render_document`] 一次出图。
 pub use document::{

@@ -189,6 +189,7 @@ pub trait Application {
   不按可见行 / 控件数；`list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4`；
   这些滚轮目标都走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION`），拖动滚动条仍然即时跟手；
 - 启用滚动条时内容区右侧预留 `scrollbar_width`（`content_padding`），滚动条不再与内容重叠；
+- 滚动条滑块最短高度 = `scrollbar_width` × 1.5，内容再长也不会短于这个高度；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
   节点尺寸 / 伸缩用 `set_width` / `set_width_percent` / `set_height` / `set_grow` / `set_shrink` /
   `set_align_self` / `set_min_width` / `set_max_width` 等调整（点；百分比相对父容器内容宽高；
