@@ -15,7 +15,8 @@ use cloud_ui_render::system_fonts;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos,
 };
 
 const BUTTON_WIDTH: f32 = 360.0;
@@ -222,7 +223,7 @@ impl QuickFontBox {
             .shadow_margin()
             .unwrap_or_else(|| ctx.shadow_margin());
         self.place(ctx, window, rect);
-        window.focus();
+        window.request_redraw();
     }
 
     fn place(&self, _ctx: &Context, window: WindowId, rect: (i32, i32, i32, i32)) {
@@ -435,7 +436,15 @@ impl FontPopup {
     fn on_focus(&mut self, ctx: &mut Context, event: &AppEvent) {
         if let AppEvent::Focused(false) = event {
             let foreground = unsafe { GetForegroundWindow() };
-            if foreground != self.owner && foreground != ctx.hwnd() {
+            let mut foreground_pid = 0u32;
+            let mut popup_pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+                GetWindowThreadProcessId(ctx.hwnd(), Some(&mut popup_pid));
+            }
+            // 字号编辑框是 popup 拥有的独立 RichEdit 宿主，前台会是另一个窗口；
+            // 同一进程的窗口都不算“切走应用”。
+            if foreground_pid != popup_pid {
                 ctx.close();
             }
         }
@@ -484,6 +493,52 @@ impl Application for FontPopup {
         }
         view.background_rounded(theme.background, 10.0);
         view.column(cloud_ui::StackStyle::padded(8.0, 12.0), |ui| {
+            ui.row(cloud_ui::StackStyle::gap(12.0), |row| {
+                let font_column = row.column(cloud_ui::StackStyle::gap(6.0), |left| {
+                    left.label("字体（单击选择）", theme.muted());
+                    let mut list_style = theme.text_list();
+                    list_style.auto_height = false;
+                    list_style.height = Some((height - 190.0).max(260.0));
+                    list_style.width = Some(300.0);
+                    left.text_list(
+                        "font-list",
+                        &self.fonts,
+                        "",
+                        false,
+                        list_style,
+                        self.list_state.clone(),
+                    );
+                });
+                row.set_width(font_column, 300.0);
+
+                let style_column = row.column(cloud_ui::StackStyle::gap(8.0), |right| {
+                    right.label("字号", theme.muted());
+                    let size_style = TextEditStyle {
+                        numeric_mode: true,
+                        ..theme.text_edit()
+                    };
+                    let edit = right.text_edit("font-size", self.size_text.clone(), size_style);
+                    right.set_width(edit, 80.0);
+
+                    for (name, label, value) in [
+                        ("font-bold", "粗体 B", selection.bold),
+                        ("font-light", "细体 S", selection.light),
+                        ("font-italic", "斜体 I", selection.italic),
+                        ("font-underline", "下划线 U", selection.underline),
+                        ("font-strike", "删除线 T", selection.strike),
+                    ] {
+                        right.row(cloud_ui::StackStyle::gap(6.0), |line| {
+                            let mut style = theme.check_box();
+                            style.value = value;
+                            line.check_box(name, style);
+                            line.label(label, theme.label());
+                        });
+                    }
+                });
+                row.set_width(style_column, 150.0);
+            });
+
+            ui.flex_spacer();
             let preview_selection = selection.clone();
             let preview = ui.self_drawing_panel(
                 "font-preview",
@@ -501,46 +556,7 @@ impl Application for FontPopup {
                 },
             );
             ui.set_width_percent(preview, 1.0);
-            ui.set_height(preview, 72.0);
-
-            ui.row(cloud_ui::StackStyle::gap(8.0), |row| {
-                row.label("字号", theme.muted());
-                let size_style = TextEditStyle {
-                    numeric_mode: true,
-                    ..theme.text_edit()
-                };
-                let edit = row.text_edit("font-size", self.size_text.clone(), size_style);
-                row.set_width(edit, 80.0);
-                row.label("最小 7", theme.muted());
-            });
-
-            ui.row(cloud_ui::StackStyle::gap(8.0), |row| {
-                for (name, label, value) in [
-                    ("font-bold", "粗体 B", selection.bold),
-                    ("font-light", "细体 S", selection.light),
-                    ("font-italic", "斜体 I", selection.italic),
-                    ("font-underline", "下划线 U", selection.underline),
-                    ("font-strike", "删除线 T", selection.strike),
-                ] {
-                    let mut style = theme.check_box();
-                    style.value = value;
-                    row.check_box(name, style);
-                    row.label(label, theme.label());
-                }
-            });
-
-            ui.label("字体（单击选择）：", theme.muted());
-            let mut list_style = theme.text_list();
-            list_style.auto_height = false;
-            list_style.height = Some((height - 220.0).max(180.0));
-            ui.text_list(
-                "font-list",
-                &self.fonts,
-                "",
-                false,
-                list_style,
-                self.list_state.clone(),
-            );
+            ui.set_height(preview, 80.0);
         });
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
     }
