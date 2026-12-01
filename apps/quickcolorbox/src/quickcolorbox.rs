@@ -534,10 +534,17 @@ impl Application for ColorPopup {
                 AppEvent::MouseMoved { x, y } => {
                     self.pointer = Some((*x, *y));
                     if self.wheel_drag {
-                        self.pick_wheel(*x, *y);
+                        // 拖出圆盘时先把指针放出来，拖回圆盘再隐藏。
+                        let inside = self.pick_wheel(*x, *y);
+                        self.set_cursor_hidden(inside);
                     }
                 }
-                AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::MouseLeft => {
+                    self.pointer = None;
+                    if self.wheel_drag {
+                        self.set_cursor_hidden(false);
+                    }
+                }
                 _ => {}
             }
         }
