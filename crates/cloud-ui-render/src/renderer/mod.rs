@@ -271,6 +271,11 @@ impl Renderer {
         }
     }
 
+    /// 按字族名加载系统字体；已加载或不可用时返回 `false`。
+    pub fn load_font_family(&mut self, family: &str) -> bool {
+        self.text.borrow_mut().load_font_family(family)
+    }
+
     /// 画一帧。`scale` 是点 → 像素的倍数（Retina 为 2）；带 `shadow` 时位图四周留出阴影的边。
     ///
     /// 候选窗口已经走自绘面板：排版函数把原语录进 `SelfDrawingPanel.draw`，再交给
@@ -1143,6 +1148,7 @@ fn draw_element(
             italic,
             strike,
             underline,
+            weight,
             gamma,
         } => {
             let font = FontSpec::new(*size, *line_height).scaled(scale);
@@ -1151,6 +1157,7 @@ fn draw_element(
             style.italic = *italic;
             style.strike = *strike;
             style.underline = *underline;
+            style.weight = (*weight).clamp(100, 900);
             let width = render.text(text, &style, x_at(*x), y_at(*y)) / scale;
             Some(HitShape::Rect(HitRect::new(
                 *x,

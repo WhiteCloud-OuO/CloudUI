@@ -58,6 +58,9 @@
 - `img`
 - `path`
 
+Rust 侧另有 `SelfDrawingPanelContext::styled_text`，支持字族、字重、斜体、下划线与删除线；
+这是控件实现用的富文本绘制接口，JSON 的 draw 元素列表目前不包含这个类型。
+
 每项必须写非空 `name`，同一面板内唯一，且**大小写敏感**（`bg` 和 `BG` 是两个不同的元素）。
 缺少 `name`、空 `name` 或完全相同的重名都会让整份布局失败。`name` 只作为 draw 元素标识，
 不参与控件事件寻址；事件仍由 `regions` / 面板 `name` 提供。

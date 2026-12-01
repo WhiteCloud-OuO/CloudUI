@@ -61,6 +61,7 @@ pub trait Application {
 `Context` 是 `update` / `view` 期间能碰的那点东西：
 
 - `size()` / `dpi()` / `is_maximized()`、`measure_text(text, slot, size)`；
+- `load_font_family(family)`：按字族名加载系统字体文件（字体预览用，已加载 / 不可用返回 `bool`）；
 - `shadow_margin()`：内容区四周的阴影留白（物理像素）；
 - `region_screen_rect(name)`：上一帧某个区域在屏幕上的矩形（物理像素），辅助窗口定位用；
 - `request_redraw()`、`close()`、`minimize()`、`toggle_maximize()`；

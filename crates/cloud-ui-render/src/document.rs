@@ -988,6 +988,7 @@ pub enum Element {
         italic: bool,
         strike: bool,
         underline: bool,
+        weight: u16,
         gamma: f32,
     },
 
@@ -1502,6 +1503,7 @@ impl std::fmt::Debug for Element {
                 italic,
                 strike,
                 underline,
+                weight,
                 ..
             } => f
                 .debug_struct("StyledText")
@@ -1514,6 +1516,7 @@ impl std::fmt::Debug for Element {
                 .field("italic", italic)
                 .field("strike", strike)
                 .field("underline", underline)
+                .field("weight", weight)
                 .finish(),
             Self::Svg {
                 x,

@@ -76,7 +76,8 @@ pub use view::{
     ComboBoxStyle, DropDownButtonStyle, GridStyle, IconButtonStyle, LabelStyle, ListBoxState,
     ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle,
     RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
-    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText, StackStyle, SwitchStyle,
-    Table, TableRow, TableStyle, TextBlockStyle, TextEditStyle, TextListState, Theme,
-    TitleBarIcons, TitleBarStyle, View, Weekday, format_date_iso, format_month_zh,
+    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
+    SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow, TableStyle, TextBlockStyle,
+    TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle, View, Weekday,
+    format_date_iso, format_month_zh,
 };

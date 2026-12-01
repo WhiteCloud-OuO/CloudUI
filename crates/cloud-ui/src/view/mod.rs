@@ -44,7 +44,8 @@ pub use combo::{ComboBox, ComboBoxStyle};
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
 pub use self_drawing_panel::{
-    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText,
+    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
+    SelfDrawingPanelText,
 };
 pub use text_edit::TextEditStyle;
 pub use text_list::TextListState;

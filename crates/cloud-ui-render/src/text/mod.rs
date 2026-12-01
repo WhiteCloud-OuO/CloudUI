@@ -57,6 +57,36 @@ impl TextPainter {
         self.font_system.set_optical_size(points);
     }
 
+    /// 按字族名加载系统字体文件；已加载或加载失败返回 `false`。
+    pub(crate) fn load_font_family(&mut self, family: &str) -> bool {
+        let family = family.trim();
+        if family.is_empty() {
+            return false;
+        }
+        if self.font_system.db().faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(family))
+        }) {
+            return true;
+        }
+        let files = crate::fonts::directwrite::family_files(family);
+        if files.is_empty() {
+            return false;
+        }
+        let mut loaded = false;
+        for file in files {
+            if self.font_system.db_mut().load_font_file(&file).is_ok() {
+                loaded = true;
+            }
+        }
+        if loaded {
+            self.widths.clear();
+            self.supports.clear();
+        }
+        loaded
+    }
+
     /// 一段文字的宽高（像素）。高度就是行高。
     pub(crate) fn measure(&mut self, text: &str, style: &TextStyle) -> TextSize {
         let key = WidthKey::new(text, style);

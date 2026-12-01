@@ -69,6 +69,7 @@ impl TextElement for DrawRecorder {
             italic: style.italic,
             strike: style.strike,
             underline: style.underline,
+            weight: style.weight,
             gamma: style.gamma,
         });
         size.width

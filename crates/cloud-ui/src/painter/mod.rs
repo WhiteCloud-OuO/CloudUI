@@ -255,6 +255,11 @@ impl Painter {
         self.renderer.measure_font(text, &font, family.as_ref())
     }
 
+    /// 按字族名加载系统字体（例如字体预览）；已加载或不可用时返回 `false`。
+    pub fn load_font_family(&mut self, family: &str) -> bool {
+        self.renderer.load_font_family(family)
+    }
+
     /// 改窗口 / 面板的圆角半径（点）；无边框窗口用。
     pub fn set_corner_radius(&mut self, radius: f32) {
         self.theme.corner_radius = radius.max(0.0);

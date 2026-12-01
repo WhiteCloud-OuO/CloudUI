@@ -364,6 +364,14 @@ impl Context {
             .unwrap_or((0.0, 0.0))
     }
 
+    /// 按字族名加载系统字体（字体预览用）；已加载或不可用时返回 `false`。
+    pub fn load_font_family(&self, family: &str) -> bool {
+        self.painter
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|painter| painter.load_font_family(family))
+    }
+
     /// 请求下一帧重画。输入事件本身已经会触发重画，这里给定时器 / 异步状态用。
     pub fn request_redraw(&self) {
         unsafe {
