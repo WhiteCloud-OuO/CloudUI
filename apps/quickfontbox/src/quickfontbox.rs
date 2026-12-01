@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const BUTTON_WIDTH: f32 = 360.0;
 const POPUP_WIDTH: f32 = 500.0;
-const POPUP_HEIGHT: f32 = 560.0;
+const POPUP_HEIGHT: f32 = 340.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
 const MIN_SIZE: u32 = 7;
@@ -495,7 +495,9 @@ impl Application for FontPopup {
             view.pointer(x, y);
         }
         view.background_rounded(theme.background, 10.0);
-        view.column(cloud_ui::StackStyle::padded(8.0, 12.0), |ui| {
+        let scale = ctx.dpi() as f32 / 96.0;
+        let gap = 10.0 / scale;
+        view.column(cloud_ui::StackStyle::padded(gap, 12.0), |ui| {
             ui.label("字体", theme.muted());
             let label = theme.label();
             let size_style = TextEditStyle {
@@ -547,7 +549,6 @@ impl Application for FontPopup {
                 row.set_width(style_column, 150.0);
             });
 
-            ui.flex_spacer();
             let preview_selection = selection.clone();
             let preview = ui.self_drawing_panel(
                 "font-preview",
