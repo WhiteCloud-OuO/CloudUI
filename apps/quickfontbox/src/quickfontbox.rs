@@ -7,8 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui::{
-    AppEvent, Application, Context, RenderSettings, SelfDrawingPanelStyle,
-    SelfDrawingPanelStyledText, TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
+    AppEvent, Application, Context, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
+    TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
 };
 use cloud_ui_render::Document;
 use cloud_ui_render::system_fonts;
@@ -214,10 +214,6 @@ impl QuickFontBox {
             self.open.clone(),
             ctx.hwnd(),
         );
-        let render_settings = RenderSettings {
-            candidate_font: (popup_font_family(&self.fonts), 16.0),
-            ..RenderSettings::default()
-        };
         let Some(window) = ctx.open_window(
             WindowOptions {
                 title: POPUP_LABEL.to_owned(),
@@ -228,7 +224,6 @@ impl QuickFontBox {
                 movable: false,
                 shadow: true,
                 corner_radius: 10.0,
-                render_settings,
                 ..WindowOptions::default()
             },
             popup,
@@ -290,29 +285,6 @@ fn pick_initial_font(fonts: &[String]) -> String {
         .first()
         .cloned()
         .unwrap_or_else(|| "Segoe UI".to_owned())
-}
-
-/// 辅助窗口除预览外的文字字体：优先更纱黑体 UI SC，兜底微软雅黑。
-///
-/// 字体列表来自 DirectWrite，枚举名优先取 en-US，所以同时写中英文别名。
-fn popup_font_family(fonts: &[String]) -> String {
-    for preferred in [
-        "Sarasa UI SC",
-        "更纱黑体 UI SC",
-        "Microsoft YaHei",
-        "Microsoft YaHei UI",
-        "微软雅黑",
-        "Segoe UI",
-    ] {
-        if let Some(font) = fonts
-            .iter()
-            .find(|font| font.eq_ignore_ascii_case(preferred))
-        {
-            return font.clone();
-        }
-    }
-    // 都没有时留空，用渲染器的界面字体，避免落到列表里的第一个陌生字体。
-    String::new()
 }
 
 /// 字体列表实际宽度（点）：基准宽度减去 3 物理像素。
@@ -706,36 +678,5 @@ mod tests {
         assert_eq!(selection.code(), "SIU");
         assert_eq!(selection.weight(), 300);
         assert_eq!(selection.summary(), "Test, 15,SIU");
-    }
-
-    #[test]
-    fn popup_font_prefers_sarasa_then_yahei() {
-        let fonts = |names: &[&str]| {
-            names
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            popup_font_family(&fonts(&["AaHuanLeBao", "Microsoft YaHei", "Sarasa UI SC"])),
-            "Sarasa UI SC"
-        );
-        assert_eq!(
-            popup_font_family(&fonts(&[
-                "AaHuanLeBao",
-                "更纱黑体 UI SC",
-                "Microsoft YaHei"
-            ])),
-            "更纱黑体 UI SC"
-        );
-        assert_eq!(
-            popup_font_family(&fonts(&["AaHuanLeBao", "Microsoft YaHei"])),
-            "Microsoft YaHei"
-        );
-        assert_eq!(
-            popup_font_family(&fonts(&["AaHuanLeBao", "Microsoft YaHei UI"])),
-            "Microsoft YaHei UI"
-        );
-        assert_eq!(popup_font_family(&fonts(&["AaHuanLeBao"])), "");
     }
 }

@@ -253,7 +253,7 @@ impl TextHostWindow {
             }
         }
         let font = create_font(family, size, dpi, font_flag);
-        let ellipsis_font = create_font(Some("Segoe UI"), size, dpi, font_flag);
+        let ellipsis_font = create_font(family, size, dpi, font_flag);
         let brush = unsafe { CreateSolidBrush(background) };
         let selection_background = Rc::new(Cell::new(selection_background));
         let highlight = unsafe { CreateSolidBrush(selection_background.get()) };

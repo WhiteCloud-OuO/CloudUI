@@ -73,15 +73,10 @@ impl FontLibrary {
         for font in extras {
             load_family(&mut db, font);
         }
-        let ui =
-            load_first(&mut db, &platform::ui_fonts()).ok_or_else(|| RenderError::NoUiFont {
-                tried: platform::ui_fonts(),
-            })?;
-        let ui_family = custom_family.unwrap_or_else(|| {
-            db.face(ui)
-                .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
-                .unwrap_or_else(|| "sans-serif".to_owned())
-        });
+        let ui_family = match custom_family {
+            Some(family) => family,
+            None => Self::default_ui_family(&mut db)?,
+        };
         db.set_sans_serif_family(ui_family.clone());
         for path in platform::script_fonts(locale)
             .into_iter()
@@ -97,6 +92,22 @@ impl FontLibrary {
             ui_family,
             locale: locale.to_owned(),
         })
+    }
+
+    /// 没指定界面字体时：平台默认链（更纱黑体 UI SC → 微软雅黑），再退回平台界面字体清单。
+    fn default_ui_family(db: &mut Database) -> Result<String, RenderError> {
+        if let Some(font) = platform::default_ui_font()
+            && load_family(db, &font)
+        {
+            return Ok(font.family);
+        }
+        let ui = load_first(db, &platform::ui_fonts()).ok_or_else(|| RenderError::NoUiFont {
+            tried: platform::ui_fonts(),
+        })?;
+        Ok(db
+            .face(ui)
+            .and_then(|face| face.families.first().map(|(name, _)| name.clone()))
+            .unwrap_or_else(|| "sans-serif".to_owned()))
     }
 
     /// 已加载的字族名，按加载顺序去重。
@@ -168,6 +179,25 @@ fn load(db: &mut Database, path: &Path) -> bool {
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "字体文件解析失败");
             false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_ui_family_prefers_sarasa_then_yahei() {
+        let Ok(library) = FontLibrary::system("zh-CN") else {
+            return;
+        };
+        if !directwrite::family_files("Sarasa UI SC").is_empty() {
+            assert_eq!(library.ui_family(), "Sarasa UI SC");
+        } else if !directwrite::family_files("Microsoft YaHei").is_empty() {
+            assert_eq!(library.ui_family(), "Microsoft YaHei");
+        } else if !directwrite::family_files("Microsoft YaHei UI").is_empty() {
+            assert_eq!(library.ui_family(), "Microsoft YaHei UI");
         }
     }
 }

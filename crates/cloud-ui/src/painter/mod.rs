@@ -246,8 +246,8 @@ impl Painter {
                 self.theme.translate_font.size,
             ),
         };
-        // 没有显式配置字族时，view 文字走 fontdb 的界面字体；RichEdit 宿主也要用同一个名字，
-        // 否则 Windows 会回退到宋体。
+        // 没有显式配置字族时，view 文字走默认界面字体（更纱黑体 UI SC → 微软雅黑）；
+        // RichEdit 宿主也要用同一个名字，否则 Windows 会回退到宋体。
         (family.or_else(|| Some(self.renderer.ui_family())), size)
     }
 

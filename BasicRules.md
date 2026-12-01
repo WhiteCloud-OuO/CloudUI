@@ -24,6 +24,14 @@
   `ctx.minimize()` / `toggle_maximize()` / `close()`；应用不再需要写对应 `RegionClicked` 分支，
   独立窗口和辅助窗口都适用。
 
+## 字体
+
+- Cloud UI 的默认界面字体统一为 **更纱黑体 UI SC**；系统没有这个字体时统一兜底 **微软雅黑**，
+  两者都没有才退回平台界面字体清单。
+- 该规则对所有控件（含 `list_box` / `scrollable_page` / ComboBox / CalendarBox / QuickFontBox
+  等复合控件及其辅助窗口）生效。
+- 控件样式可以改字号、颜色、字重，但不要为单个控件各写一套默认字族；应用显式配置界面字体时以配置为准。
+
 ## 页面与文件
 
 - 一个页面的布局写在一个 JSON 文件里，不按控件 / 区域拆成多份；当前 `AppLayout` 的一个 JSON 对应一个窗口的根页面。
