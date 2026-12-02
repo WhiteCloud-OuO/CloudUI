@@ -1229,7 +1229,14 @@ impl AppLayout {
         }
         #[cfg(feature = "self-drawn-text")]
         {
-            ctx.set_ime_caret(self.text_caret_area());
+            let area = self.text_caret_area();
+            crate::text_tsf::debug_log(|| {
+                format!(
+                    "layout.update：焦点 {:?} 光标区域 {area:?}",
+                    self.state.focused_text
+                )
+            });
+            ctx.set_ime_caret(area);
             if self.has_text_focus() {
                 self.sync_text_store();
                 ctx.request_redraw_after(Duration::from_millis(500));
@@ -1240,36 +1247,21 @@ impl AppLayout {
         self.take_events()
     }
 
-    /// 递归找当前获得焦点的自绘编辑框光标区域（换算到本布局的父坐标）。
+    /// 递归找当前获得焦点的自绘编辑框光标区域（窗口坐标）。
     #[cfg(feature = "self-drawn-text")]
     fn text_caret_area(&self) -> Option<(f32, f32, f32, f32)> {
-        self.text_caret_area_at(0.0, 0.0)
-    }
-
-    #[cfg(feature = "self-drawn-text")]
-    fn text_caret_area_at(&self, dx: f32, dy: f32) -> Option<(f32, f32, f32, f32)> {
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
             && let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret)
         {
+            // `TextGeometry` 存的是窗口坐标（taffy 绝对位置），不能再加面板偏移。
             let content = state.geometry.content.get();
-            return Some((
-                dx + content.x + caret.x,
-                dy + content.y + caret.y,
-                2.0,
-                caret.height,
-            ));
+            return Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height));
         }
-        for panel in self.state.panels.values() {
-            let offset = (
-                dx + panel.rect.x,
-                dy + panel.rect.y + HEADER_HEIGHT - panel.scroll.offset.get(),
-            );
-            if let Some(area) = panel.layout.text_caret_area_at(offset.0, offset.1) {
-                return Some(area);
-            }
-        }
-        None
+        self.state
+            .panels
+            .values()
+            .find_map(|panel| panel.layout.text_caret_area())
     }
 
     /// 递归判断是否有自绘编辑框持有焦点。
@@ -1291,6 +1283,14 @@ impl AppLayout {
         {
             let editor = state.editor.borrow();
             let cursor = editor.cursor();
+            crate::text_tsf::debug_log(|| {
+                format!(
+                    "sync_text_store：{name} 光标 {}/{} 文本 {:?}",
+                    cursor.anchor,
+                    cursor.caret,
+                    editor.text()
+                )
+            });
             crate::text_tsf::sync(name, editor.text(), cursor.anchor, cursor.caret);
             return;
         }
