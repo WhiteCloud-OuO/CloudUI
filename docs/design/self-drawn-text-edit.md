@@ -191,7 +191,14 @@ trait ImeBridge {
 - 有自绘编辑框焦点时 `SetFocus` 到该文档，失去焦点时收回；
 - `WM_KEYDOWN` / `WM_KEYUP` 先给 `ITfKeystrokeMgr`，被吃掉就不派 `AppEvent::Key`，
   紧跟的 `WM_CHAR` 一并屏蔽；
-- 文本存储改写后抛 `AppEvent::ImeStore` / `ImeSelection`，`AppLayout` 整段回写 `Editor`。
+- 文本存储改写后抛 `AppEvent::ImeStore` / `AppEvent::ImeSelection`，`AppLayout` 整段回写 `Editor`；
+- 输入法常在上一次按键返回后才异步改文本存储，所以**每帧**都收一次事件，
+  并在 `SetText` 后主动 `InvalidateRect` 触发下一帧；
+- `GetText` 要按 TSF 约定把 `acpend = -1` 当成「到文本末尾」，否则输入法读不到上下文；
+- 光标矩形缓存必须用**屏幕坐标**，窗口移动后客户区位置不变也要重新上报。
+
+排查开关：设置 `CLOUDUI_IME_DEBUG=1` 后，定位 / 文本存储调用会写到
+`%TEMP%\cloudui-ime.log`。
 
 组合串因此直接以正文形式进入编辑框（组合期间不做独立 preedit 渲染），
 提交时输入法替换组合区间，不会出现「组合串和提交文本重叠」。

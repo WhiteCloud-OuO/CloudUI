@@ -72,11 +72,20 @@ impl TextStore {
         if let Some(sink) = sink {
             let _ = unsafe { sink.OnTextChange(TEXT_STORE_TEXT_CHANGE_FLAGS(0), &change) };
         }
+        // 文本存储改了正文：让窗口下一帧把镜像同步回编辑框。
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                Some(self.state.borrow().hwnd),
+                None,
+                false,
+            );
+        }
     }
 }
 
 impl ITextStoreACP_Impl for TextStore_Impl {
     fn AdviseSink(&self, _riid: *const GUID, punk: Ref<IUnknown>, dwmask: u32) -> Result<()> {
+        crate::text_tsf::debug_log(|| format!("store.AdviseSink mask={dwmask:#x}"));
         if let Ok(sink) = punk.ok()?.cast::<ITextStoreACPSink>() {
             let mut state = self.state.borrow_mut();
             state.sink = Some(sink);
@@ -91,6 +100,7 @@ impl ITextStoreACP_Impl for TextStore_Impl {
     }
 
     fn RequestLock(&self, dwlockflags: u32) -> Result<windows::core::HRESULT> {
+        crate::text_tsf::debug_log(|| format!("store.RequestLock flags={dwlockflags}"));
         let sink = self.state.borrow().sink.clone();
         if let Some(sink) = sink {
             unsafe { sink.OnLockGranted(TEXT_STORE_LOCK_FLAGS(dwlockflags))? };
@@ -140,6 +150,12 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         let state = snapshot();
         let anchor = byte_to_utf16(&state.text, state.anchor);
         let caret = byte_to_utf16(&state.text, state.caret);
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "store.GetSelection index={ulindex} count={ulcount} anchor={anchor} caret={caret} len={}",
+                state.text.encode_utf16().count()
+            )
+        });
         unsafe {
             if ulindex == 0 && ulcount > 0 && !pselection.is_null() {
                 *pselection = TS_SELECTION_ACP {
@@ -191,8 +207,16 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         let units: Vec<u16> = text.encode_utf16().collect();
         let len = units.len() as i32;
         let start = acpstart.clamp(0, len);
-        let end = acpend.clamp(start, len);
+        // TSF 用 `acpend = -1` 表示「到文本末尾」。
+        let end = if acpend < 0 {
+            len
+        } else {
+            acpend.clamp(start, len)
+        };
         let count = ((end - start) as u32).min(cchplainreq);
+        crate::text_tsf::debug_log(|| {
+            format!("store.GetText {acpstart}..{acpend} req={cchplainreq} count={count}")
+        });
         if !pchplain.is_null() && count > 0 {
             unsafe {
                 std::ptr::copy_nonoverlapping(
@@ -231,6 +255,12 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         cch: u32,
     ) -> Result<TS_TEXTCHANGE> {
         let inserted = unsafe { std::slice::from_raw_parts(pchtext.0, cch as usize) };
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "store.SetText {acpstart}..{acpend} len={cch} text={:?}",
+                String::from_utf16_lossy(inserted)
+            )
+        });
         let change = edit(acpstart.max(0) as usize, acpend.max(0) as usize, inserted);
         self.notify(change);
         Ok(change)
@@ -277,6 +307,12 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         pchange: *mut TS_TEXTCHANGE,
     ) -> Result<()> {
         let inserted = unsafe { std::slice::from_raw_parts(pchtext.0, cch as usize) };
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "store.InsertTextAtSelection len={cch} text={:?}",
+                String::from_utf16_lossy(inserted)
+            )
+        });
         let state = snapshot();
         let start = byte_to_utf16(&state.text, state.anchor);
         let end = byte_to_utf16(&state.text, state.caret);
@@ -364,7 +400,9 @@ impl ITextStoreACP_Impl for TextStore_Impl {
 
     fn GetEndACP(&self) -> Result<i32> {
         let text = snapshot().text;
-        Ok(byte_to_utf16(&text, text.len()) as i32)
+        let len = byte_to_utf16(&text, text.len()) as i32;
+        crate::text_tsf::debug_log(|| format!("store.GetEndACP -> {len}"));
+        Ok(len)
     }
 
     fn GetActiveView(&self) -> Result<u32> {

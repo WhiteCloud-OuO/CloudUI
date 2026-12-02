@@ -1217,27 +1217,35 @@ impl AppWindow {
                     text,
                     anchor,
                     caret,
-                } => self.push(
-                    hwnd,
-                    AppEvent::ImeStore {
-                        name,
-                        text,
-                        anchor,
-                        caret,
-                    },
-                ),
+                } => {
+                    crate::text_tsf::debug_log(|| {
+                        format!("TSF 文本改动：{name} {anchor}/{caret} {text:?}")
+                    });
+                    self.push(
+                        hwnd,
+                        AppEvent::ImeStore {
+                            name,
+                            text,
+                            anchor,
+                            caret,
+                        },
+                    );
+                }
                 crate::text_tsf::StoreEvent::Selection {
                     name: Some(name),
                     anchor,
                     caret,
-                } => self.push(
-                    hwnd,
-                    AppEvent::ImeSelection {
-                        name,
-                        anchor,
-                        caret,
-                    },
-                ),
+                } => {
+                    crate::text_tsf::debug_log(|| format!("TSF 选区改动：{name} {anchor}/{caret}"));
+                    self.push(
+                        hwnd,
+                        AppEvent::ImeSelection {
+                            name,
+                            anchor,
+                            caret,
+                        },
+                    );
+                }
                 _ => {}
             }
         }
@@ -1379,12 +1387,15 @@ impl AppWindow {
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.ime_caret = ctx.ime_caret.get();
+        // 输入法可能在上一次按键之后才异步写文本存储；每帧都收一次。
+        self.drain_tsf_events(hwnd);
         self.apply_ime_caret(hwnd);
         #[cfg(all(windows, feature = "self-drawn-text"))]
         {
             let has_focus = self.ime_caret.is_some();
             if has_focus != self.self_drawn_focus {
                 self.self_drawn_focus = has_focus;
+                crate::text_tsf::debug_log(|| format!("TSF 焦点切换：自绘编辑框焦点 {has_focus}"));
                 if let Some(tsf) = &self.tsf {
                     if has_focus {
                         tsf.context.focus();
@@ -1470,6 +1481,18 @@ impl AppWindow {
             right: screen.x + 1,
             bottom: screen.y + caret_height,
         };
+        #[cfg(feature = "self-drawn-text")]
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "apply_ime_caret：内容 ({x:.1},{y:.1}) 高 {height:.1} dpi {dpi} margin {margin} → 客户 ({},{}) 屏幕 l/t/b ({},{},{}) 缓存 {:?}",
+                point.x,
+                point.y,
+                screen_rect.left,
+                screen_rect.top,
+                screen_rect.bottom,
+                self.ime_caret_applied,
+            )
+        });
         // 缓存用屏幕坐标：窗口移动后同一客户区位置也要重新上报。
         if self.ime_caret_applied == Some((screen_rect.left, screen_rect.top, screen_rect.bottom)) {
             return;
