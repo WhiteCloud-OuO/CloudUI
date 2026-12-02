@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::{E_NOTIMPL, HWND, POINT, RECT, S_FALSE, S_OK};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{FORMATETC, IDataObject};
 use windows::Win32::UI::TextServices::{
     ITextStoreACP, ITextStoreACP_Impl, ITextStoreACPSink, TEXT_STORE_LOCK_FLAGS,
@@ -395,8 +396,26 @@ impl ITextStoreACP_Impl for TextStore_Impl {
 
     fn GetScreenExt(&self, _vcview: u32) -> Result<RECT> {
         let mut rect = RECT::default();
-        unsafe { GetClientRect(self.state.borrow().hwnd, &mut rect)? };
-        Ok(rect)
+        let hwnd = self.state.borrow().hwnd;
+        unsafe { GetClientRect(hwnd, &mut rect)? };
+        let mut top_left = POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        let mut bottom_right = POINT {
+            x: rect.right,
+            y: rect.bottom,
+        };
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut top_left);
+            let _ = ClientToScreen(hwnd, &mut bottom_right);
+        }
+        Ok(RECT {
+            left: top_left.x,
+            top: top_left.y,
+            right: bottom_right.x,
+            bottom: bottom_right.y,
+        })
     }
 
     fn GetWnd(&self, _vcview: u32) -> Result<HWND> {
