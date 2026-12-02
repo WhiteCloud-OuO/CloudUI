@@ -5849,6 +5849,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn expanded_active_panel_draws_a_full_border() {
+        let mut view = View::new(300.0, 200.0);
+        view.active_panel(
+            "p",
+            ActivePanelStyle::from_theme(&Theme::light(), "面板"),
+            Rect::new(20.0, 30.0, 200.0, 100.0),
+            false,
+            |ui| {
+                ui.label("内容", LabelStyle::default());
+            },
+        );
+        let document = view.build(measure);
+        let border = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::SelfDrawingPanel(panel)
+                    if (panel.x, panel.y, panel.width, panel.height)
+                        == (20.0, 30.0, 200.0, 100.0) =>
+                {
+                    Some(panel)
+                }
+                _ => None,
+            })
+            .expect("展开面板应有整圈边框");
+        assert!(
+            border
+                .children
+                .iter()
+                .any(|element| matches!(element, Element::Path { .. })),
+            "边框应是一条圆角环"
+        );
+    }
+
     fn edit_names(document: &Document) -> Vec<String> {
         document
             .text_edits()

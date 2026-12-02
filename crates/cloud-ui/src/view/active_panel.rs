@@ -83,7 +83,9 @@ impl View {
 
         let surface_name = format!("{name}/__surface");
         let header_name = format!("{name}/__header");
+        let border_name = format!("{name}/__border");
         let header_style = style.clone();
+        let border_style = style.clone();
         let content_height = (rect.height - HEADER_HEIGHT).max(1.0);
         let root = self.container(
             cloud_ui_core::NodeKind::SubpageContainer,
@@ -117,6 +119,16 @@ impl View {
                 let content = ui.clip_container(Some(panel), content);
                 ui.set_width_percent(content, 1.0);
                 ui.set_height(content, content_height);
+
+                // 边框最后画，盖住标题栏与内容的最外沿，和胶囊用同一套圆角 / 颜色。
+                let border = ui.self_drawing_panel(
+                    border_name,
+                    SelfDrawingPanelStyle::default(),
+                    move |panel| draw_border(panel, &border_style),
+                );
+                ui.set_position_absolute(border, 0.0, 0.0);
+                ui.set_width_percent(border, 1.0);
+                ui.set_height_percent(border, 1.0);
             },
         );
         self.set_width(root, rect.width);
@@ -143,12 +155,7 @@ fn draw_header(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle
     let arrow = COLLAPSE_BUTTON.min(height);
     let right = width - 8.0;
     let left = (right - arrow).max(0.0);
-    draw_chevron(
-        panel,
-        (left + arrow * 0.5, height * 0.5),
-        false,
-        style.muted,
-    );
+    draw_minus(panel, (left + arrow * 0.5, height * 0.5), style.muted);
     let title = truncate(panel, &style.title, (width - arrow - 24.0).max(8.0), 13.0);
     let text = SelfDrawingPanelText::new(13.0, style.title_color);
     let (_, text_height) = panel.measure(&title, text.slot, text.size);
@@ -179,12 +186,7 @@ fn draw_capsule(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyl
 
     let arrow = 10.0;
     let arrow_x = width - arrow - 5.0;
-    draw_chevron(
-        panel,
-        (arrow_x + arrow * 0.5, height * 0.5),
-        true,
-        style.muted,
-    );
+    draw_plus(panel, (arrow_x + arrow * 0.5, height * 0.5), style.muted);
     let title = truncate(panel, &style.title, (arrow_x - 12.0).max(4.0), 12.0);
     let text = SelfDrawingPanelText::new(12.0, style.title_color);
     let (_, text_height) = panel.measure(&title, text.slot, text.size);
@@ -211,42 +213,76 @@ fn push_squircle(
     panel.push(Element::Path { commands, color });
 }
 
-/// 向下 / 向右的小箭头。
-fn draw_chevron(
-    panel: &mut SelfDrawingPanelContext<'_>,
-    center: (f32, f32),
-    right: bool,
-    color: Color,
-) {
+/// 展开面板的整圈边框：外圈顺时针、内圈逆时针，非零填充下得到一圈线。
+fn draw_border(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle) {
+    let width = panel.width();
+    let height = panel.height();
+    if width <= 2.0 || height <= 2.0 {
+        return;
+    }
+    let mut commands = squircle_path(0.0, 0.0, width, height, style.radius);
+    commands.extend(reverse_path(squircle_path(
+        1.0,
+        1.0,
+        width - 2.0,
+        height - 2.0,
+        (style.radius - 1.0).max(0.0),
+    )));
+    panel.push(Element::Path {
+        commands,
+        color: style.border,
+    });
+}
+
+/// 把只含 `MoveTo` / `LineTo` / `Close` 的多边形反向，用来挖出边框内孔。
+fn reverse_path(mut commands: Vec<PathCommand>) -> Vec<PathCommand> {
+    let _ = commands.pop();
+    let mut points = Vec::with_capacity(commands.len());
+    for command in commands {
+        match command {
+            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => points.push((x, y)),
+            _ => {}
+        }
+    }
+    let Some(&(x, y)) = points.last() else {
+        return Vec::new();
+    };
+    let mut reversed = Vec::with_capacity(points.len() + 1);
+    reversed.push(PathCommand::MoveTo(x, y));
+    for &(x, y) in points.iter().rev().skip(1) {
+        reversed.push(PathCommand::LineTo(x, y));
+    }
+    reversed.push(PathCommand::Close);
+    reversed
+}
+
+/// 展开状态的收缩按钮：一条横线。
+fn draw_minus(panel: &mut SelfDrawingPanelContext<'_>, center: (f32, f32), color: Color) {
+    let half = 3.5;
+    panel.line(
+        (center.0 - half, center.1),
+        (center.0 + half, center.1),
+        1.2 / panel.scale(),
+        color,
+    );
+}
+
+/// 收缩胶囊的展开按钮：一个加号。
+fn draw_plus(panel: &mut SelfDrawingPanelContext<'_>, center: (f32, f32), color: Color) {
     let half = 3.5;
     let thickness = 1.2 / panel.scale();
-    if right {
-        panel.line(
-            (center.0 - half * 0.6, center.1 - half),
-            (center.0 + half * 0.6, center.1),
-            thickness,
-            color,
-        );
-        panel.line(
-            (center.0 + half * 0.6, center.1),
-            (center.0 - half * 0.6, center.1 + half),
-            thickness,
-            color,
-        );
-    } else {
-        panel.line(
-            (center.0 - half, center.1 - half * 0.6),
-            (center.0, center.1 + half * 0.6),
-            thickness,
-            color,
-        );
-        panel.line(
-            (center.0, center.1 + half * 0.6),
-            (center.0 + half, center.1 - half * 0.6),
-            thickness,
-            color,
-        );
-    }
+    panel.line(
+        (center.0 - half, center.1),
+        (center.0 + half, center.1),
+        thickness,
+        color,
+    );
+    panel.line(
+        (center.0, center.1 - half),
+        (center.0, center.1 + half),
+        thickness,
+        color,
+    );
 }
 
 /// 按可用宽度截断标题并补 `…`。
@@ -272,4 +308,38 @@ fn truncate(
     }
     result.push('…');
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signed_area(commands: &[PathCommand]) -> f32 {
+        let mut points = Vec::new();
+        for command in commands {
+            if let PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) = command {
+                points.push((*x, *y));
+            }
+        }
+        let mut area = 0.0;
+        for index in 0..points.len() {
+            let (x1, y1) = points[index];
+            let (x2, y2) = points[(index + 1) % points.len()];
+            area += x1 * y2 - x2 * y1;
+        }
+        area * 0.5
+    }
+
+    #[test]
+    fn reversed_inner_path_has_opposite_winding() {
+        let outer = squircle_path(0.0, 0.0, 200.0, 100.0, 10.0);
+        let inner = reverse_path(squircle_path(1.0, 1.0, 198.0, 98.0, 9.0));
+        let outer_area = signed_area(&outer);
+        let inner_area = signed_area(&inner);
+        assert!(outer_area > 0.0, "外圈应顺时针");
+        assert!(
+            outer_area * inner_area < 0.0,
+            "内圈必须反向，非零填充才会挖出边框内孔"
+        );
+    }
 }
