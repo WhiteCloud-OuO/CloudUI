@@ -1,9 +1,10 @@
 # ActivePanel 实现计划
 
 日期：2026-12-02
-状态：已实现（v1 + 第二轮补齐）。第二轮加入内容滚动、阴影 / 缩放光标、窗口边缘吸附、
-关闭按钮 / 可见性 / 动态增删 / 标题绑定，以及嵌套 ActivePanel（画在父面板内容区里）。
-`cargo test --workspace --locked`、clippy、release demo 构建通过，真机交互核对待补截图。
+状态：已实现（v1 + 第二轮补齐）。第二轮加入内容滚动、阴影 / 缩放光标、窗口与其他面板边缘吸附、
+左右 / 顶部停靠、键盘移动缩放、关闭按钮 / 可见性 / 动态增删 / 标题绑定，以及嵌套 ActivePanel
+（画在父面板内容区里）。`cargo test --workspace --locked`、clippy、release demo 构建通过，
+真机交互核对待补截图。
 
 ## 目标
 
@@ -247,7 +248,8 @@
 - 内容区改为 `scrollable_page`，滚轮 / 滚动条由窗口壳直接处理；面板尺寸不变。
 - 面板与胶囊共用 `draw_border` 圆角环；阴影用 5 层递减透明度的圆角矩形近似，画在面板之前。
 - 主窗口壳新增 `CursorKind` / `Context::set_cursor`；`AppLayout` 在指针移到面板边缘时自动设置。
-- 拖动时距窗口边缘 12 点内吸附；不吸附其他面板。
+- 拖动时距窗口 / 其他面板边缘 12 点内吸附；释放点靠近左右边缘停靠半屏、靠近顶部铺满内容区。
+- 方向键移动、Shift 加速、Ctrl + 方向键缩放；聚焦面板在按下时记录。
 - `title` 参与 `{{...}}` 收集与校验；`closable` 关闭只置不可见并保留状态；
   `add_active_panel` / `remove_active_panel` / `set_active_panel_visible` 提供运行时管理。
 - 嵌套面板：子页面里的 `active_panel` 用 `View::local_overlay_layer` 画在父内容区，
@@ -260,4 +262,4 @@
 - 圆角内容裁剪是矩形裁剪，底部圆角可能被内容背景盖住；
 - 文本编辑宿主的 clip 依赖裁剪容器的 placement clip 传播；
 - 面板置顶改变绘制顺序，命中区域顺序必须同步；
-- 键盘操作、吸附到其他面板、半屏停靠留待后续。
+- 面板高度按内容自动撑开留待后续。

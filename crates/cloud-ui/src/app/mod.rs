@@ -44,7 +44,8 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -450,6 +451,16 @@ impl Context {
     /// 设置鼠标指针；`None` 恢复箭头。`update` 返回后生效。
     pub fn set_cursor(&self, cursor: Option<CursorKind>) {
         self.cursor.set(cursor);
+    }
+
+    /// Shift 是否按下；面板键盘移动 / 缩放用。
+    pub fn shift_down(&self) -> bool {
+        key_down(VK_SHIFT)
+    }
+
+    /// Ctrl 是否按下；面板键盘缩放用。
+    pub fn ctrl_down(&self) -> bool {
+        key_down(VK_CONTROL)
     }
 
     /// 再开一个普通窗口（同一个 UI 线程、同一个消息循环）。
@@ -2621,6 +2632,10 @@ fn wheel_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
         (point.x - margin) as f32 / scale,
         (point.y - margin) as f32 / scale,
     )
+}
+
+fn key_down(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
 }
 
 fn is_zoomed(hwnd: HWND) -> bool {
