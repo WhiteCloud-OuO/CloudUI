@@ -19,7 +19,7 @@ use windows::core::{
     BOOL, Error, GUID, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement,
 };
 
-use super::{byte_to_utf16, caret_rect, edit, set_selection, snapshot};
+use super::{byte_to_utf16, caret_rect, edit, set_selection, snapshot, utf16_to_byte};
 
 struct StoreState {
     sink: Option<ITextStoreACPSink>,
@@ -416,14 +416,24 @@ impl ITextStoreACP_Impl for TextStore_Impl {
     fn GetTextExt(
         &self,
         _vcview: u32,
-        _acpstart: i32,
-        _acpend: i32,
+        acpstart: i32,
+        acpend: i32,
         prc: *mut RECT,
         pfclipped: *mut BOOL,
     ) -> Result<()> {
+        // 输入法按**范围起点**定位候选窗：组合区间用起点（组合开始处），
+        // 光标选区退化成当前光标。
+        let rect = if acpstart >= 0 {
+            let text = snapshot().text;
+            let byte = utf16_to_byte(&text, acpstart as usize);
+            crate::text_tsf::rect_at_screen(byte).unwrap_or_else(caret_rect)
+        } else {
+            caret_rect()
+        };
+        crate::text_tsf::debug_log(|| format!("store.GetTextExt {acpstart}..{acpend} → {rect:?}"));
         unsafe {
             if !prc.is_null() {
-                *prc = caret_rect();
+                *prc = rect;
             }
             if !pfclipped.is_null() {
                 *pfclipped = BOOL(0);

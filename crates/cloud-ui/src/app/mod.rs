@@ -1475,6 +1475,12 @@ impl AppWindow {
         unsafe {
             let _ = ClientToScreen(hwnd, &mut screen);
         }
+        let mut client_origin = POINT { x: 0, y: 0 };
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut client_origin);
+        }
+        #[cfg(feature = "self-drawn-text")]
+        crate::text_tsf::set_transform(scale, margin, (client_origin.x, client_origin.y));
         let screen_rect = RECT {
             left: screen.x,
             top: screen.y,

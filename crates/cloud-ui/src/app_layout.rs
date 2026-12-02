@@ -1292,6 +1292,16 @@ impl AppLayout {
                 )
             });
             crate::text_tsf::sync(name, editor.text(), cursor.anchor, cursor.caret);
+            drop(editor);
+            // 输入法按组合区间起点定位候选窗；这里提供任意位置的光标矩形。
+            let geometry = state.geometry.clone();
+            crate::text_tsf::set_rect_provider(Some(Box::new(move |byte| {
+                let layout = geometry.layout.borrow();
+                let layout = layout.as_ref()?;
+                let rect = layout.caret_rect_at(byte)?;
+                let content = geometry.content.get();
+                Some((content.x + rect.x, content.y + rect.y, rect.height))
+            })));
             return;
         }
         for panel in self.state.panels.values() {

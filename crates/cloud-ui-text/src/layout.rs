@@ -191,6 +191,29 @@ pub fn layout(
 }
 
 impl TextLayout {
+    /// 显示文本里任意位置（byte）的插入光标矩形；越界时夹到首 / 尾。
+    pub fn caret_rect_at(&self, pos: usize) -> Option<LayoutRect> {
+        let end = self.lines.last()?.end;
+        let pos = pos.min(end);
+        let index = self
+            .lines
+            .iter()
+            .rposition(|line| line.start <= pos)
+            .unwrap_or(0);
+        let line = self.lines[index];
+        let x = self.stops[index]
+            .iter()
+            .rev()
+            .find(|stop| stop.pos <= pos)
+            .map_or(0.0, |stop| stop.x);
+        Some(LayoutRect {
+            x,
+            y: line.y,
+            width: 1.0,
+            height: self.caret.height,
+        })
+    }
+
     /// 把内容坐标 `(x, y)` 换成编辑器光标；超出编辑框时夹到首 / 尾。
     pub fn hit_test(&self, editor: &Editor, x: f32, y: f32) -> Cursor {
         let line_height = self.caret.height.max(1.0);
@@ -272,6 +295,19 @@ mod tests {
             }
         );
         assert_eq!(layout.content_height, 20.0);
+    }
+
+    #[test]
+    fn caret_rect_at_maps_any_offset_to_its_line() {
+        let editor = Editor::new("abcdef");
+        let layout = layout(&editor, style(35.0, true), measure);
+        // 第一行 0..3、第二行 3..6，每 10 点一个字符。
+        let start = layout.caret_rect_at(0).expect("line 0");
+        assert_eq!((start.x, start.y), (0.0, 0.0));
+        let middle = layout.caret_rect_at(4).expect("line 1");
+        assert_eq!((middle.x, middle.y), (10.0, 20.0));
+        let end = layout.caret_rect_at(99).expect("clamped to end");
+        assert_eq!((end.x, end.y), (30.0, 20.0));
     }
 
     #[test]

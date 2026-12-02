@@ -46,6 +46,18 @@ struct Mirror {
     pending: bool,
 }
 
+/// 窗口内容坐标（逻辑点）→ 屏幕像素的换算参数。
+#[derive(Clone, Copy)]
+struct Transform {
+    scale: f32,
+    margin: i32,
+    origin_x: i32,
+    origin_y: i32,
+}
+
+/// 按显示文本 byte 偏移取光标矩形（内容坐标，逻辑点）：`(x, y, 行高)`。
+pub(crate) type RectProvider = Box<dyn Fn(usize) -> Option<(f32, f32, f32)>>;
+
 thread_local! {
     static MIRROR: RefCell<Mirror> = const { RefCell::new(Mirror {
         name: None,
@@ -57,6 +69,14 @@ thread_local! {
     static EVENTS: RefCell<Vec<StoreEvent>> = const { RefCell::new(Vec::new()) };
     /// 自绘光标的屏幕矩形；`GetTextExt` 直接返回它。
     static CARET: Cell<RECT> = const { Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }) };
+    /// 焦点编辑框的「任意位置 → 光标矩形」查询。
+    static RECT_AT: RefCell<Option<RectProvider>> = const { RefCell::new(None) };
+    static TRANSFORM: Cell<Transform> = const { Cell::new(Transform {
+        scale: 1.0,
+        margin: 0,
+        origin_x: 0,
+        origin_y: 0,
+    }) };
 }
 
 /// 由窗口层在定位 IME 时写入屏幕坐标的光标矩形。
@@ -67,6 +87,39 @@ pub(crate) fn set_caret_rect(rect: RECT) {
 /// `GetTextExt` 读取的光标矩形。
 pub(crate) fn caret_rect() -> RECT {
     CARET.with(Cell::get)
+}
+
+/// 焦点编辑框提供的「任意 byte 位置 → 光标矩形」查询；窗口层每帧更新。
+pub(crate) fn set_rect_provider(provider: Option<RectProvider>) {
+    RECT_AT.with(|slot| *slot.borrow_mut() = provider);
+}
+
+/// 窗口层每帧更新内容坐标到屏幕像素的换算。
+pub(crate) fn set_transform(scale: f32, margin: i32, origin: (i32, i32)) {
+    TRANSFORM.with(|transform| {
+        transform.set(Transform {
+            scale,
+            margin,
+            origin_x: origin.0,
+            origin_y: origin.1,
+        })
+    });
+}
+
+/// 任意文本位置（byte）的光标屏幕矩形；输入法用它给候选窗定位（组合起点）。
+pub(crate) fn rect_at_screen(byte: usize) -> Option<RECT> {
+    let (x, y, height) = RECT_AT.with(|slot| slot.borrow().as_ref().and_then(|f| f(byte)))?;
+    let transform = TRANSFORM.with(Cell::get);
+    let left = transform.origin_x + transform.margin + (x * transform.scale).round() as i32;
+    let top =
+        transform.origin_y + transform.margin + ((y + height) * transform.scale).round() as i32;
+    let caret_height = (height * transform.scale).round().max(1.0) as i32;
+    Some(RECT {
+        left,
+        top,
+        right: left + 1,
+        bottom: top + caret_height,
+    })
 }
 
 /// 每帧同步焦点编辑框的文本与选区；返回是否写入了镜像。
@@ -100,6 +153,7 @@ pub(crate) fn clear_focus() {
         mirror.name = None;
         mirror.pending = false;
     });
+    RECT_AT.with(|slot| *slot.borrow_mut() = None);
 }
 
 /// 取出输入法对文本存储做过的修改。
