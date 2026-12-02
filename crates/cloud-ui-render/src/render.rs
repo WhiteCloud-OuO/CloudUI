@@ -57,6 +57,10 @@ impl Render {
         self.canvas.blend_pixmap(x, y, layer);
     }
 
+    pub(crate) fn blend_pixmap_at_opacity(&mut self, x: i32, y: i32, layer: &Pixmap, opacity: u8) {
+        self.canvas.blend_pixmap_opacity(x, y, layer, opacity);
+    }
+
     /// 设备像素对齐矩形（窗口图标用）：不 anti-alias。
     pub(crate) fn fill_rect_crisp(
         &mut self,

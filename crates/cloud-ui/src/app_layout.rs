@@ -59,6 +59,8 @@ const DOCK_MIN_TRAVEL: f32 = 24.0;
 
 /// 面板几何变化（停靠 / 展开 / 收缩）的动画时长。
 const PANEL_ANIMATION: Duration = Duration::from_millis(160);
+/// 展开完成后内容淡入的时长。
+const PANEL_CONTENT_FADE: Duration = Duration::from_millis(140);
 
 /// 子页面来源：磁盘目录（相对布局文件）或内嵌文本表（demo / 测试）。
 #[derive(Clone)]
@@ -245,6 +247,8 @@ struct PanelAnimation {
     duration: Duration,
     /// 收缩动画期间仍按展开状态画，结束后再切胶囊。
     keep_expanded_visual: bool,
+    /// 动画结束后是否让内容淡入（只用于从胶囊展开）。
+    fade_content: bool,
 }
 
 struct ActivePanelState {
@@ -264,6 +268,8 @@ struct ActivePanelState {
     scroll: ScrollablePageState,
     /// 展开动画期间先只画面板框，动画结束后再构建子页面内容。
     content_ready: bool,
+    /// 内容淡入的起始时间；展开动画结束后才设置。
+    fade_started: Option<Instant>,
     /// 收缩动画开始时保存的滚动偏移；动画结束后恢复，避免小视口把偏移夹成 0。
     scroll_restore: Option<f32>,
     press: Option<PanelPress>,
@@ -319,6 +325,20 @@ impl ActivePanelState {
         }
         self.collapsed
     }
+
+    /// 内容区整体不透明度；展开动画结束后从 0 淡入到 1。
+    fn content_opacity(&self, now: Instant) -> f32 {
+        let Some(started) = self.fade_started else {
+            return 1.0;
+        };
+        let elapsed = now.duration_since(started).as_secs_f32();
+        let total = PANEL_CONTENT_FADE.as_secs_f32().max(0.0001);
+        if elapsed >= total {
+            return 1.0;
+        }
+        let t = (elapsed / total).clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(2)
+    }
 }
 
 fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
@@ -332,7 +352,12 @@ fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
 }
 
 /// 逻辑 `rect` 已更新为目标，从 `from` 平滑过渡到它。
-fn start_panel_animation(panel: &mut ActivePanelState, from: Rect, keep_expanded_visual: bool) {
+fn start_panel_animation(
+    panel: &mut ActivePanelState,
+    from: Rect,
+    keep_expanded_visual: bool,
+    fade_content: bool,
+) {
     if panel.rect == from && !keep_expanded_visual {
         panel.animation = None;
         return;
@@ -343,6 +368,7 @@ fn start_panel_animation(panel: &mut ActivePanelState, from: Rect, keep_expanded
         started: Instant::now(),
         duration: PANEL_ANIMATION,
         keep_expanded_visual,
+        fade_content,
     });
 }
 
@@ -1056,6 +1082,7 @@ impl AppLayout {
             layout: Box::new(sub),
             scroll: ScrollablePageState::default(),
             content_ready: !spec.collapsed,
+            fade_started: None,
             scroll_restore: None,
             press: None,
             drag: None,
@@ -1116,10 +1143,11 @@ impl AppLayout {
 
     /// 本布局或任意子页面里是否还有面板动画在跑。
     fn has_panel_animation(&self) -> bool {
-        self.state
-            .panels
-            .values()
-            .any(|panel| panel.animation.is_some() || panel.layout.has_panel_animation())
+        self.state.panels.values().any(|panel| {
+            panel.animation.is_some()
+                || panel.fade_started.is_some()
+                || panel.layout.has_panel_animation()
+        })
     }
 
     /// 每帧在 `Application::update` 里、处理事件前调用：推进下拉框 / 日历的弹出窗状态。
@@ -1135,7 +1163,7 @@ impl AppLayout {
         }
         let mut kept = Vec::new();
         for panel in self.state.panels.values() {
-            if panel.collapsed || !panel.content_ready {
+            if panel.collapsed || !panel.content_ready || panel.fade_started.is_some() {
                 panel.layout.collect_all_text_hosts(&mut kept);
             }
         }
@@ -1170,8 +1198,19 @@ impl AppLayout {
             if let Some(animation) = &panel.animation {
                 if now.duration_since(animation.started) >= animation.duration {
                     shrink_finished = animation.keep_expanded_visual;
+                    let fade_content = animation.fade_content;
                     panel.animation = None;
                     panel.content_ready = !panel.collapsed;
+                    if fade_content && !panel.collapsed {
+                        panel.fade_started = Some(now);
+                    }
+                } else {
+                    animating = true;
+                }
+            }
+            if let Some(started) = panel.fade_started {
+                if now.duration_since(started) >= PANEL_CONTENT_FADE {
+                    panel.fade_started = None;
                 } else {
                     animating = true;
                 }
@@ -1310,6 +1349,7 @@ impl AppLayout {
             return false;
         }
         panel.animation = None;
+        panel.fade_started = None;
         panel.content_ready = true;
         let mut rect = panel.rect;
         let mut changed = true;
@@ -1456,6 +1496,7 @@ impl AppLayout {
         panel.drag = None;
         panel.resize = None;
         panel.animation = None;
+        panel.fade_started = None;
         panel.content_ready = true;
         if panel.collapsed {
             panel.press = Some(PanelPress {
@@ -1595,7 +1636,7 @@ impl AppLayout {
                     let old = panel.rect;
                     panel.rect = clamp_panel_rect(docked, PanelLimits::of(panel, host));
                     panel.expanded_size = (panel.rect.width, panel.rect.height);
-                    start_panel_animation(panel, old, false);
+                    start_panel_animation(panel, old, false, false);
                 }
                 changed.push((name.clone(), panel.rect, panel.collapsed));
             }
@@ -1629,6 +1670,7 @@ impl AppLayout {
             return;
         }
         let old_rect = panel.rect;
+        panel.fade_started = None;
         if collapsed {
             panel.expanded_size = (panel.rect.width, panel.rect.height);
             panel.rect = Rect::new(
@@ -1657,7 +1699,7 @@ impl AppLayout {
                 // 展开动画只画外框，动画结束再构建子页面内容。
                 panel.content_ready = false;
             }
-            start_panel_animation(panel, old_rect, collapsed);
+            start_panel_animation(panel, old_rect, collapsed, !collapsed);
         } else {
             panel.animation = None;
             panel.scroll_restore = None;
@@ -1700,6 +1742,7 @@ impl AppLayout {
             return false;
         };
         panel.animation = None;
+        panel.fade_started = None;
         panel.content_ready = !panel.collapsed;
         if panel.collapsed {
             panel.expanded_size = (rect.2.max(1.0), rect.3.max(1.0));
@@ -1754,6 +1797,7 @@ impl AppLayout {
         panel.drag = None;
         panel.resize = None;
         panel.animation = None;
+        panel.fade_started = None;
         panel.content_ready = !panel.collapsed;
         if !visible && self.state.focused_panel.as_deref() == Some(name.as_str()) {
             self.state.focused_panel = None;
@@ -1853,6 +1897,7 @@ impl AppLayout {
                 panel.collapsed = saved.collapsed;
                 panel.visible = saved.visible;
                 panel.content_ready = !saved.collapsed;
+                panel.fade_started = None;
                 panel.rect = if saved.collapsed {
                     clamp_position(
                         Rect::new(saved.x, saved.y, COLLAPSED_WIDTH, COLLAPSED_HEIGHT),
@@ -2100,17 +2145,26 @@ impl AppLayout {
             let scroll = panel.scroll.clone();
             let scroll_offset = scroll.offset.get();
             let content_ready = panel.content_ready;
+            let opacity = panel.content_opacity(now);
             let layout = &mut panel.layout;
-            view.active_panel(name.clone(), style, rect, collapsed, scroll, |content| {
-                if !content_ready {
-                    return;
-                }
-                let child_origin = (
-                    origin.0 + rect.x,
-                    origin.1 + rect.y + HEADER_HEIGHT - scroll_offset,
-                );
-                layout.build_page(content, theme, data, custom, child_origin);
-            });
+            view.active_panel(
+                name.clone(),
+                style,
+                rect,
+                collapsed,
+                scroll,
+                opacity,
+                |content| {
+                    if !content_ready {
+                        return;
+                    }
+                    let child_origin = (
+                        origin.0 + rect.x,
+                        origin.1 + rect.y + HEADER_HEIGHT - scroll_offset,
+                    );
+                    layout.build_page(content, theme, data, custom, child_origin);
+                },
+            );
         }
         view.set_overlay_origin(previous);
     }
@@ -5139,12 +5193,29 @@ mod tests {
         let end = animation.started + animation.duration + Duration::from_millis(1);
         layout.finish_panel_animations(end);
         assert!(layout.state.panels["settings"].content_ready);
+        assert!(
+            layout.state.panels["settings"].fade_started.is_some(),
+            "展开完成后内容开始淡入"
+        );
+        assert_eq!(
+            panel_view(&mut layout, &serde_json::json!({}))
+                .text_edits()
+                .len(),
+            0,
+            "淡入期间文本宿主仍隐藏"
+        );
+
+        let fade = layout.state.panels["settings"]
+            .fade_started
+            .expect("淡入起点");
+        layout.finish_panel_animations(fade + PANEL_CONTENT_FADE + Duration::from_millis(1));
+        assert!(layout.state.panels["settings"].fade_started.is_none());
         assert_eq!(
             panel_view(&mut layout, &serde_json::json!({}))
                 .text_edits()
                 .len(),
             1,
-            "展开完成后填充内容"
+            "淡入完成后文本宿主出现"
         );
     }
 

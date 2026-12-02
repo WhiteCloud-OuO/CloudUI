@@ -784,6 +784,8 @@ pub struct SelfDrawingPanel {
     pub width: f32,
     pub height: f32,
     pub clip: bool,
+    /// 合成离屏画布时的整体不透明度；`255` = 完全不透明。
+    pub opacity: u8,
     pub draw: Vec<Element>,
     pub children: Vec<Element>,
     /// 面板局部命中区域；展开到 `Document.regions` 时按面板原点偏移。
@@ -1990,6 +1992,7 @@ mod tests {
                 width: 100.0,
                 height: 50.0,
                 clip: true,
+                opacity: 255,
                 draw: Vec::new(),
                 regions: Vec::new(),
                 children: vec![Element::TextEdit(sample_text_edit())],

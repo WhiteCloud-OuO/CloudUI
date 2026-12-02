@@ -56,6 +56,7 @@ impl View {
     /// 画一个 ActivePanel；`content` 只在展开状态调用。
     ///
     /// 调用方负责把返回的节点放到覆盖层里；这里按 `rect` 设置绝对位置 / 尺寸。
+    #[allow(clippy::too_many_arguments)]
     pub fn active_panel(
         &mut self,
         name: impl Into<String>,
@@ -63,6 +64,7 @@ impl View {
         rect: Rect,
         collapsed: bool,
         scroll: ScrollablePageState,
+        content_opacity: f32,
         content: impl FnOnce(&mut Self),
     ) -> NodeId {
         let name = name.into();
@@ -135,9 +137,13 @@ impl View {
                 ui.set_width_percent(header, 1.0);
                 ui.set_height(header, HEADER_HEIGHT);
 
-                let content = ui.clip_container(Some(panel), move |ui| {
-                    ui.scrollable_page(content_name, scroll_style, scroll, |ui| content(ui));
-                });
+                let content = ui.clip_container(
+                    Some(panel),
+                    (content_opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    move |ui| {
+                        ui.scrollable_page(content_name, scroll_style, scroll, |ui| content(ui));
+                    },
+                );
                 ui.set_width_percent(content, 1.0);
                 ui.set_height(content, content_height);
 

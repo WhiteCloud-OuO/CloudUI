@@ -962,6 +962,8 @@ enum Widget {
     Clip {
         /// 内容所属的 ActivePanel 序号；`None` 是普通裁剪容器。
         panel: Option<usize>,
+        /// 合成整层内容时的不透明度；`255` = 完全不透明。
+        opacity: u8,
     },
     /// 只登记一块命中区域、不绘制；用于挡住下层控件的面板表面。
     HitSurface {
@@ -1010,6 +1012,9 @@ struct Target<'a> {
 
     /// 当前子树所在的面板序号；`None` 表示普通页面内容。
     panel: Option<usize>,
+
+    /// 当前子树处于淡入层：文本宿主先不发射，等淡入结束再出现。
+    suppress_text_hosts: bool,
 }
 
 impl View {
@@ -1138,13 +1143,14 @@ impl View {
 
     /// 无滚动的裁剪容器：子内容超出自身矩形时裁掉，不画滚动条、不响应滚轮。
     pub fn clipped_container(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
-        self.clip_container(None, add)
+        self.clip_container(None, 255, add)
     }
 
-    /// 裁剪容器；`panel` 标出内容属于第几个浮层，供文本宿主避让使用。
+    /// 裁剪容器；`panel` 标出内容属于第几个浮层，`opacity` 控制整层内容的淡入。
     pub(crate) fn clip_container(
         &mut self,
         panel: Option<usize>,
+        opacity: u8,
         add: impl FnOnce(&mut Self),
     ) -> NodeId {
         self.container(
@@ -1157,7 +1163,7 @@ impl View {
                 gap: 0.0,
             },
             Edges::default(),
-            Widget::Clip { panel },
+            Widget::Clip { panel, opacity },
             add,
         )
     }
@@ -1721,6 +1727,7 @@ impl View {
                 drawn: (0.0, 0.0),
                 clip: None,
                 panel: None,
+                suppress_text_hosts: false,
             };
             self.emit(
                 0,
@@ -1829,6 +1836,7 @@ impl View {
                         drawn: (drawn.0 + local.x + client.x, drawn.1 + local.y + client.y),
                         clip: client_clip,
                         panel: target.panel,
+                        suppress_text_hosts: target.suppress_text_hosts,
                     };
                     for child in &self.tree.nodes[id].children {
                         self.emit(
@@ -2042,12 +2050,12 @@ impl View {
                 }
             }
             Some(Widget::TextEdit { name, text, style }) => {
-                if !self.text_host_occluded(target.panel, rect) {
+                if !target.suppress_text_hosts && !self.text_host_occluded(target.panel, rect) {
                     text_edit::build(target.elements, local, name, text, style);
                 }
             }
             Some(Widget::TextBox { name, text, style }) => {
-                if !self.text_host_occluded(target.panel, rect) {
+                if !target.suppress_text_hosts && !self.text_host_occluded(target.panel, rect) {
                     text_edit::build_box(target.elements, local, name, text, style);
                 }
             }
@@ -2080,7 +2088,7 @@ impl View {
                     clip,
                 );
             }
-            Some(Widget::Clip { panel }) => {
+            Some(Widget::Clip { panel, opacity }) => {
                 let content_clip =
                     intersect_rect(clip, Rect::new(rect.x, rect.y, rect.width, rect.height));
                 // 完全落在裁剪区外时不能退化成“不裁剪”，否则子元素会整片漏出来。
@@ -2095,6 +2103,7 @@ impl View {
                     width: rect.width,
                     height: rect.height,
                     clip: true,
+                    opacity: *opacity,
                     draw: Vec::new(),
                     children: Vec::new(),
                     regions: Vec::new(),
@@ -2106,6 +2115,7 @@ impl View {
                         drawn: (drawn.0 + local.x, drawn.1 + local.y),
                         clip: Some(content_clip),
                         panel: panel_index,
+                        suppress_text_hosts: target.suppress_text_hosts || *opacity < 255,
                     };
                     for child in &self.tree.nodes[id].children {
                         self.emit(
@@ -2405,6 +2415,7 @@ fn add_self_drawing_panel<F>(
         width: rect.width,
         height: rect.height,
         clip: true,
+        opacity: 255,
         draw: Vec::new(),
         children,
         regions: Vec::new(),
@@ -5846,6 +5857,7 @@ mod tests {
             Rect::new(20.0, 30.0, 200.0, 100.0),
             true,
             ScrollablePageState::default(),
+            1.0,
             |_| {},
         );
         let document = view.build(measure);
@@ -5883,6 +5895,7 @@ mod tests {
             Rect::new(20.0, 30.0, 200.0, 100.0),
             false,
             ScrollablePageState::default(),
+            1.0,
             |ui| {
                 ui.label("内容", LabelStyle::default());
             },
@@ -5933,6 +5946,7 @@ mod tests {
             Rect::new(0.0, 0.0, 300.0, 200.0),
             false,
             ScrollablePageState::default(),
+            1.0,
             |ui| {
                 ui.text_edit("panel-input", "in", TextEditStyle::default());
             },
@@ -5959,6 +5973,7 @@ mod tests {
             Rect::new(0.0, 200.0, 300.0, 100.0),
             false,
             ScrollablePageState::default(),
+            1.0,
             |_| {},
         );
         let document = view.build(measure);
@@ -5978,6 +5993,7 @@ mod tests {
             Rect::new(0.0, 0.0, 200.0, 120.0),
             false,
             ScrollablePageState::default(),
+            1.0,
             |ui| {
                 ui.text_edit("lower-input", "a", TextEditStyle::default());
             },
@@ -5988,6 +6004,7 @@ mod tests {
             Rect::new(0.0, 60.0, 200.0, 120.0),
             false,
             ScrollablePageState::default(),
+            1.0,
             |ui| {
                 ui.text_edit("upper-input", "b", TextEditStyle::default());
             },

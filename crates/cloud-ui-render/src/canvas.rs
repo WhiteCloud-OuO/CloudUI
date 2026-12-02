@@ -254,6 +254,36 @@ impl Canvas {
         }
     }
 
+    pub(crate) fn blend_pixmap_opacity(&mut self, x: i32, y: i32, other: &Pixmap, opacity: u8) {
+        if opacity == 255 {
+            self.blend_pixmap(x, y, other);
+            return;
+        }
+        if opacity == 0 {
+            return;
+        }
+        let width = other.width();
+        let scale = opacity as u32;
+        for (i, pixel) in other.pixels().iter().enumerate() {
+            let alpha = (pixel.alpha() as u32 * scale / 255) as u8;
+            if alpha == 0 {
+                continue;
+            }
+            let scaled = PremultipliedColorU8::from_rgba(
+                (pixel.red() as u32 * scale / 255) as u8,
+                (pixel.green() as u32 * scale / 255) as u8,
+                (pixel.blue() as u32 * scale / 255) as u8,
+                alpha,
+            );
+            let Some(scaled) = scaled else {
+                continue;
+            };
+            let px = x + (i as u32 % width) as i32;
+            let py = y + (i as u32 / width) as i32;
+            self.blend_pixel(px, py, scaled);
+        }
+    }
+
     /// 8 位覆盖率遮罩（普通字形）按颜色叠上来。
     ///
     /// 字形合成是文字那条路的热点：先按覆盖率把颜色**预乘成一张 256 项的表**（每像素少 4 次乘法），
@@ -423,6 +453,19 @@ mod tests {
         let px = canvas.into_pixmap().pixel(0, 0).unwrap();
         assert_eq!(px.alpha(), 255);
         assert!((px.red() as i32 - 127).abs() <= 1, "got {}", px.red());
+    }
+
+    #[test]
+    fn opacity_blend_fades_a_layer() {
+        let mut base = Canvas::new(1, 1).unwrap();
+        base.fill_rect(0.0, 0.0, 1.0, 1.0, Color::rgb(255, 255, 255));
+        let mut layer = Canvas::new(1, 1).unwrap();
+        layer.fill_rect(0.0, 0.0, 1.0, 1.0, Color::rgb(255, 0, 0));
+        base.blend_pixmap_opacity(0, 0, &layer.into_pixmap(), 128);
+        let px = base.into_pixmap().pixel(0, 0).unwrap();
+        assert_eq!(px.alpha(), 255);
+        assert_eq!(px.red(), 255);
+        assert!((px.green() as i32 - 127).abs() <= 1, "got {}", px.green());
     }
 
     #[test]

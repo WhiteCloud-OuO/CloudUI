@@ -361,6 +361,7 @@ impl Renderer {
             width: content_width / scale,
             height: content_height / scale,
             clip: true,
+            opacity: 255,
             draw: recorder.into_elements(),
             children: Vec::new(),
             regions: Vec::new(),
@@ -1297,10 +1298,11 @@ fn draw_element(
                     for child in &panel.children {
                         let _ = draw_element(&mut layer, child, &local, 0.0, (0.0, 0.0));
                     }
-                    render.blend_pixmap_at(
+                    render.blend_pixmap_at_opacity(
                         x_at(panel.x).round() as i32,
                         y_at(panel.y).round() as i32,
                         &layer.into_pixmap(),
+                        panel.opacity,
                     );
                 }
             } else {
@@ -2728,6 +2730,7 @@ mod tests {
                 width: 10.0,
                 height: 10.0,
                 clip: true,
+                opacity: 255,
                 draw: vec![Element::Rect {
                     x: 0.0,
                     y: 0.0,
