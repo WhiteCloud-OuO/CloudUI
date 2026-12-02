@@ -1560,6 +1560,7 @@ impl AppLayout {
             Some((name.clone(), editor.borrow().cursor().caret))
         };
         self.state.last_text_click = Some((name, now, point));
+        self.state.caret_epoch = Some(now);
     }
 
     #[cfg(feature = "self-drawn-text")]
@@ -1636,6 +1637,7 @@ impl AppLayout {
                 editor
                     .borrow_mut()
                     .set_cursor(cloud_ui_text::Cursor::span(anchor, cursor.caret));
+                self.state.caret_epoch = Some(Instant::now());
             }
             return true;
         }
@@ -1738,6 +1740,9 @@ impl AppLayout {
                 name,
                 text: editor.borrow().text().to_owned(),
             });
+        }
+        if consumed {
+            self.state.caret_epoch = Some(Instant::now());
         }
         consumed
     }

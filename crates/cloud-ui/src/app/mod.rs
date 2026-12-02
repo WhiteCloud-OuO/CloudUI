@@ -1353,10 +1353,14 @@ impl AppWindow {
             ptCurrentPos: point,
             rcArea: RECT::default(),
         };
+        let mut screen = point;
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut screen);
+        }
         let candidate = CANDIDATEFORM {
             dwIndex: 0,
             dwStyle: CFS_CANDIDATEPOS,
-            ptCurrentPos: point,
+            ptCurrentPos: screen,
             rcArea: RECT::default(),
         };
         unsafe {
