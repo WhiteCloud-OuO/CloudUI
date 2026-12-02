@@ -5908,14 +5908,6 @@ mod tests {
                 .any(|element| matches!(element, Element::Path { .. })),
             "边框应是一条圆角环"
         );
-        assert!(
-            document.elements.iter().any(|element| matches!(
-                element,
-                Element::SelfDrawingPanel(panel)
-                    if panel.x < 20.0 && panel.y < 30.0 && !panel.children.is_empty()
-            )),
-            "面板应有一层外扩阴影"
-        );
     }
 
     fn edit_names(document: &Document) -> Vec<String> {

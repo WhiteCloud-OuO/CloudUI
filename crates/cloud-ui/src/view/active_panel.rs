@@ -26,10 +26,6 @@ pub const RESIZE_BORDER: f32 = 6.0;
 pub const RESIZE_CORNER: f32 = 10.0;
 /// 拖动阈值：小于它按点击处理。
 pub const DRAG_THRESHOLD: f32 = 3.0;
-/// 浮层阴影：外扩留白、向下偏移与叠加层数。
-const SHADOW_MARGIN: f32 = 12.0;
-const SHADOW_OFFSET: f32 = 3.0;
-const SHADOW_LAYERS: usize = 5;
 
 /// ActivePanel 的外观参数。
 #[derive(Debug, Clone)]
@@ -62,24 +58,6 @@ impl ActivePanelStyle {
 }
 
 impl View {
-    /// 面板阴影：先画在面板下面，比面板外扩一圈。
-    fn add_panel_shadow(&mut self, name: &str, rect: Rect, radius: f32) {
-        let width = rect.width;
-        let height = rect.height;
-        let shadow = self.self_drawing_panel(
-            format!("{name}/__shadow"),
-            SelfDrawingPanelStyle::default(),
-            move |panel| draw_shadow(panel, width, height, radius),
-        );
-        self.set_width(shadow, width + SHADOW_MARGIN * 2.0);
-        self.set_height(shadow, height + SHADOW_MARGIN * 2.0);
-        self.set_position_absolute(
-            shadow,
-            rect.x - SHADOW_MARGIN,
-            rect.y - SHADOW_MARGIN + SHADOW_OFFSET,
-        );
-    }
-
     /// 画一个 ActivePanel；`content` 只在展开状态调用。
     ///
     /// 调用方负责把返回的节点放到覆盖层里；这里按 `rect` 设置绝对位置 / 尺寸。
@@ -102,7 +80,6 @@ impl View {
         );
         self.push_host_occluder(occluder);
         if collapsed {
-            self.add_panel_shadow(&name, rect, COLLAPSED_RADIUS);
             let draw_name = name.clone();
             let draw_style = style.clone();
             let capsule = self.self_drawing_panel(
@@ -116,7 +93,6 @@ impl View {
             return capsule;
         }
 
-        self.add_panel_shadow(&name, rect, style.radius);
         let surface_name = format!("{name}/__surface");
         let header_name = format!("{name}/__header");
         let border_name = format!("{name}/__border");
@@ -185,24 +161,6 @@ impl View {
         self.set_height(root, rect.height);
         self.set_position_absolute(root, rect.x, rect.y);
         root
-    }
-}
-
-fn draw_shadow(panel: &mut SelfDrawingPanelContext<'_>, width: f32, height: f32, radius: f32) {
-    // 从最大的浅层往内叠，越靠近面板越深；面板自己的不透明背景会盖住中间。
-    for index in 0..SHADOW_LAYERS {
-        let grow = (SHADOW_LAYERS - index) as f32 * 1.6;
-        let alpha = 5 + index as u8 * 5;
-        panel.rect(
-            Rect::new(
-                SHADOW_MARGIN - grow,
-                SHADOW_MARGIN + SHADOW_OFFSET - grow,
-                width + grow * 2.0,
-                height + grow * 2.0,
-            ),
-            radius + grow * 0.6,
-            Color::rgba(0, 0, 0, alpha),
-        );
     }
 }
 
