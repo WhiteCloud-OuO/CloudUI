@@ -1580,7 +1580,7 @@ impl AppLayout {
         let Some((editor, geometry)) = self.text_edit_target(&name) else {
             return;
         };
-        let Some((x, y)) = geometry.content_position(point) else {
+        let Some((x, y)) = geometry.clamped_content_position(point) else {
             return;
         };
         let Some(cursor) = geometry
@@ -1682,7 +1682,7 @@ impl AppLayout {
         {
             let window = (*x + offset.0, *y + offset.1);
             if let Some((editor, geometry)) = self.text_edit_target(&name)
-                && let Some(content) = geometry.content_position(window)
+                && let Some(content) = geometry.clamped_content_position(window)
                 && let Some(cursor) = geometry
                     .layout
                     .borrow()

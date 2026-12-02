@@ -39,6 +39,18 @@ impl TextGeometry {
             None
         }
     }
+
+    /// 把点夹进内容区再换算成内容坐标；点击 / 拖选越出内边距时仍然定位到最近的光标位置。
+    pub fn clamped_content_position(&self, point: (f32, f32)) -> Option<(f32, f32)> {
+        let rect = self.content.get();
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return None;
+        }
+        Some((
+            point.0.clamp(rect.x, rect.x + rect.width) - rect.x,
+            point.1.clamp(rect.y, rect.y + rect.height) - rect.y,
+        ))
+    }
 }
 
 /// 文本编辑框的绘制参数（点）。
