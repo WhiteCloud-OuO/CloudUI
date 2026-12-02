@@ -262,6 +262,8 @@ struct ActivePanelState {
     max_height: Option<f32>,
     layout: Box<AppLayout>,
     scroll: ScrollablePageState,
+    /// 展开动画期间先只画面板框，动画结束后再构建子页面内容。
+    content_ready: bool,
     /// 收缩动画开始时保存的滚动偏移；动画结束后恢复，避免小视口把偏移夹成 0。
     scroll_restore: Option<f32>,
     press: Option<PanelPress>,
@@ -1053,6 +1055,7 @@ impl AppLayout {
             max_height: spec.max_height,
             layout: Box::new(sub),
             scroll: ScrollablePageState::default(),
+            content_ready: !spec.collapsed,
             scroll_restore: None,
             press: None,
             drag: None,
@@ -1120,29 +1123,14 @@ impl AppLayout {
         }
         let mut kept = Vec::new();
         for panel in self.state.panels.values() {
-            if panel.collapsed {
+            if panel.collapsed || !panel.content_ready {
                 panel.layout.collect_all_text_hosts(&mut kept);
             }
         }
         ctx.keep_text_hosts(kept);
         let now = Instant::now();
-        let mut animating = false;
+        let animating = self.finish_panel_animations(now);
         for panel in self.state.panels.values_mut() {
-            let mut shrink_finished = false;
-            if let Some(animation) = &panel.animation {
-                if now.duration_since(animation.started) >= animation.duration {
-                    shrink_finished = animation.keep_expanded_visual;
-                    panel.animation = None;
-                } else {
-                    animating = true;
-                }
-            }
-            if shrink_finished
-                && panel.collapsed
-                && let Some(offset) = panel.scroll_restore.take()
-            {
-                panel.scroll.offset.set(offset);
-            }
             let host = if panel.collapsed {
                 (1.0, 1.0)
             } else {
@@ -1160,6 +1148,30 @@ impl AppLayout {
         if animating {
             ctx.request_redraw();
         }
+    }
+
+    /// 推进面板动画，返回是否仍有动画在跑。
+    fn finish_panel_animations(&mut self, now: Instant) -> bool {
+        let mut animating = false;
+        for panel in self.state.panels.values_mut() {
+            let mut shrink_finished = false;
+            if let Some(animation) = &panel.animation {
+                if now.duration_since(animation.started) >= animation.duration {
+                    shrink_finished = animation.keep_expanded_visual;
+                    panel.animation = None;
+                    panel.content_ready = !panel.collapsed;
+                } else {
+                    animating = true;
+                }
+            }
+            if shrink_finished
+                && panel.collapsed
+                && let Some(offset) = panel.scroll_restore.take()
+            {
+                panel.scroll.offset.set(offset);
+            }
+        }
+        animating
     }
 
     /// 把这一帧的应用事件转给布局里的复合控件，并收集界面事件。
@@ -1286,6 +1298,7 @@ impl AppLayout {
             return false;
         }
         panel.animation = None;
+        panel.content_ready = true;
         let mut rect = panel.rect;
         let mut changed = true;
         if resize {
@@ -1431,6 +1444,7 @@ impl AppLayout {
         panel.drag = None;
         panel.resize = None;
         panel.animation = None;
+        panel.content_ready = true;
         if panel.collapsed {
             panel.press = Some(PanelPress {
                 start: (x, y),
@@ -1628,11 +1642,14 @@ impl AppLayout {
                 panel.scroll_restore = Some(panel.scroll.offset.get());
             } else {
                 panel.scroll_restore = None;
+                // 展开动画只画外框，动画结束再构建子页面内容。
+                panel.content_ready = false;
             }
             start_panel_animation(panel, old_rect, collapsed);
         } else {
             panel.animation = None;
             panel.scroll_restore = None;
+            panel.content_ready = !collapsed;
         }
         let rect = panel.rect;
         let collapsed = panel.collapsed;
@@ -1671,6 +1688,7 @@ impl AppLayout {
             return false;
         };
         panel.animation = None;
+        panel.content_ready = !panel.collapsed;
         if panel.collapsed {
             panel.expanded_size = (rect.2.max(1.0), rect.3.max(1.0));
             panel.rect = clamp_position(
@@ -1724,6 +1742,7 @@ impl AppLayout {
         panel.drag = None;
         panel.resize = None;
         panel.animation = None;
+        panel.content_ready = !panel.collapsed;
         if !visible && self.state.focused_panel.as_deref() == Some(name.as_str()) {
             self.state.focused_panel = None;
         }
@@ -1821,6 +1840,7 @@ impl AppLayout {
                 panel.expanded_size = (saved.width.max(1.0), saved.height.max(1.0));
                 panel.collapsed = saved.collapsed;
                 panel.visible = saved.visible;
+                panel.content_ready = !saved.collapsed;
                 panel.rect = if saved.collapsed {
                     clamp_position(
                         Rect::new(saved.x, saved.y, COLLAPSED_WIDTH, COLLAPSED_HEIGHT),
@@ -2067,8 +2087,12 @@ impl AppLayout {
             let collapsed = panel.visual_collapsed(now);
             let scroll = panel.scroll.clone();
             let scroll_offset = scroll.offset.get();
+            let content_ready = panel.content_ready;
             let layout = &mut panel.layout;
             view.active_panel(name.clone(), style, rect, collapsed, scroll, |content| {
+                if !content_ready {
+                    return;
+                }
                 let child_origin = (
                     origin.0 + rect.x,
                     origin.1 + rect.y + HEADER_HEIGHT - scroll_offset,
@@ -5054,6 +5078,60 @@ mod tests {
         assert_eq!(
             layout.active_panel_rect("a"),
             Some((95.0, 0.0, 200.0, 150.0))
+        );
+    }
+
+    #[test]
+    fn expand_animation_shows_the_frame_before_filling_content() {
+        let main = r##"{
+            "page": { "children": [{
+                "type": "active_panel", "name": "settings", "src": "sub.json",
+                "x": 40, "y": 60, "width": 320, "height": 240
+            }] }
+        }"##;
+        let sub = r##"{
+            "page": { "children": [
+                { "type": "text_edit", "name": "input", "text": "x" }
+            ] }
+        }"##;
+        let mut layout =
+            AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("面板布局");
+        layout.host_size = (640.0, 480.0);
+        layout.set_active_panel_collapsed("settings", true);
+        assert_eq!(
+            panel_view(&mut layout, &serde_json::json!({}))
+                .text_edits()
+                .len(),
+            0,
+            "收起状态不构建内容"
+        );
+
+        layout.start_panel_press(72.0, 74.0);
+        layout.finish_panel_press();
+        assert_eq!(layout.active_panel_collapsed("settings"), Some(false));
+        let panel = &layout.state.panels["settings"];
+        assert!(!panel.content_ready, "展开动画期间只画外框");
+        assert_eq!(
+            panel_view(&mut layout, &serde_json::json!({}))
+                .text_edits()
+                .len(),
+            0,
+            "动画期间不填充子页面内容"
+        );
+
+        let animation = layout.state.panels["settings"]
+            .animation
+            .as_ref()
+            .expect("展开动画");
+        let end = animation.started + animation.duration + Duration::from_millis(1);
+        layout.finish_panel_animations(end);
+        assert!(layout.state.panels["settings"].content_ready);
+        assert_eq!(
+            panel_view(&mut layout, &serde_json::json!({}))
+                .text_edits()
+                .len(),
+            1,
+            "展开完成后填充内容"
         );
     }
 

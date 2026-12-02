@@ -26,7 +26,7 @@ cargo run --release -p activepanel
 - 点过面板后方向键移动（Shift 加快），Ctrl + 方向键缩放；
 - 面板按最近一次按下排序，后按下的盖在前面；窗口缩小时位置与尺寸重新夹紧；
 - 面板顺序 / 位置 / 尺寸 / 收缩 / 可见性保存到 `%APPDATA%\CloudUI\activepanel-panels.json`，
-  下次启动自动恢复；停靠 / 展开 / 收缩有 160ms 动画；
+  下次启动自动恢复；停靠 / 展开 / 收缩有 160ms 动画，展开时先长外框再填充内容；
 - 主页面按钮通过 `set_active_panel_collapsed` / `set_active_panel_rect` 操作面板，
   状态标签显示 `LayoutEvent::ActivePanelChanged` / `ActivePanelLayerChanged`
   与子页面列表事件；

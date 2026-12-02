@@ -258,7 +258,8 @@
 - 嵌套面板：子页面里的 `active_panel` 用 `View::local_overlay_layer` 画在父内容区，
   随父内容裁剪 / 滚动；指针事件按“父内容原点 - 滚动偏移”逐层平移；
   `qualified` 避免重复加前缀，嵌套面板的公开 API 仍接受本地名字。
-- 停靠 / 收缩 / 展开走 160ms 视觉插值，逻辑 rect 立即更新；拖动与拖角缩放保持跟手。
+- 停靠 / 收缩 / 展开走 160ms 视觉插值，逻辑 rect 立即更新；展开时 `content_ready=false`，
+  只画外框，动画结束后再构建子页面内容；拖动与拖角缩放保持跟手。
 - `PanelLayoutSnapshot`（order + panels + 递归 subpages）支持 `serde`；
   `panel_snapshot` / `apply_panel_snapshot` 由应用决定落盘位置；层级变化发
   `ActivePanelLayerChanged`。demo 保存到 `%APPDATA%\CloudUI\activepanel-panels.json`。
