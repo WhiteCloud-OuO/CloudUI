@@ -27,7 +27,10 @@ cargo run --release -p activepanel
 - 设置面板标题栏的关闭叉只隐藏面板，主页面“重新显示设置面板”按钮通过
   `set_active_panel_visible` 恢复；
 - 面板按最近一次按下排序，后按下的盖在前面；窗口缩小时位置与尺寸重新夹紧；
+- 面板顺序 / 位置 / 尺寸 / 收缩 / 可见性保存到 `%APPDATA%\CloudUI\activepanel-panels.json`，
+  下次启动自动恢复；停靠 / 展开 / 收缩有 160ms 动画；
 - 主页面按钮通过 `set_active_panel_collapsed` / `set_active_panel_rect` 操作面板，
-  状态标签显示 `LayoutEvent::ActivePanelChanged` / `ActivePanelClosed` 与子页面列表事件；
+  状态标签显示 `LayoutEvent::ActivePanelChanged` / `ActivePanelClosed` / `ActivePanelLayerChanged`
+  与子页面列表事件；
 - 子页面内容超出面板时在面板内滚动；嵌套面板 `advanced` 随设置面板内容一起裁剪 / 滚动；
 - Esc 关闭窗口。

@@ -57,7 +57,10 @@ pub use app::{
     TrayOptions, WindowId, WindowOptions, run_native,
 };
 #[cfg(windows)]
-pub use app_layout::{AppLayout, BindingError, LayoutError, LayoutEvent};
+pub use app_layout::{
+    ActivePanelOptions, AppLayout, BindingError, LayoutError, LayoutEvent, PanelLayoutSnapshot,
+    PanelSnapshot,
+};
 pub use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Insets, Justify, LayoutKind, LayoutResult, Node,
     NodeId, NodeKind, PageTree, Point, Position, Rect, Size, SizeSpec,

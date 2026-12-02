@@ -320,6 +320,7 @@ data 里取；`text` 字段同理。
   点右上角减号收缩，点胶囊右侧加号展开并恢复收缩前的宽高。
 - 点过面板后方向键每次移动 4 点（Shift 16 点），Ctrl + 方向键缩放；键盘作用于最近一次按下的根面板。
 - 面板与胶囊共用圆角边框和阴影。
+- 停靠 / 展开 / 收缩有 160ms 视觉过渡；拖动与拖角缩放跟手，不做延迟动画。
 - 子页面内容超出面板时在面板内滚动（滚轮与滚动条），不撑开面板。
 - 子页面里可以再放 `active_panel`：嵌套面板画在父面板内容区里，跟随父内容裁剪 / 滚动，
   不会提升到窗口顶层；坐标与指针事件都相对父面板内容区。
@@ -339,10 +340,16 @@ layout.set_active_panel_visible("settings", true);
 layout.subpage("settings");                          // Option<&AppLayout>
 layout.add_active_panel(ActivePanelOptions::new("settings", "settings.json"))?;
 layout.remove_active_panel("settings");              // bool
+layout.panel_snapshot();                             // PanelLayoutSnapshot
+layout.apply_panel_snapshot(&snapshot);
 
 LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed }
 LayoutEvent::ActivePanelClosed { name }
+LayoutEvent::ActivePanelLayerChanged { name }
 ```
+
+`PanelLayoutSnapshot` 包含 `order`（绘制顺序）、`panels`（完整名字 → 位置 / 尺寸 / 收缩 / 可见性）
+与 `subpages`（每个面板子页面的递归快照）；可以直接 `serde_json` 落盘，应用自己决定文件位置。
 
 ## 4. 状态归属、生命周期与事件
 

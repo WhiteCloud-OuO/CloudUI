@@ -194,6 +194,7 @@ dependencies = [
  "cloud-ui-core",
  "cloud-ui-render",
  "cloud-ui-types",
+ "serde",
  "serde_json",
  "tracing",
  "windows",

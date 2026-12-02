@@ -15,7 +15,8 @@
 - 标题栏拖动移动、四边 / 四角调大小；
 - 收缩为 64 × 28、半径 12、连续曲率的小胶囊，再展开恢复之前的宽高；
 - 面板与胶囊始终位于当前窗口最顶层，遮挡普通控件；
-- 第二轮：内容滚动、阴影 / 缩放光标、边缘吸附、关闭 / 动态增删 / 标题绑定、嵌套面板。
+- 第二轮：内容滚动、阴影 / 缩放光标、边缘吸附、左右 / 顶部停靠、键盘移动缩放、
+  关闭 / 动态增删 / 标题绑定、嵌套面板、层级持久化与缩放动画。
 
 ## 非目标
 
@@ -256,6 +257,10 @@
 - 嵌套面板：子页面里的 `active_panel` 用 `View::local_overlay_layer` 画在父内容区，
   随父内容裁剪 / 滚动；指针事件按“父内容原点 - 滚动偏移”逐层平移；
   `qualified` 避免重复加前缀，嵌套面板的公开 API 仍接受本地名字。
+- 停靠 / 收缩 / 展开走 160ms 视觉插值，逻辑 rect 立即更新；拖动与拖角缩放保持跟手。
+- `PanelLayoutSnapshot`（order + panels + 递归 subpages）支持 `serde`；
+  `panel_snapshot` / `apply_panel_snapshot` 由应用决定落盘位置；层级变化发
+  `ActivePanelLayerChanged`。demo 保存到 `%APPDATA%\CloudUI\activepanel-panels.json`。
 
 ## 风险 / 延后
 

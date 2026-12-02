@@ -35,8 +35,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use cloud_ui_core::{Edges, GridTrack, NodeId, Rect};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
@@ -52,6 +54,9 @@ const MAX_LAYOUT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 拖动面板到窗口边缘的吸附距离（点）。
 const SNAP_DISTANCE: f32 = 12.0;
+
+/// 面板几何变化（停靠 / 展开 / 收缩）的动画时长。
+const PANEL_ANIMATION: Duration = Duration::from_millis(160);
 
 /// 子页面来源：磁盘目录（相对布局文件）或内嵌文本表（demo / 测试）。
 #[derive(Clone)]
@@ -176,6 +181,9 @@ pub enum LayoutEvent {
 
     /// ActivePanel 被标题栏关闭按钮隐藏。
     ActivePanelClosed { name: String },
+
+    /// ActivePanel 因指针按下而改变了叠放顺序（移到最上层）。
+    ActivePanelLayerChanged { name: String },
 }
 
 /// 跨帧保存的控件状态；窗口句柄、滚动偏移、弹出窗都在这里。
@@ -229,6 +237,16 @@ struct PanelResize {
     edges: ResizeEdges,
 }
 
+/// 视觉过渡：逻辑 rect 立即变成目标，绘制时按时间插值。
+struct PanelAnimation {
+    from: Rect,
+    to: Rect,
+    started: Instant,
+    duration: Duration,
+    /// 收缩动画期间仍按展开状态画，结束后再切胶囊。
+    keep_expanded_visual: bool,
+}
+
 struct ActivePanelState {
     /// 标题模板（可能含 `{{...}}`）；为空表示用 fallback。
     title_template: String,
@@ -245,9 +263,12 @@ struct ActivePanelState {
     max_height: Option<f32>,
     layout: Box<AppLayout>,
     scroll: ScrollablePageState,
+    /// 收缩动画开始时保存的滚动偏移；动画结束后恢复，避免小视口把偏移夹成 0。
+    scroll_restore: Option<f32>,
     press: Option<PanelPress>,
     drag: Option<PanelDrag>,
     resize: Option<PanelResize>,
+    animation: Option<PanelAnimation>,
 }
 
 /// 面板几何约束：最小 / 最大尺寸与当前窗口内容区。
@@ -270,6 +291,58 @@ impl PanelLimits {
             host,
         }
     }
+}
+
+impl ActivePanelState {
+    /// 这一帧绘制用的矩形；动画期间是插值结果。
+    fn visual_rect(&self, now: Instant) -> Rect {
+        let Some(animation) = &self.animation else {
+            return self.rect;
+        };
+        let elapsed = now.duration_since(animation.started).as_secs_f32();
+        let total = animation.duration.as_secs_f32().max(0.0001);
+        if elapsed >= total {
+            return self.rect;
+        }
+        let t = 1.0 - (1.0 - (elapsed / total)).powi(3);
+        lerp_rect(animation.from, animation.to, t)
+    }
+
+    /// 这一帧绘制用的收缩状态；收缩动画期间继续画展开面板。
+    fn visual_collapsed(&self, now: Instant) -> bool {
+        if let Some(animation) = &self.animation
+            && animation.keep_expanded_visual
+            && now.duration_since(animation.started) < animation.duration
+        {
+            return false;
+        }
+        self.collapsed
+    }
+}
+
+fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    Rect::new(
+        lerp(from.x, to.x),
+        lerp(from.y, to.y),
+        lerp(from.width, to.width),
+        lerp(from.height, to.height),
+    )
+}
+
+/// 逻辑 `rect` 已更新为目标，从 `from` 平滑过渡到它。
+fn start_panel_animation(panel: &mut ActivePanelState, from: Rect, keep_expanded_visual: bool) {
+    if panel.rect == from && !keep_expanded_visual {
+        panel.animation = None;
+        return;
+    }
+    panel.animation = Some(PanelAnimation {
+        from,
+        to: panel.rect,
+        started: Instant::now(),
+        duration: PANEL_ANIMATION,
+        keep_expanded_visual,
+    });
 }
 
 /// 文件里的窗口属性。
@@ -470,6 +543,30 @@ impl ActivePanelOptions {
             closable: self.closable,
         }
     }
+}
+
+/// 单个 ActivePanel 的可持久化状态。
+///
+/// `x` / `y` 是当前左上角（收缩状态是胶囊位置）；`width` / `height` 始终是展开状态尺寸。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PanelSnapshot {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub collapsed: bool,
+    pub visible: bool,
+}
+
+/// 一个 `AppLayout` 的面板层级与几何快照，递归包含每个面板的子页面快照。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PanelLayoutSnapshot {
+    /// 绘制顺序（后写的在上层），名字是带前缀的完整名字。
+    pub order: Vec<String>,
+    /// 完整名字 → 面板状态。
+    pub panels: HashMap<String, PanelSnapshot>,
+    /// 完整名字 → 该面板子页面的快照。
+    pub subpages: HashMap<String, PanelLayoutSnapshot>,
 }
 
 /// `list_box` 的一行。
@@ -956,9 +1053,11 @@ impl AppLayout {
             max_height: spec.max_height,
             layout: Box::new(sub),
             scroll: ScrollablePageState::default(),
+            scroll_restore: None,
             press: None,
             drag: None,
             resize: None,
+            animation: None,
         })
     }
 
@@ -1016,7 +1115,24 @@ impl AppLayout {
         for calendar in self.state.calendars.values_mut() {
             calendar.sync();
         }
+        let now = Instant::now();
+        let mut animating = false;
         for panel in self.state.panels.values_mut() {
+            let mut shrink_finished = false;
+            if let Some(animation) = &panel.animation {
+                if now.duration_since(animation.started) >= animation.duration {
+                    shrink_finished = animation.keep_expanded_visual;
+                    panel.animation = None;
+                } else {
+                    animating = true;
+                }
+            }
+            if shrink_finished
+                && panel.collapsed
+                && let Some(offset) = panel.scroll_restore.take()
+            {
+                panel.scroll.offset.set(offset);
+            }
             let host = if panel.collapsed {
                 (1.0, 1.0)
             } else {
@@ -1027,7 +1143,12 @@ impl AppLayout {
             };
             panel.layout.host_size = host;
             panel.layout.sync(ctx);
-            panel.layout.clamp_all_panels();
+            if !panel.collapsed && panel.animation.is_none() {
+                panel.layout.clamp_all_panels();
+            }
+        }
+        if animating {
+            ctx.request_redraw();
         }
     }
 
@@ -1154,6 +1275,7 @@ impl AppLayout {
         if !panel.visible || panel.collapsed {
             return false;
         }
+        panel.animation = None;
         let mut rect = panel.rect;
         let mut changed = true;
         if resize {
@@ -1279,15 +1401,26 @@ impl AppLayout {
             }
             return;
         };
+        let already_top = self
+            .state
+            .panel_order
+            .last()
+            .is_some_and(|last| last == &name);
         self.state.panel_order.retain(|other| other != &name);
         self.state.panel_order.push(name.clone());
         self.state.focused_panel = Some(name.clone());
+        if !already_top {
+            self.state
+                .events
+                .push(LayoutEvent::ActivePanelLayerChanged { name: name.clone() });
+        }
         let Some(panel) = self.state.panels.get_mut(&name) else {
             return;
         };
         panel.press = None;
         panel.drag = None;
         panel.resize = None;
+        panel.animation = None;
         if panel.collapsed {
             panel.press = Some(PanelPress {
                 start: (x, y),
@@ -1426,8 +1559,10 @@ impl AppLayout {
                 if let Some(point) = point
                     && let Some(docked) = dock_rect(host, point)
                 {
+                    let old = panel.rect;
                     panel.rect = clamp_panel_rect(docked, PanelLimits::of(panel, host));
                     panel.expanded_size = (panel.rect.width, panel.rect.height);
+                    start_panel_animation(panel, old, false);
                 }
                 changed.push((name.clone(), panel.rect, panel.collapsed));
             }
@@ -1449,7 +1584,7 @@ impl AppLayout {
                 .push(panel_changed_event(&name, rect, collapsed));
         }
         for (name, collapsed) in toggles {
-            self.toggle_collapsed(&name, collapsed);
+            self.toggle_collapsed(&name, collapsed, true);
         }
         for name in closes {
             self.hide_panel(&name);
@@ -1465,6 +1600,7 @@ impl AppLayout {
         panel.press = None;
         panel.drag = None;
         panel.resize = None;
+        panel.animation = None;
         if self.state.focused_panel.as_deref() == Some(name) {
             self.state.focused_panel = None;
         }
@@ -1473,7 +1609,7 @@ impl AppLayout {
         });
     }
 
-    fn toggle_collapsed(&mut self, name: &str, collapsed: bool) {
+    fn toggle_collapsed(&mut self, name: &str, collapsed: bool, animate: bool) {
         let host = self.host_size;
         let Some(panel) = self.state.panels.get_mut(name) else {
             return;
@@ -1481,6 +1617,7 @@ impl AppLayout {
         if panel.collapsed == collapsed {
             return;
         }
+        let old_rect = panel.rect;
         if collapsed {
             panel.expanded_size = (panel.rect.width, panel.rect.height);
             panel.rect = Rect::new(
@@ -1500,6 +1637,17 @@ impl AppLayout {
             );
             panel.collapsed = false;
             panel.rect = clamp_panel_rect(panel.rect, PanelLimits::of(panel, host));
+        }
+        if animate {
+            if collapsed {
+                panel.scroll_restore = Some(panel.scroll.offset.get());
+            } else {
+                panel.scroll_restore = None;
+            }
+            start_panel_animation(panel, old_rect, collapsed);
+        } else {
+            panel.animation = None;
+            panel.scroll_restore = None;
         }
         let rect = panel.rect;
         let collapsed = panel.collapsed;
@@ -1537,6 +1685,7 @@ impl AppLayout {
         let Some(panel) = self.state.panels.get_mut(&self.qualified(name)) else {
             return false;
         };
+        panel.animation = None;
         if panel.collapsed {
             panel.expanded_size = (rect.2.max(1.0), rect.3.max(1.0));
             panel.rect = clamp_position(
@@ -1567,7 +1716,7 @@ impl AppLayout {
         if !self.state.panels.contains_key(&name) {
             return false;
         }
-        self.toggle_collapsed(&name, collapsed);
+        self.toggle_collapsed(&name, collapsed, false);
         true
     }
 
@@ -1589,6 +1738,7 @@ impl AppLayout {
         panel.press = None;
         panel.drag = None;
         panel.resize = None;
+        panel.animation = None;
         if !visible && self.state.focused_panel.as_deref() == Some(name.as_str()) {
             self.state.focused_panel = None;
         }
@@ -1639,6 +1789,79 @@ impl AppLayout {
             .panels
             .get_mut(&name)
             .map(|panel| panel.layout.as_mut())
+    }
+
+    /// 导出面板层级与几何快照；可直接序列化保存。
+    pub fn panel_snapshot(&self) -> PanelLayoutSnapshot {
+        let mut snapshot = PanelLayoutSnapshot {
+            order: self.state.panel_order.clone(),
+            ..PanelLayoutSnapshot::default()
+        };
+        for (name, panel) in &self.state.panels {
+            snapshot.panels.insert(
+                name.clone(),
+                PanelSnapshot {
+                    x: panel.rect.x,
+                    y: panel.rect.y,
+                    width: panel.expanded_size.0,
+                    height: panel.expanded_size.1,
+                    collapsed: panel.collapsed,
+                    visible: panel.visible,
+                },
+            );
+            snapshot
+                .subpages
+                .insert(name.clone(), panel.layout.panel_snapshot());
+        }
+        snapshot
+    }
+
+    /// 应用面板快照；只处理当前仍然存在的面板，未知名字忽略。
+    pub fn apply_panel_snapshot(&mut self, snapshot: &PanelLayoutSnapshot) {
+        let host = self.host_size;
+        for (name, panel) in self.state.panels.iter_mut() {
+            if let Some(saved) = snapshot.panels.get(name) {
+                panel.animation = None;
+                panel.press = None;
+                panel.drag = None;
+                panel.resize = None;
+                panel.expanded_size = (saved.width.max(1.0), saved.height.max(1.0));
+                panel.collapsed = saved.collapsed;
+                panel.visible = saved.visible;
+                panel.rect = if saved.collapsed {
+                    clamp_position(
+                        Rect::new(saved.x, saved.y, COLLAPSED_WIDTH, COLLAPSED_HEIGHT),
+                        host,
+                    )
+                } else {
+                    clamp_panel_rect(
+                        Rect::new(
+                            saved.x,
+                            saved.y,
+                            panel.expanded_size.0,
+                            panel.expanded_size.1,
+                        ),
+                        PanelLimits::of(panel, host),
+                    )
+                };
+            }
+            if let Some(sub) = snapshot.subpages.get(name) {
+                panel.layout.apply_panel_snapshot(sub);
+            }
+        }
+        let mut order = Vec::with_capacity(self.state.panel_order.len());
+        for name in &snapshot.order {
+            if self.state.panels.contains_key(name) && !order.contains(name) {
+                order.push(name.clone());
+            }
+        }
+        for name in &self.state.panel_order {
+            if !order.contains(name) {
+                order.push(name.clone());
+            }
+        }
+        self.state.panel_order = order;
+        self.state.focused_panel = None;
     }
 
     fn qualified(&self, name: &str) -> String {
@@ -1847,8 +2070,9 @@ impl AppLayout {
             };
             let mut style = ActivePanelStyle::from_theme(theme, title);
             style.closable = panel.closable;
-            let rect = panel.rect;
-            let collapsed = panel.collapsed;
+            let now = Instant::now();
+            let rect = panel.visual_rect(now);
+            let collapsed = panel.visual_collapsed(now);
             let scroll = panel.scroll.clone();
             let scroll_offset = scroll.offset.get();
             let layout = &mut panel.layout;
@@ -4836,5 +5060,108 @@ mod tests {
             layout.active_panel_rect("a"),
             Some((100.0, 0.0, 200.0, 150.0))
         );
+    }
+
+    #[test]
+    fn panel_snapshot_round_trips_order_geometry_and_nested_state() {
+        let main = r##"{
+            "page": {
+                "layout": { "direction": "column" },
+                "children": [
+                    { "type": "active_panel", "name": "settings", "src": "settings.json",
+                      "x": 40, "y": 60, "width": 320, "height": 240,
+                      "max_width": 700, "max_height": 500 },
+                    { "type": "active_panel", "name": "notes", "src": "sub.json",
+                      "x": 400, "y": 200, "width": 200, "height": 150 }
+                ]
+            }
+        }"##;
+        let settings = r##"{
+            "page": { "children": [{
+                "type": "active_panel", "name": "inner", "src": "sub.json",
+                "x": 10, "y": 10, "width": 180, "height": 120
+            }] }
+        }"##;
+        let sub = r#"{ "page": { "children": [] } }"#;
+        let sources = [("settings.json", settings), ("sub.json", sub)];
+        let mut layout = AppLayout::parse_with_sources(main, &sources).expect("布局");
+        layout.host_size = (800.0, 600.0);
+        // 把 notes 提到最上层后再按设置面板，验证顺序也进了快照。
+        layout.start_panel_press(410.0, 210.0);
+        layout.finish_panel_press();
+        layout.start_panel_press(100.0, 70.0);
+        layout.finish_panel_press();
+        layout.set_active_panel_rect("settings", (10.0, 20.0, 300.0, 200.0));
+        layout.set_active_panel_collapsed("settings", true);
+        let sub = layout.subpage_mut("settings").expect("子页面");
+        sub.set_active_panel_rect("inner", (5.0, 6.0, 160.0, 110.0));
+        sub.set_active_panel_visible("inner", false);
+
+        let snapshot = layout.panel_snapshot();
+        assert_eq!(snapshot.order, ["notes", "settings"]);
+        let text = serde_json::to_string(&snapshot).expect("序列化快照");
+        let decoded: PanelLayoutSnapshot = serde_json::from_str(&text).expect("反序列化快照");
+        assert_eq!(decoded, snapshot);
+
+        let mut restored = AppLayout::parse_with_sources(main, &sources).expect("新布局");
+        restored.host_size = (800.0, 600.0);
+        restored.apply_panel_snapshot(&decoded);
+        assert_eq!(restored.panel_snapshot(), decoded);
+        assert_eq!(restored.active_panel_collapsed("settings"), Some(true));
+        assert_eq!(
+            restored.active_panel_rect("settings"),
+            Some((10.0, 20.0, COLLAPSED_WIDTH, COLLAPSED_HEIGHT))
+        );
+        let sub = restored.subpage("settings").expect("子页面");
+        assert_eq!(sub.active_panel_visible("inner"), Some(false));
+        assert_eq!(
+            sub.active_panel_rect("inner"),
+            Some((5.0, 6.0, 160.0, 110.0))
+        );
+    }
+
+    #[test]
+    fn collapse_and_expand_animate_without_changing_logical_state() {
+        let mut layout = panel_layout();
+        layout.host_size = (640.0, 480.0);
+        layout.start_panel_press(340.0, 76.0);
+        layout.finish_panel_press();
+        assert_eq!(layout.active_panel_collapsed("settings"), Some(true));
+        assert_eq!(
+            layout.active_panel_rect("settings"),
+            Some((40.0, 60.0, COLLAPSED_WIDTH, COLLAPSED_HEIGHT))
+        );
+
+        let panel = &layout.state.panels["settings"];
+        let animation = panel.animation.as_ref().expect("收缩应有动画");
+        let mid = animation.started + animation.duration / 2;
+        let visual = panel.visual_rect(mid);
+        assert!(visual.width > COLLAPSED_WIDTH && visual.width < 320.0);
+        assert!(!panel.visual_collapsed(mid), "动画期间仍画展开面板");
+        let end = animation.started + animation.duration + Duration::from_millis(1);
+        assert_eq!(panel.visual_rect(end), panel.rect);
+        assert!(panel.visual_collapsed(end));
+    }
+
+    #[test]
+    fn raising_a_panel_emits_layer_event() {
+        let mut layout = AppLayout::parse_with_sources(
+            r#"{
+                "page": { "children": [
+                    { "type": "active_panel", "name": "a", "src": "sub.json",
+                      "x": 0, "y": 0, "width": 200, "height": 150 },
+                    { "type": "active_panel", "name": "b", "src": "sub.json",
+                      "x": 220, "y": 0, "width": 200, "height": 150 }
+                ] }
+            }"#,
+            &[("sub.json", r#"{ "page": { "children": [] } }"#)],
+        )
+        .expect("两个面板");
+        layout.start_panel_press(20.0, 10.0);
+        assert!(matches!(
+            layout.take_events().as_slice(),
+            [LayoutEvent::ActivePanelLayerChanged { name }] if name == "a"
+        ));
+        assert_eq!(layout.state.panel_order, ["b", "a"]);
     }
 }

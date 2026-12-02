@@ -24,6 +24,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut options = layout.window();
     options.min_size = Some((640.0, 480.0));
-    run_native(options, app::App::new(layout))?;
+    run_native(
+        options,
+        app::App::with_snapshot(layout, Some(app::default_snapshot_path())),
+    )?;
     Ok(())
 }

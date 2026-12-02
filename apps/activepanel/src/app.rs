@@ -1,6 +1,10 @@
 //! ActivePanel demo 后端：转发拖动 / 缩放 / 收缩事件与子页面控件事件，页面在 JSON 里。
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
+use std::path::{Path, PathBuf};
+
+use cloud_ui::{
+    AppEvent, AppLayout, Application, Context, LayoutEvent, PanelLayoutSnapshot, Theme, View,
+};
 use cloud_ui_render::Document;
 use serde::Serialize;
 
@@ -31,15 +35,56 @@ pub(crate) struct App {
     status: String,
     /// 子页面编辑框的内容，回填进共享 data。
     note: String,
+    /// 面板层级 / 几何持久化文件；`None` 表示不落盘（测试 / 无状态运行）。
+    save_path: Option<PathBuf>,
+    /// 最近一次成功保存的快照，避免重复写文件。
+    saved: PanelLayoutSnapshot,
+}
+
+/// demo 的默认持久化位置：`%APPDATA%\CloudUI\activepanel-panels.json`。
+pub(crate) fn default_snapshot_path() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("CloudUI")
+        .join("activepanel-panels.json")
 }
 
 impl App {
+    #[cfg(test)]
     pub(crate) fn new(layout: AppLayout) -> Self {
+        Self::with_snapshot(layout, None)
+    }
+
+    /// 用可选的快照文件启动；文件存在时恢复面板顺序、位置、尺寸与可见性。
+    pub(crate) fn with_snapshot(mut layout: AppLayout, save_path: Option<PathBuf>) -> Self {
+        if let Some(path) = &save_path
+            && let Some(snapshot) = read_snapshot(path)
+        {
+            layout.apply_panel_snapshot(&snapshot);
+        }
+        let saved = layout.panel_snapshot();
         Self {
             layout,
             pointer: None,
             status: "尚无事件".to_owned(),
             note: "子页面与主页面共享同一份 data".to_owned(),
+            save_path,
+            saved,
+        }
+    }
+
+    fn save_snapshot(&mut self) {
+        let Some(path) = &self.save_path else {
+            return;
+        };
+        let snapshot = self.layout.panel_snapshot();
+        if snapshot == self.saved {
+            return;
+        }
+        self.saved = snapshot.clone();
+        if let Err(error) = write_snapshot(path, &snapshot) {
+            tracing::warn!(%error, "保存 ActivePanel 快照失败");
         }
     }
 
@@ -84,6 +129,7 @@ impl App {
             AppEvent::RegionClicked(name) if name == SHOW => {
                 self.layout.set_active_panel_visible(SETTINGS, true);
                 self.status = "设置面板已重新显示".to_owned();
+                self.save_snapshot();
             }
             AppEvent::RegionClicked(name) if name == TOGGLE => {
                 let collapsed = self
@@ -100,6 +146,7 @@ impl App {
                 self.layout
                     .set_active_panel_rect(NOTES, (540.0, 300.0, 320.0, 240.0));
                 self.status = "两个面板已重置".to_owned();
+                self.save_snapshot();
             }
             AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } if *vk == 0x1B => {
                 ctx.close();
@@ -111,12 +158,22 @@ impl App {
 
 impl Application for App {
     fn update(&mut self, ctx: &mut Context) {
+        let mut dirty = false;
         for event in self.layout.update(ctx) {
+            dirty |= matches!(
+                event,
+                LayoutEvent::ActivePanelChanged { .. }
+                    | LayoutEvent::ActivePanelClosed { .. }
+                    | LayoutEvent::ActivePanelLayerChanged { .. }
+            );
             self.on_layout_event(&event);
         }
         let events = ctx.events().to_vec();
         for event in &events {
             self.on_event(ctx, event);
+        }
+        if dirty {
+            self.save_snapshot();
         }
     }
 
@@ -150,6 +207,26 @@ impl Application for App {
     }
 }
 
+fn read_snapshot(path: &Path) -> Option<PanelLayoutSnapshot> {
+    let text = std::fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(snapshot) => Some(snapshot),
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "读取 ActivePanel 快照失败");
+            None
+        }
+    }
+}
+
+fn write_snapshot(path: &Path, snapshot: &PanelLayoutSnapshot) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_string_pretty(snapshot)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    std::fs::write(path, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +251,26 @@ mod tests {
             panel_title: "设置".to_owned(),
         })
         .expect("data")
+    }
+
+    #[test]
+    fn snapshot_round_trips_through_file() {
+        let mut app = App::new(layout());
+        app.layout
+            .set_active_panel_rect(SETTINGS, (30.0, 40.0, 300.0, 200.0));
+        let snapshot = app.layout.panel_snapshot();
+        let path = std::env::temp_dir().join(format!(
+            "activepanel-test-{}-{}.json",
+            std::process::id(),
+            snapshot.order.len()
+        ));
+        write_snapshot(&path, &snapshot).expect("写快照");
+        let app = App::with_snapshot(layout(), Some(path.clone()));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            app.layout.active_panel_rect(SETTINGS),
+            Some((30.0, 40.0, 300.0, 200.0))
+        );
     }
 
     #[test]
