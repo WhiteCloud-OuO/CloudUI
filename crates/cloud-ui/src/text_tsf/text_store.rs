@@ -3,7 +3,7 @@
 //! 只实现 TSF 组句真正会走的那几个方法；格式化文本 / 嵌入对象 / 属性一律 `E_NOTIMPL`。
 //! 锁是同步授予的（`RequestLock` 里直接回调 `OnLockGranted`），宿主 UI 线程不会被跨线程锁住。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{E_NOTIMPL, HWND, POINT, RECT, S_FALSE, S_OK};
 use windows::Win32::System::Com::{FORMATETC, IDataObject};
@@ -16,6 +16,16 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{
     BOOL, Error, GUID, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement,
 };
+
+thread_local! {
+    /// 自绘编辑框最近一次报告的**屏幕**光标矩形；`GetTextExt` 直接返回它。
+    static CARET: Cell<RECT> = const { Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }) };
+}
+
+/// 由 CloudUI 窗口层在 IME 组字前写入屏幕坐标的光标矩形。
+pub(crate) fn set_caret_rect(rect: RECT) {
+    CARET.with(|caret| caret.set(rect));
+}
 
 struct StoreState {
     text: Vec<u16>,
@@ -371,12 +381,7 @@ impl ITextStoreACP_Impl for TextStore_Impl {
     ) -> Result<()> {
         unsafe {
             if !prc.is_null() {
-                *prc = RECT {
-                    left: 40,
-                    top: 40,
-                    right: 40,
-                    bottom: 60,
-                };
+                *prc = CARET.with(Cell::get);
             }
             if !pfclipped.is_null() {
                 *pfclipped = BOOL(0);

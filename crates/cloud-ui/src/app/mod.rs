@@ -1363,6 +1363,13 @@ impl AppWindow {
         unsafe {
             let _ = ClientToScreen(hwnd, &mut screen);
         }
+        #[cfg(feature = "self-drawn-text")]
+        crate::text_tsf::text_store::set_caret_rect(RECT {
+            left: screen.x,
+            top: screen.y,
+            right: screen.x + 1,
+            bottom: screen.y + (height * scale).round().max(1.0) as i32,
+        });
         let candidate = CANDIDATEFORM {
             dwIndex: 0,
             dwStyle: CFS_CANDIDATEPOS,
