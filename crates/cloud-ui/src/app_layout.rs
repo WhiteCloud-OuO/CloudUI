@@ -44,9 +44,9 @@ use serde_json::Value;
 use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
 use crate::view::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox,
-    CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, HEADER_BUTTON_GAP,
-    HEADER_HEIGHT, LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER,
-    ScrollablePageState, StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, View,
+    CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, HEADER_HEIGHT,
+    LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER, ScrollablePageState,
+    StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, View,
 };
 
 /// 布局文件最大字节数。
@@ -54,6 +54,8 @@ const MAX_LAYOUT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// 拖动面板到窗口边缘的吸附距离（点）。
 const SNAP_DISTANCE: f32 = 12.0;
+/// 拖动至少这么远才允许边缘停靠，避免轻推一下就意外停靠。
+const DOCK_MIN_TRAVEL: f32 = 24.0;
 
 /// 面板几何变化（停靠 / 展开 / 收缩）的动画时长。
 const PANEL_ANIMATION: Duration = Duration::from_millis(160);
@@ -181,9 +183,6 @@ pub enum LayoutEvent {
         collapsed: bool,
     },
 
-    /// ActivePanel 被标题栏关闭按钮隐藏。
-    ActivePanelClosed { name: String },
-
     /// ActivePanel 因指针按下而改变了叠放顺序（移到最上层）。
     ActivePanelLayerChanged { name: String },
 }
@@ -218,7 +217,6 @@ struct ResizeEdges {
 enum PanelPressMode {
     Header,
     Collapse,
-    Close,
     Capsule,
 }
 
@@ -258,7 +256,6 @@ struct ActivePanelState {
     expanded_size: (f32, f32),
     collapsed: bool,
     visible: bool,
-    closable: bool,
     min_width: f32,
     min_height: f32,
     max_width: Option<f32>,
@@ -487,7 +484,6 @@ struct ActivePanelSpec {
     max_width: Option<f32>,
     max_height: Option<f32>,
     collapsed: bool,
-    closable: bool,
 }
 
 /// 运行时新增 ActivePanel 的参数；字段含义与 JSON `active_panel` 一致。
@@ -505,7 +501,6 @@ pub struct ActivePanelOptions {
     pub max_width: Option<f32>,
     pub max_height: Option<f32>,
     pub collapsed: bool,
-    pub closable: bool,
 }
 
 impl ActivePanelOptions {
@@ -524,7 +519,6 @@ impl ActivePanelOptions {
             max_width: None,
             max_height: None,
             collapsed: false,
-            closable: false,
         }
     }
 
@@ -542,7 +536,6 @@ impl ActivePanelOptions {
             max_width: self.max_width,
             max_height: self.max_height,
             collapsed: self.collapsed,
-            closable: self.closable,
         }
     }
 }
@@ -1054,7 +1047,6 @@ impl AppLayout {
             expanded_size: (width, height),
             collapsed: spec.collapsed,
             visible: true,
-            closable: spec.closable,
             min_width: spec.min_width.max(1.0),
             min_height: spec.min_height.max(1.0),
             max_width: spec.max_width,
@@ -1446,13 +1438,6 @@ impl AppLayout {
             });
             return;
         }
-        if panel.closable && contains(close_button_rect(panel.rect), x, y) {
-            panel.press = Some(PanelPress {
-                start: (x, y),
-                mode: PanelPressMode::Close,
-            });
-            return;
-        }
         if contains(collapse_button_rect(panel.rect), x, y) {
             panel.press = Some(PanelPress {
                 start: (x, y),
@@ -1479,71 +1464,44 @@ impl AppLayout {
 
     fn move_panel(&mut self, x: f32, y: f32) {
         let host = self.host_size;
-        let dragging = self
+        let Some(name) = self
             .state
             .panels
             .iter()
-            .find(|(_, panel)| panel.drag.is_some())
-            .map(|(name, _)| name.clone());
+            .find(|(_, panel)| {
+                panel.drag.is_some() || panel.resize.is_some() || panel.press.is_some()
+            })
+            .map(|(name, _)| name.clone())
+        else {
+            return;
+        };
         let others: Vec<Rect> = self
             .state
             .panels
             .iter()
-            .filter(|(name, panel)| panel.visible && Some((*name).clone()) != dragging)
-            .map(|(_, panel)| panel.rect)
+            .filter(|(other, panel)| panel.visible && other.as_str() != name)
+            .map(|(_, panel)| panel.visual_rect(Instant::now()))
             .collect();
-        for panel in self.state.panels.values_mut() {
-            if !panel.visible {
-                panel.press = None;
-                panel.drag = None;
-                panel.resize = None;
-                continue;
-            }
-            if let Some(resize) = panel.resize.as_ref() {
-                let origin = resize.origin;
-                let start = resize.start;
-                let edges = resize.edges;
-                let rect =
-                    resize_panel_rect(origin, start, (x, y), edges, PanelLimits::of(panel, host));
-                panel.rect = rect;
-                continue;
-            }
-            if let Some(drag) = panel.drag.as_ref() {
-                let start = drag.start;
-                let origin = drag.origin;
-                let rect = snap_position(
-                    clamp_position(
-                        Rect::new(
-                            origin.0 + (x - start.0),
-                            origin.1 + (y - start.1),
-                            panel.rect.width,
-                            panel.rect.height,
-                        ),
-                        host,
-                    ),
-                    host,
-                    &others,
-                );
-                panel.rect = rect;
-                continue;
-            }
-            let Some(press) = panel.press.as_ref() else {
-                continue;
-            };
-            if matches!(press.mode, PanelPressMode::Collapse | PanelPressMode::Close) {
-                continue;
-            }
-            if (x - press.start.0).hypot(y - press.start.1) < DRAG_THRESHOLD {
-                continue;
-            }
-            let start = press.start;
-            let origin = (panel.rect.x, panel.rect.y);
+        let Some(panel) = self.state.panels.get_mut(&name) else {
+            return;
+        };
+        if !panel.visible {
             panel.press = None;
-            panel.drag = Some(PanelDrag {
-                start,
-                origin,
-                moved: true,
-            });
+            panel.drag = None;
+            panel.resize = None;
+            return;
+        }
+        if let Some(resize) = panel.resize.as_ref() {
+            let origin = resize.origin;
+            let start = resize.start;
+            let edges = resize.edges;
+            panel.rect =
+                resize_panel_rect(origin, start, (x, y), edges, PanelLimits::of(panel, host));
+            return;
+        }
+        if let Some(drag) = panel.drag.as_ref() {
+            let start = drag.start;
+            let origin = drag.origin;
             panel.rect = snap_position(
                 clamp_position(
                     Rect::new(
@@ -1557,7 +1515,38 @@ impl AppLayout {
                 host,
                 &others,
             );
+            return;
         }
+        let Some(press) = panel.press.as_ref() else {
+            return;
+        };
+        if press.mode == PanelPressMode::Collapse {
+            return;
+        }
+        if (x - press.start.0).hypot(y - press.start.1) < DRAG_THRESHOLD {
+            return;
+        }
+        let start = press.start;
+        let origin = (panel.rect.x, panel.rect.y);
+        panel.press = None;
+        panel.drag = Some(PanelDrag {
+            start,
+            origin,
+            moved: true,
+        });
+        panel.rect = snap_position(
+            clamp_position(
+                Rect::new(
+                    origin.0 + (x - start.0),
+                    origin.1 + (y - start.1),
+                    panel.rect.width,
+                    panel.rect.height,
+                ),
+                host,
+            ),
+            host,
+            &others,
+        );
     }
 
     #[cfg(test)]
@@ -1569,12 +1558,12 @@ impl AppLayout {
         let host = self.host_size;
         let mut changed = Vec::new();
         let mut toggles = Vec::new();
-        let mut closes = Vec::new();
         for (name, panel) in self.state.panels.iter_mut() {
             if let Some(drag) = panel.drag.take()
                 && drag.moved
             {
                 if let Some(point) = point
+                    && (point.0 - drag.start.0).hypot(point.1 - drag.start.1) >= DOCK_MIN_TRAVEL
                     && let Some(docked) = dock_rect(host, point)
                 {
                     let old = panel.rect;
@@ -1591,7 +1580,6 @@ impl AppLayout {
                 match press.mode {
                     PanelPressMode::Capsule => toggles.push((name.clone(), false)),
                     PanelPressMode::Collapse => toggles.push((name.clone(), true)),
-                    PanelPressMode::Close => closes.push(name.clone()),
                     PanelPressMode::Header => {}
                 }
             }
@@ -1604,27 +1592,6 @@ impl AppLayout {
         for (name, collapsed) in toggles {
             self.toggle_collapsed(&name, collapsed, true);
         }
-        for name in closes {
-            self.hide_panel(&name);
-        }
-    }
-
-    /// 隐藏面板并发出关闭事件；状态保留，`set_active_panel_visible` 可以重新打开。
-    fn hide_panel(&mut self, name: &str) {
-        let Some(panel) = self.state.panels.get_mut(name) else {
-            return;
-        };
-        panel.visible = false;
-        panel.press = None;
-        panel.drag = None;
-        panel.resize = None;
-        panel.animation = None;
-        if self.state.focused_panel.as_deref() == Some(name) {
-            self.state.focused_panel = None;
-        }
-        self.state.events.push(LayoutEvent::ActivePanelClosed {
-            name: name.to_owned(),
-        });
     }
 
     fn toggle_collapsed(&mut self, name: &str, collapsed: bool, animate: bool) {
@@ -2094,8 +2061,7 @@ impl AppLayout {
             } else {
                 resolve(&panel.title_template, data)
             };
-            let mut style = ActivePanelStyle::from_theme(theme, title);
-            style.closable = panel.closable;
+            let style = ActivePanelStyle::from_theme(theme, title);
             let now = Instant::now();
             let rect = panel.visual_rect(now);
             let collapsed = panel.visual_collapsed(now);
@@ -2560,17 +2526,6 @@ fn edge_cursor(edges: ResizeEdges) -> CursorKind {
     }
 }
 
-fn close_button_rect(rect: Rect) -> Rect {
-    let size = COLLAPSE_BUTTON;
-    let collapse = collapse_button_rect(rect);
-    Rect::new(
-        (collapse.x - HEADER_BUTTON_GAP - size).max(rect.x),
-        collapse.y,
-        size.min(rect.width),
-        size.min(HEADER_HEIGHT),
-    )
-}
-
 fn resize_edges(rect: Rect, x: f32, y: f32) -> ResizeEdges {
     let left = x - rect.x <= RESIZE_BORDER;
     let right = rect.x + rect.width - x <= RESIZE_BORDER;
@@ -2597,7 +2552,7 @@ fn resize_edges(rect: Rect, x: f32, y: f32) -> ResizeEdges {
     }
 }
 
-/// 拖动时吸附到窗口四边与其他面板的四条边；距离 `SNAP_DISTANCE` 以内贴齐。
+/// 拖动时吸附到窗口四边与附近面板的四条边；距离 `SNAP_DISTANCE` 以内贴齐。
 fn snap_position(rect: Rect, host: (f32, f32), others: &[Rect]) -> Rect {
     let mut xs = Vec::new();
     let mut ys = Vec::new();
@@ -2609,15 +2564,24 @@ fn snap_position(rect: Rect, host: (f32, f32), others: &[Rect]) -> Rect {
         ys.push(0.0);
         ys.push((host.1 - rect.height).max(0.0));
     }
+    // 只有另一个面板在垂直方向接近时才用它的左右边做横向吸附，
+    // 水平方向接近时才用它的上下边做纵向吸附；否则隔得很远也会莫名贴过去。
+    let reach = SNAP_DISTANCE * 2.0;
     for other in others {
-        xs.push(other.x);
-        xs.push(other.right());
-        xs.push(other.x - rect.width);
-        xs.push(other.right() - rect.width);
-        ys.push(other.y);
-        ys.push(other.bottom());
-        ys.push(other.y - rect.height);
-        ys.push(other.bottom() - rect.height);
+        let near_x = rect.x < other.right() + reach && rect.right() > other.x - reach;
+        let near_y = rect.y < other.bottom() + reach && rect.bottom() > other.y - reach;
+        if near_y {
+            xs.push(other.x);
+            xs.push(other.right());
+            xs.push(other.x - rect.width);
+            xs.push(other.right() - rect.width);
+        }
+        if near_x {
+            ys.push(other.y);
+            ys.push(other.bottom());
+            ys.push(other.y - rect.height);
+            ys.push(other.bottom() - rect.height);
+        }
     }
     Rect::new(
         snap_axis(rect.x, &xs),
@@ -3182,7 +3146,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "max_width",
             "max_height",
             "collapsed",
-            "closable",
         ]),
         "table" => Some(&[
             "type",
@@ -3558,10 +3521,6 @@ fn parse_active_panel(object: &serde_json::Map<String, Value>) -> Result<Node, L
         max_height,
         collapsed: object
             .get("collapsed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        closable: object
-            .get("closable")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     }))
@@ -4852,54 +4811,6 @@ mod tests {
     }
 
     #[test]
-    fn active_panel_close_button_hides_and_can_show_again() {
-        let main = r##"{
-            "page": { "children": [{
-                "type": "active_panel",
-                "name": "settings",
-                "src": "sub.json",
-                "x": 40,
-                "y": 60,
-                "width": 320,
-                "height": 240,
-                "closable": true
-            }] }
-        }"##;
-        let sub = r#"{ "page": { "children": [] } }"#;
-        let mut layout =
-            AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("可关闭面板");
-        layout.host_size = (640.0, 480.0);
-        let close = (
-            40.0 + 320.0 - 8.0 - COLLAPSE_BUTTON - HEADER_BUTTON_GAP - COLLAPSE_BUTTON * 0.5,
-            60.0 + HEADER_HEIGHT * 0.5,
-        );
-        layout.start_panel_press(close.0, close.1);
-        layout.finish_panel_press();
-        assert_eq!(layout.active_panel_visible("settings"), Some(false));
-        assert!(matches!(
-            layout.take_events().as_slice(),
-            [LayoutEvent::ActivePanelClosed { name }] if name == "settings"
-        ));
-        let data = serde_json::json!({});
-        let document = panel_view(&mut layout, &data);
-        assert!(
-            !document
-                .regions
-                .iter()
-                .any(|region| region.name == "settings/__surface"),
-            "关闭后不应再绘制面板"
-        );
-        assert!(layout.set_active_panel_visible("settings", true));
-        let document = panel_view(&mut layout, &data);
-        assert!(
-            document
-                .regions
-                .iter()
-                .any(|region| region.name == "settings/__surface")
-        );
-    }
-
-    #[test]
     fn active_panel_can_be_added_and_removed_at_runtime() {
         let mut layout = panel_layout();
         assert!(layout.remove_active_panel("settings"));
@@ -4911,7 +4822,6 @@ mod tests {
         options.y = 20.0;
         options.width = 300.0;
         options.height = 200.0;
-        options.closable = true;
         layout.add_active_panel(options.clone()).expect("重新添加");
         assert_eq!(
             layout.active_panel_rect("settings"),
@@ -5120,6 +5030,31 @@ mod tests {
         layout.collect_all_text_hosts(&mut hosts);
         assert!(hosts.contains(&"settings/input".to_owned()));
         assert!(hosts.contains(&"settings/notes".to_owned()));
+    }
+
+    #[test]
+    fn dragging_ignores_far_away_panel_edges() {
+        let mut layout = AppLayout::parse_with_sources(
+            r#"{
+                "page": { "children": [
+                    { "type": "active_panel", "name": "a", "src": "sub.json",
+                      "x": 0, "y": 0, "width": 200, "height": 150 },
+                    { "type": "active_panel", "name": "b", "src": "sub.json",
+                      "x": 107, "y": 500, "width": 200, "height": 150 }
+                ] }
+            }"#,
+            &[("sub.json", r#"{ "page": { "children": [] } }"#)],
+        )
+        .expect("两个面板");
+        layout.host_size = (800.0, 800.0);
+        // b 在很下方；它的左边缘坐标虽然接近，但不能把 a 横向吸过去。
+        layout.start_panel_press(20.0, 10.0);
+        layout.move_panel(115.0, 10.0);
+        layout.finish_panel_press();
+        assert_eq!(
+            layout.active_panel_rect("a"),
+            Some((95.0, 0.0, 200.0, 150.0))
+        );
     }
 
     #[test]

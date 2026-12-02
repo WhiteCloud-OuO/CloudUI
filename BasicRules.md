@@ -61,8 +61,8 @@
 - 点过面板后方向键每次移动 4 点（Shift 16 点），Ctrl + 方向键缩放；
   键盘作用于最近一次按下的根面板。
 - 子页面内容超出面板时在面板内滚动，不撑开面板；`title` 支持 `{{...}}` 绑定。
-- `closable: true` 的面板标题栏有关闭叉；关闭只隐藏，保留位置 / 尺寸 / 子页面状态，
-  应用用 `set_active_panel_visible` 恢复，或用 `add_active_panel` / `remove_active_panel` 动态增删。
+- 面板标题栏只有收缩减号，没有关闭按钮；应用可用 `set_active_panel_visible` 隐藏 / 恢复，
+  或用 `add_active_panel` / `remove_active_panel` 动态增删。
 - 停靠 / 展开 / 收缩有 160ms 的视觉过渡；拖动与拖角缩放跟手，不做延迟动画。
 - 面板顺序、位置、尺寸、收缩与可见性可用 `panel_snapshot` / `apply_panel_snapshot` 导出 / 恢复，
   落盘位置由应用决定；指针按下改变层级时发 `ActivePanelLayerChanged`。

@@ -293,8 +293,7 @@ data 里取；`text` 字段同理。
   "min_height": 80,
   "max_width": 800,
   "max_height": 600,
-  "collapsed": false,
-  "closable": false
+  "collapsed": false
 }
 ```
 
@@ -308,8 +307,8 @@ data 里取；`text` 字段同理。
 | `min_width` / `min_height` | 否 | 160 / 80 | 缩放下限（点） |
 | `max_width` / `max_height` | 否 | 不限 | 缩放上限（点）；小于 min 直接报错 |
 | `collapsed` | 否 | `false` | 初始是否收缩成胶囊 |
-| `closable` | 否 | `false` | 标题栏是否画关闭叉；关闭只隐藏，不销毁子页面 |
 
+- 标题栏只有收缩减号，不提供关闭按钮。
 - `active_panel` 必须直接放在页面根节点下；放进 `panel` / `stem` 里整份布局报错。
 - 子页面是一个独立 `AppLayout` 实例：`window` 忽略，`data` 与父页面共享；
   控件名、radio group、列表 action、`custom` 名统一加 `"{name}/"` 前缀；
@@ -344,7 +343,6 @@ layout.panel_snapshot();                             // PanelLayoutSnapshot
 layout.apply_panel_snapshot(&snapshot);
 
 LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed }
-LayoutEvent::ActivePanelClosed { name }
 LayoutEvent::ActivePanelLayerChanged { name }
 ```
 
@@ -400,8 +398,7 @@ fn update(&mut self, ctx: &mut Context) {
 - ActivePanel 用 `active_panel_rect` / `set_active_panel_rect` /
   `active_panel_collapsed` / `set_active_panel_collapsed` / `active_panel_visible` /
   `set_active_panel_visible`；运行时增删用 `add_active_panel` / `remove_active_panel`；
-  拖动 / 缩放结束与展开 / 收缩都会发一次 `ActivePanelChanged`，标题栏关闭叉发
-  `ActivePanelClosed`；
+  拖动 / 缩放结束与展开 / 收缩都会发一次 `ActivePanelChanged`；
 - `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开，子页面里的弹窗也计入；
 - **辅助窗口是控件内置布局**：`combo_box` / `calendar_box` 的 JSON 只声明按钮、选项 / 日期与
   必要尺寸，不写第二份弹窗布局；应用也不需要在 Rust 里再搭一个弹窗 `View`；

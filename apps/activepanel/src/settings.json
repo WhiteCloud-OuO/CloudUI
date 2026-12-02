@@ -19,8 +19,7 @@
         "width": 220,
         "height": 150,
         "min_width": 160,
-        "min_height": 110,
-        "closable": true
+        "min_height": 110
       },
       {
         "type": "text_edit",

@@ -17,10 +17,8 @@ pub const HEADER_HEIGHT: f32 = 32.0;
 pub const COLLAPSED_WIDTH: f32 = 64.0;
 pub const COLLAPSED_HEIGHT: f32 = 28.0;
 pub const COLLAPSED_RADIUS: f32 = 12.0;
-/// 展开状态的标题栏按钮边长（收缩 / 关闭）。
+/// 展开状态的标题栏按钮边长（收缩）。
 pub const COLLAPSE_BUTTON: f32 = 24.0;
-/// 标题栏两个按钮之间的间隙。
-pub const HEADER_BUTTON_GAP: f32 = 4.0;
 /// 四边 / 四角缩放命中区。
 pub const RESIZE_BORDER: f32 = 6.0;
 pub const RESIZE_CORNER: f32 = 10.0;
@@ -37,8 +35,6 @@ pub struct ActivePanelStyle {
     pub muted: Color,
     pub border: Color,
     pub radius: f32,
-    /// 标题栏是否画关闭按钮。
-    pub closable: bool,
 }
 
 impl ActivePanelStyle {
@@ -52,7 +48,6 @@ impl ActivePanelStyle {
             muted: theme.muted,
             border: theme.border,
             radius: 10.0,
-            closable: false,
         }
     }
 }
@@ -181,24 +176,12 @@ fn draw_header(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle
     let button = COLLAPSE_BUTTON.min(height);
     let right = width - 8.0;
     let collapse_left = (right - button).max(0.0);
-    let close_left = if style.closable {
-        (collapse_left - HEADER_BUTTON_GAP - button).max(0.0)
-    } else {
-        collapse_left
-    };
     draw_minus(
         panel,
         (collapse_left + button * 0.5, height * 0.5),
         style.muted,
     );
-    if style.closable {
-        draw_close(
-            panel,
-            (close_left + button * 0.5, height * 0.5),
-            style.muted,
-        );
-    }
-    let title = truncate(panel, &style.title, (close_left - 24.0).max(8.0), 13.0);
+    let title = truncate(panel, &style.title, (collapse_left - 24.0).max(8.0), 13.0);
     let text = SelfDrawingPanelText::new(13.0, style.title_color);
     let (_, text_height) = panel.measure(&title, text.slot, text.size);
     panel.text(title, 12.0, (height - text_height).max(0.0) * 0.5, text);
@@ -296,24 +279,6 @@ fn reverse_path(mut commands: Vec<PathCommand>) -> Vec<PathCommand> {
     }
     reversed.push(PathCommand::Close);
     reversed
-}
-
-/// 展开状态的关闭按钮：一个叉。
-fn draw_close(panel: &mut SelfDrawingPanelContext<'_>, center: (f32, f32), color: Color) {
-    let half = 3.5;
-    let thickness = 1.2 / panel.scale();
-    panel.line(
-        (center.0 - half, center.1 - half),
-        (center.0 + half, center.1 + half),
-        thickness,
-        color,
-    );
-    panel.line(
-        (center.0 + half, center.1 - half),
-        (center.0 - half, center.1 + half),
-        thickness,
-        color,
-    );
 }
 
 /// 展开状态的收缩按钮：一条横线。

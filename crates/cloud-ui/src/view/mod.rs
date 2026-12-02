@@ -40,7 +40,7 @@ mod title_bar;
 
 pub use active_panel::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH,
-    DRAG_THRESHOLD, HEADER_BUTTON_GAP, HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
+    DRAG_THRESHOLD, HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
 };
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,

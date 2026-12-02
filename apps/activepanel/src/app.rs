@@ -13,7 +13,6 @@ const SETTINGS: &str = "settings";
 const NOTES: &str = "notes";
 const TOGGLE: &str = "toggle";
 const RESET: &str = "reset";
-const SHOW: &str = "show";
 /// 子页面里的控件名（事件里带 `settings/` 前缀）。
 const NOTE_EDIT: &str = "settings/note";
 const APPLY: &str = "settings/apply";
@@ -105,9 +104,6 @@ impl App {
             LayoutEvent::ListSelected { name, index } => {
                 self.status = format!("{name} 选中第 {} 项", index + 1);
             }
-            LayoutEvent::ActivePanelClosed { name } => {
-                self.status = format!("{name} 已关闭，可用“重新显示设置面板”打开");
-            }
             _ => {}
         }
     }
@@ -125,11 +121,6 @@ impl App {
             }
             AppEvent::RegionClicked(name) if name == ADVANCED_APPLY => {
                 self.status = "嵌套面板按钮 settings/advanced/apply 被点击".to_owned();
-            }
-            AppEvent::RegionClicked(name) if name == SHOW => {
-                self.layout.set_active_panel_visible(SETTINGS, true);
-                self.status = "设置面板已重新显示".to_owned();
-                self.save_snapshot();
             }
             AppEvent::RegionClicked(name) if name == TOGGLE => {
                 let collapsed = self
@@ -163,7 +154,6 @@ impl Application for App {
             dirty |= matches!(
                 event,
                 LayoutEvent::ActivePanelChanged { .. }
-                    | LayoutEvent::ActivePanelClosed { .. }
                     | LayoutEvent::ActivePanelLayerChanged { .. }
             );
             self.on_layout_event(&event);

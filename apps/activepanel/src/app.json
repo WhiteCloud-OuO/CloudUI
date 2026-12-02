@@ -23,8 +23,7 @@
         "layout": { "direction": "row", "gap": 8 },
         "children": [
           { "type": "text_button", "name": "toggle", "text": "{{toggle_text}}" },
-          { "type": "text_button", "name": "reset", "text": "重置两个面板" },
-          { "type": "text_button", "name": "show", "text": "重新显示设置面板" }
+          { "type": "text_button", "name": "reset", "text": "重置两个面板" }
         ]
       },
       {
@@ -50,8 +49,7 @@
         "min_width": 220,
         "min_height": 160,
         "max_width": 720,
-        "max_height": 560,
-        "closable": true
+        "max_height": 560
       },
       {
         "type": "active_panel",
