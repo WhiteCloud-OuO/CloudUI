@@ -9,6 +9,7 @@ license.workspace = true
 cloud-ui-core.workspace = true
 cloud-ui-types.workspace = true
 cloud-ui-render.workspace = true
+cloud-ui-text.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

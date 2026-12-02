@@ -1,0 +1,318 @@
+//! 文本布局：断行、光标 / 选区矩形与点击命中。
+//!
+//! 这一层只做几何，不画任何东西。`View` 用返回的行位置输出文字，再用 `caret` /
+//! `selection` 画光标和选区。
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::{Cursor, Editor, MASK};
+
+/// 布局参数。
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutStyle {
+    /// 内容可用宽度（点）。
+    pub width: f32,
+    /// 是否自动换行；单行编辑框传 `false`。
+    pub wrap: bool,
+    /// 行高（点）。
+    pub line_height: f32,
+}
+
+/// 一行文字在显示文本里的范围。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line {
+    pub start: usize,
+    pub end: usize,
+    pub y: f32,
+    pub width: f32,
+}
+
+/// 光标矩形（相对编辑框内容左上角）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Caret {
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
+    /// 光标所在行，便于滚动。
+    pub line: usize,
+}
+
+/// 矩形（相对编辑框内容左上角）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// 一次布局结果。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextLayout {
+    pub lines: Vec<Line>,
+    pub caret: Caret,
+    pub selection: Vec<LayoutRect>,
+    pub content_width: f32,
+    pub content_height: f32,
+}
+
+/// 按宽度与换行设置排版 `editor`；`measure` 返回一段显示文本的像素宽度。
+pub fn layout(
+    editor: &Editor,
+    style: LayoutStyle,
+    mut measure: impl FnMut(&str) -> f32,
+) -> TextLayout {
+    let display = editor.display_text();
+    let text = display.as_ref();
+    let line_height = style.line_height.max(1.0);
+    let width = style.width.max(1.0);
+    let mut lines = Vec::new();
+    let mut line_start = 0;
+    let mut line_y = 0.0;
+    let mut line_width = 0.0;
+    let mut last_break: Option<(usize, f32)> = None;
+
+    fn push_line<F: FnMut(&str) -> f32>(
+        lines: &mut Vec<Line>,
+        text: &str,
+        start: usize,
+        end: usize,
+        y: f32,
+        measure: &mut F,
+    ) {
+        lines.push(Line {
+            start,
+            end,
+            y,
+            width: measure(&text[start..end]),
+        });
+    }
+
+    for (index, grapheme) in text.grapheme_indices(true) {
+        if grapheme == "\n" {
+            push_line(&mut lines, text, line_start, index, line_y, &mut measure);
+            line_y += line_height;
+            line_start = index + grapheme.len();
+            line_width = 0.0;
+            last_break = None;
+            continue;
+        }
+        let grapheme_width = measure(grapheme);
+        if style.wrap && line_width + grapheme_width > width && index > line_start {
+            let (break_at, _) = last_break
+                .filter(|(at, _)| *at > line_start)
+                .unwrap_or((index, line_width));
+            push_line(&mut lines, text, line_start, break_at, line_y, &mut measure);
+            line_y += line_height;
+            line_start = break_at;
+            line_width = measure(&text[line_start..index]);
+            last_break = None;
+        }
+        line_width += grapheme_width;
+        if grapheme == " " {
+            last_break = Some((index + grapheme.len(), line_width));
+        }
+    }
+    push_line(
+        &mut lines,
+        text,
+        line_start,
+        text.len(),
+        line_y,
+        &mut measure,
+    );
+
+    let caret_pos = display_position(editor, editor.cursor().caret);
+    let caret_line = lines
+        .iter()
+        .rposition(|line| line.start <= caret_pos)
+        .unwrap_or(0);
+    let line = lines[caret_line];
+    let caret_x = measure(&text[line.start..caret_pos.clamp(line.start, line.end)]);
+    let caret = Caret {
+        x: caret_x,
+        y: line.y,
+        height: line_height,
+        line: caret_line,
+    };
+
+    let range = display_range(editor, editor.cursor());
+    let mut selection = Vec::new();
+    for line in &lines {
+        let start = range.start.max(line.start).min(line.end);
+        let end = range.end.min(line.end).max(start);
+        if end > start {
+            let x = measure(&text[line.start..start]);
+            let width = measure(&text[line.start..end]) - x;
+            selection.push(LayoutRect {
+                x,
+                y: line.y,
+                width: width.max(0.0),
+                height: line_height,
+            });
+        }
+    }
+
+    let content_width = lines.iter().map(|line| line.width).fold(0.0, f32::max);
+    let content_height = (lines.len() as f32 * line_height).max(line_height);
+    TextLayout {
+        lines,
+        caret,
+        selection,
+        content_width,
+        content_height,
+    }
+}
+
+impl TextLayout {
+    /// 把内容坐标 `(x, y)` 换成编辑器光标；超出编辑框时夹到首 / 尾。
+    pub fn hit_test(
+        &self,
+        editor: &Editor,
+        x: f32,
+        y: f32,
+        measure: impl Fn(&str) -> f32,
+    ) -> Cursor {
+        let line_height = self.caret.height.max(1.0);
+        let index = ((y / line_height).floor().max(0.0) as usize).min(self.lines.len() - 1);
+        let line = self.lines[index];
+        let display = editor.display_text();
+        let text = &display[line.start..line.end];
+        let local = x.max(0.0);
+        let mut previous_x = 0.0;
+        let mut previous_pos = line.start;
+        for (offset, grapheme) in text.grapheme_indices(true) {
+            let next = line.start + offset + grapheme.len();
+            let next_x = measure(&display[line.start..next]);
+            if local <= next_x {
+                let pos = if local - previous_x < next_x - local {
+                    previous_pos
+                } else {
+                    next
+                };
+                return Cursor::at(original_position(editor, pos));
+            }
+            previous_x = next_x;
+            previous_pos = next;
+        }
+        Cursor::at(original_position(editor, line.end))
+    }
+}
+
+fn display_position(editor: &Editor, pos: usize) -> usize {
+    if editor.is_password() {
+        editor.text()[..pos].graphemes(true).count() * MASK.len()
+    } else {
+        pos
+    }
+}
+
+fn display_range(editor: &Editor, cursor: Cursor) -> std::ops::Range<usize> {
+    let range = cursor.selection();
+    display_position(editor, range.start)..display_position(editor, range.end)
+}
+
+fn original_position(editor: &Editor, display: usize) -> usize {
+    if !editor.is_password() {
+        return display;
+    }
+    let count = editor.text().graphemes(true).count();
+    let index = (display / MASK.len()).min(count);
+    editor
+        .text()
+        .grapheme_indices(true)
+        .nth(index)
+        .map_or(editor.text().len(), |(at, _)| at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measure(text: &str) -> f32 {
+        text.graphemes(true).count() as f32 * 10.0
+    }
+
+    fn style(width: f32, wrap: bool) -> LayoutStyle {
+        LayoutStyle {
+            width,
+            wrap,
+            line_height: 20.0,
+        }
+    }
+
+    #[test]
+    fn single_line_caret_sits_at_the_end() {
+        let editor = Editor::new("abc");
+        let layout = layout(&editor, style(100.0, false), measure);
+        assert_eq!(layout.lines.len(), 1);
+        assert_eq!(
+            layout.caret,
+            Caret {
+                x: 30.0,
+                y: 0.0,
+                height: 20.0,
+                line: 0
+            }
+        );
+        assert_eq!(layout.content_height, 20.0);
+    }
+
+    #[test]
+    fn wraps_when_the_line_is_full() {
+        let editor = Editor::new("abcdef");
+        let layout = layout(&editor, style(35.0, true), measure);
+        assert_eq!(layout.lines.len(), 2);
+        assert_eq!((layout.lines[0].start, layout.lines[0].end), (0, 3));
+        assert_eq!((layout.lines[1].start, layout.lines[1].end), (3, 6));
+        assert_eq!(layout.caret.x, 30.0);
+        assert_eq!(layout.caret.y, 20.0);
+        assert_eq!(layout.content_height, 40.0);
+    }
+
+    #[test]
+    fn explicit_newlines_start_new_lines() {
+        let editor = Editor::new("ab\ncd");
+        let layout = layout(&editor, style(100.0, true), measure);
+        assert_eq!(layout.lines.len(), 2);
+        assert_eq!(layout.caret.x, 20.0);
+        assert_eq!(layout.caret.y, 20.0);
+    }
+
+    #[test]
+    fn selection_becomes_line_rects() {
+        let mut editor = Editor::new("abcdef");
+        editor.set_cursor(Cursor::span(1, 5));
+        let layout = layout(&editor, style(100.0, false), measure);
+        assert_eq!(layout.selection.len(), 1);
+        assert_eq!(layout.selection[0].x, 10.0);
+        assert_eq!(layout.selection[0].width, 40.0);
+        assert_eq!(layout.selection[0].height, 20.0);
+    }
+
+    #[test]
+    fn hit_test_finds_the_nearest_boundary() {
+        let editor = Editor::new("abc");
+        let layout = layout(&editor, style(100.0, false), measure);
+        assert_eq!(layout.hit_test(&editor, 12.0, 5.0, measure).caret, 1);
+        assert_eq!(layout.hit_test(&editor, 2.0, 5.0, measure).caret, 0);
+        assert_eq!(layout.hit_test(&editor, 90.0, 5.0, measure).caret, 3);
+    }
+
+    #[test]
+    fn password_layout_uses_masked_positions() {
+        let mut editor = Editor::new("ab").password(true);
+        editor.set_cursor(Cursor::at(2));
+        let layout = layout(&editor, style(100.0, false), measure);
+        assert_eq!(layout.caret.x, 20.0);
+        assert_eq!(layout.hit_test(&editor, 5.0, 0.0, measure).caret, 1);
+    }
+
+    #[test]
+    fn empty_text_still_has_one_line() {
+        let editor = Editor::new("");
+        let layout = layout(&editor, style(100.0, false), measure);
+        assert_eq!(layout.lines.len(), 1);
+        assert_eq!(layout.caret.x, 0.0);
+    }
+}

@@ -1,6 +1,7 @@
 # 自绘文本编辑框（self-drawn text edit）
 
-状态：设计中；阶段 0（`cloud-ui-text` 编辑核心）已落地，View / AppLayout 与 IME 尚未接入。
+状态：阶段 0 / 1（绘制）已落地：`cloud-ui-text` 编辑核心与 `TextLayout` 完成，
+`View::self_drawn_text_edit` 能绘制文字、选区与光标；键盘、焦点与 IME 尚未接入 `AppLayout`。
 
 ## 1. 目标
 
@@ -48,6 +49,18 @@ cloud-ui
 - 输入：文本、preedit、宽度、字号 / 行高、是否换行、measure 回调；
 - 输出：`lines`、`caret`、`selection` 矩形、点击坐标到 byte index；
 - 单行水平滚动、多行垂直滚动；bidi 先留接口。
+
+`crates/cloud-ui-text/src/layout.rs` 已实现：
+
+- 单行 / 自动换行、显式 `\n`；
+- 光标行与 x / y；
+- 选区按行拆成矩形；
+- `TextLayout::hit_test` 点击到光标；
+- 密码模式按圆点位置计算；
+- 单元测试用等宽假字体。
+
+`View::self_drawn_text_edit` 已能输出背景、边框、选区、文字与光标；
+`AppLayout` 还没有把 JSON `text_edit` 切到它，也没有接焦点 / 键盘 / IME。
 
 ## 4. 状态归属
 

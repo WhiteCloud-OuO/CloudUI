@@ -4,10 +4,14 @@
 //! 这里只生成 [`cloud_ui_render::Element::TextEdit`] / [`cloud_ui_render::Element::TextBox`]，
 //! 宿主按 `region_name` 与它对齐。文本内容仍由应用保存，输入变化通过 `AppEvent::TextChanged` 交回。
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use cloud_ui_render::{
     Color, Element, FontSlot, SvgAlign, TextBox as TextBoxElement, TextBoxScroll,
     TextEdit as TextEditElement,
 };
+use cloud_ui_text::{Editor, LayoutStyle};
 
 /// 文本编辑框的绘制参数（点）。
 #[derive(Debug, Clone)]
@@ -91,6 +95,114 @@ pub(crate) fn measure(
         constraints.max_width,
         style.height.min(constraints.max_height),
     )
+}
+
+/// 自绘单行编辑框：背景、边框、选区、文字、光标全部写成文档元素。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_self_drawn<F>(
+    elements: &mut Vec<Element>,
+    local: cloud_ui_core::Rect,
+    editor: &Rc<RefCell<Editor>>,
+    style: &TextEditStyle,
+    focused: bool,
+    caret_visible: bool,
+    measure: &mut F,
+) where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    let border = style.border.unwrap_or(Color::rgb(62, 62, 72));
+    let fill = style.fill.unwrap_or(Color::rgb(24, 24, 30));
+    let text_color = style.text_color.unwrap_or(Color::rgb(230, 230, 235));
+    let selection = style
+        .selection_background
+        .unwrap_or(Color::rgba(80, 120, 220, 140));
+    let caret_color = style.caret_color.unwrap_or(text_color);
+    let width = style.border_width.max(0.0).min(local.width * 0.5);
+    let inner = cloud_ui_core::Rect::new(
+        local.x + width + 2.0,
+        local.y + width,
+        (local.width - width * 2.0 - 4.0).max(1.0),
+        (local.height - width * 2.0).max(1.0),
+    );
+    elements.push(Element::Rect {
+        x: local.x,
+        y: local.y,
+        width: local.width,
+        height: local.height,
+        radius: style.radius,
+        color: border,
+    });
+    elements.push(Element::Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: inner.height,
+        radius: (style.radius - width).max(0.0),
+        color: fill,
+    });
+
+    let editor = editor.borrow();
+    let display = editor.display_text();
+    let line_height = style.size * 1.35;
+    let layout = cloud_ui_text::layout(
+        &editor,
+        LayoutStyle {
+            width: inner.width,
+            wrap: false,
+            line_height,
+        },
+        |text| measure(text, style.font, style.size).0,
+    );
+    let top = inner.y + ((inner.height - line_height) * 0.5).max(0.0);
+    let mut children = Vec::new();
+    for rect in &layout.selection {
+        children.push(Element::Rect {
+            x: rect.x,
+            y: top - inner.y + rect.y,
+            width: rect.width,
+            height: rect.height,
+            radius: 0.0,
+            color: selection,
+        });
+    }
+    for line in &layout.lines {
+        let text = display[line.start..line.end].to_owned();
+        if text.is_empty() {
+            continue;
+        }
+        children.push(Element::Text {
+            x: 0.0,
+            y: top - inner.y + line.y,
+            text,
+            size: style.size,
+            slot: style.font,
+            color: text_color,
+            italic: false,
+        });
+    }
+    if focused && caret_visible {
+        children.push(Element::Rect {
+            x: layout.caret.x,
+            y: top - inner.y + layout.caret.y,
+            width: 1.5,
+            height: layout.caret.height,
+            radius: 0.0,
+            color: caret_color,
+        });
+    }
+    elements.push(Element::SelfDrawingPanel(
+        cloud_ui_render::SelfDrawingPanel {
+            x: inner.x,
+            y: inner.y,
+            width: inner.width,
+            height: inner.height,
+            clip: true,
+            opacity: 255,
+            draw: Vec::new(),
+            children,
+            regions: Vec::new(),
+        },
+    ));
 }
 
 pub fn build(
@@ -213,6 +325,32 @@ impl super::View {
             },
         )
     }
+
+    /// 加一个自绘单行文本输入；编辑状态由调用方持有的 [`Editor`] 提供。
+    ///
+    /// 目前只负责绘制与命中区域，键盘 / IME 路由还未接入 `AppLayout`。
+    pub fn self_drawn_text_edit(
+        &mut self,
+        name: impl Into<String>,
+        editor: Rc<RefCell<Editor>>,
+        style: TextEditStyle,
+        focused: bool,
+        caret_visible: bool,
+    ) -> cloud_ui_core::NodeId {
+        let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::Control);
+        node.width = cloud_ui_core::SizeSpec::Auto;
+        node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
+        self.push(
+            node,
+            super::Widget::SelfDrawnTextEdit {
+                name: name.into(),
+                editor,
+                style,
+                focused,
+                caret_visible,
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +376,38 @@ mod tests {
             })
             .expect("text edit");
         assert!(edit.numeric_mode);
+    }
+
+    #[test]
+    fn self_drawn_text_edit_emits_text_and_caret() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let editor = Rc::new(RefCell::new(Editor::new("hi")));
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            TextEditStyle::default(),
+            true,
+            true,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(document.regions.iter().any(|region| region.name == "input"));
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("自绘内容面板");
+        assert!(panel.children.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Text { text, .. } if text == "hi"
+        )));
+        assert!(panel.children.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Rect { width, .. } if (*width - 1.5).abs() < f32::EPSILON
+        )));
     }
 
     #[test]

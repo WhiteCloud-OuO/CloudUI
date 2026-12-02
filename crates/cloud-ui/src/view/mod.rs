@@ -15,6 +15,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
@@ -946,6 +947,14 @@ enum Widget {
         name: String,
         text: String,
         style: TextEditStyle,
+    },
+    /// 自绘文本输入：文字、选区和光标全部走文档元素。
+    SelfDrawnTextEdit {
+        name: String,
+        editor: Rc<RefCell<cloud_ui_text::Editor>>,
+        style: TextEditStyle,
+        focused: bool,
+        caret_visible: bool,
     },
     TitleBar {
         style: TitleBarStyle,
@@ -2059,6 +2068,30 @@ impl View {
                     text_edit::build_box(target.elements, local, name, text, style);
                 }
             }
+            Some(Widget::SelfDrawnTextEdit {
+                name,
+                editor,
+                style,
+                focused,
+                caret_visible,
+            }) => {
+                text_edit::add_self_drawn(
+                    target.elements,
+                    local,
+                    editor,
+                    style,
+                    *focused,
+                    *caret_visible,
+                    measure,
+                );
+                push_region(
+                    regions,
+                    name,
+                    HitShape::Rect(HitRect::new(local.x, local.y, local.width, local.height)),
+                    drawn,
+                    clip,
+                );
+            }
             Some(Widget::TitleBar { style }) => {
                 title_bar::add_background(target.elements, local, style)
             }
@@ -2332,9 +2365,9 @@ where
                 style,
                 ..
             } => text_list::measure(items, query, *sort, style, constraints, self.measure),
-            Widget::TextEdit { style, .. } | Widget::TextBox { style, .. } => {
-                text_edit::measure(style, constraints)
-            }
+            Widget::TextEdit { style, .. }
+            | Widget::TextBox { style, .. }
+            | Widget::SelfDrawnTextEdit { style, .. } => text_edit::measure(style, constraints),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,

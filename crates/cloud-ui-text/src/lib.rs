@@ -8,6 +8,10 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+pub mod layout;
+
+pub use layout::{Caret, LayoutRect, LayoutStyle, Line, TextLayout, layout};
+
 /// 密码模式每个 grapheme 显示的字符。
 pub const MASK: &str = "•";
 
@@ -179,6 +183,16 @@ impl Editor {
     /// 正文是否为空。
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
+    }
+
+    /// 是否密码模式。
+    pub fn is_password(&self) -> bool {
+        self.password
+    }
+
+    /// 是否数字输入模式。
+    pub fn is_numeric(&self) -> bool {
+        self.numeric
     }
 
     /// 显示用文本：密码模式每个 grapheme 换成一个圆点。
