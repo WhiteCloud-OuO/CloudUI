@@ -83,6 +83,7 @@ cloud-ui
 
 ```bash
 cargo test -p cloud-ui --features self-drawn-text
+cargo run --release -p activepanel --features self-drawn-text
 ```
 
 ## 4. 状态归属

@@ -12,6 +12,10 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+# 把依赖的 cloud-ui 切到自绘文本编辑框，方便真机验证 IME。
+self-drawn-text = ["cloud-ui/self-drawn-text"]
+
 [dependencies]
 cloud-ui.workspace = true
 cloud-ui-render.workspace = true

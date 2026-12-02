@@ -4,6 +4,8 @@ ActivePanel 窗口内浮层 demo：主页面 + 三份外部子页面 JSON。
 
 ```bash
 cargo run --release -p activepanel
+# 自绘文本编辑框（含 Windows IME 组合串 / 候选窗）：
+cargo run --release -p activepanel --features self-drawn-text
 ```
 
 - 主页面：`src/app.json`

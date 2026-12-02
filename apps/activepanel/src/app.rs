@@ -293,10 +293,19 @@ mod tests {
                 },
             )
             .collect();
-        assert!(
-            edit_names.iter().any(|name| name == "settings/note"),
-            "子页面编辑框要带前缀：{edit_names:?}"
-        );
+        if cfg!(feature = "self-drawn-text") {
+            assert!(
+                document
+                    .regions
+                    .iter()
+                    .any(|region| region.name == "settings/note")
+            );
+        } else {
+            assert!(
+                edit_names.iter().any(|name| name == "settings/note"),
+                "子页面编辑框要带前缀：{edit_names:?}"
+            );
+        }
         assert_eq!(layout.active_panel_collapsed(NOTES), Some(true));
     }
 
