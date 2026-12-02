@@ -12,11 +12,11 @@ use cloud_ui::{
 };
 use cloud_ui_render::Document;
 use cloud_ui_render::system_fonts;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos,
+    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SetWindowPos,
 };
 
 const BUTTON_WIDTH: f32 = 360.0;
@@ -143,6 +143,16 @@ impl QuickFontBox {
         self.selection.borrow().summary()
     }
 
+    /// 当前字体选择（只读副本）。
+    pub fn selection(&self) -> FontSelection {
+        self.selection.borrow().clone()
+    }
+
+    /// 外部设置字体选择；下次打开辅助窗口时按新值显示。
+    pub fn set_selection(&mut self, selection: FontSelection) {
+        *self.selection.borrow_mut() = selection;
+    }
+
     pub fn is_expanded(&self) -> bool {
         self.expanded
     }
@@ -170,15 +180,36 @@ impl QuickFontBox {
     }
 
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
-        if let AppEvent::DropDownButtonChanged { name, expanded } = event
-            && name == &self.name
-        {
-            if *expanded {
-                self.open(ctx);
-            } else {
+        match event {
+            AppEvent::DropDownButtonChanged { name, expanded } if name == &self.name => {
+                if *expanded {
+                    self.open(ctx);
+                } else {
+                    self.close();
+                }
+            }
+            // 点主窗口里别的同类下拉按钮时，交出当前辅助窗口（资产窃取由对方重新打开）。
+            AppEvent::MouseButton { pressed: true, .. }
+                if self.expanded && !self.cursor_in_button(ctx) =>
+            {
                 self.close();
             }
+            _ => {}
         }
+    }
+
+    fn cursor_in_button(&self, ctx: &Context) -> bool {
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return false;
+        };
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return false;
+        }
+        point.x >= rect.0
+            && point.x < rect.0 + rect.2
+            && point.y >= rect.1
+            && point.y < rect.1 + rect.3
     }
 
     /// 主窗口移动 / 缩放后重新贴住按钮。

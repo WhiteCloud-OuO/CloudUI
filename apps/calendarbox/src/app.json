@@ -2,7 +2,7 @@
   "version": 2,
   "window": {
     "title": "CalendarBox Demo",
-    "size": [760, 560],
+    "size": [760, 600],
     "decorations": "none",
     "title_bar": true,
     "caption_height": 36,
@@ -14,32 +14,50 @@
       { "type": "label", "text": "CalendarBox", "style": "title" },
       {
         "type": "label",
-        "text": "单击标题切换日期 / 月份模式；滚轮和 < > 在日期模式切月、月份模式切年。",
+        "text": "单击标题切换日期 / 月份模式；打开一个日历后点另一个，辅助窗口会转移过去并按新日历的日期重置。",
         "style": "muted"
       },
       {
-        "type": "calendar_box",
-        "name": "date",
-        "selected": "2026-11-30",
-        "placeholder": "请选择日期",
-        "width": 260
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 24 },
+        "children": [
+          {
+            "type": "stem",
+            "layout": { "direction": "column", "gap": 8 },
+            "children": [
+              { "type": "label", "text": "日期框", "style": "muted" },
+              {
+                "type": "calendar_box",
+                "name": "date",
+                "selected": "2026-11-30",
+                "placeholder": "请选择日期",
+                "width": 260
+              },
+              { "type": "label", "text": "{{date_status}}", "style": "muted" }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "column", "gap": 8 },
+            "children": [
+              {
+                "type": "label",
+                "text": "初始月份模式（month_mode = true）",
+                "style": "muted"
+              },
+              {
+                "type": "calendar_box",
+                "name": "months",
+                "selected": "2026-11-15",
+                "width": 260,
+                "month_mode": true
+              },
+              { "type": "label", "text": "{{months_status}}", "style": "muted" }
+            ]
+          }
+        ]
       },
-      { "type": "label", "text": "{{date_status}}", "style": "muted" },
       { "type": "button", "name": "toggle-month", "text": "{{toggle_text}}" },
-      { "type": "spacer", "height": 4 },
-      {
-        "type": "label",
-        "text": "初始 month_mode = true（打开即显示月份网格）：",
-        "style": "muted"
-      },
-      {
-        "type": "calendar_box",
-        "name": "months",
-        "selected": "2026-11-15",
-        "width": 260,
-        "month_mode": true
-      },
-      { "type": "label", "text": "{{months_status}}", "style": "muted" },
       { "type": "spacer", "height": 4 },
       { "type": "label", "text": "Esc 关闭窗口", "style": "muted" }
     ]

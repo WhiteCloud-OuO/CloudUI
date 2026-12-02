@@ -225,6 +225,11 @@ impl QuickColorBox {
         self.color.borrow().hex(self.use_opacity)
     }
 
+    /// 外部设置颜色；打开着的辅助窗口共享同一份颜色状态，会直接跟着变。
+    pub fn set_color(&mut self, color: Rgba) {
+        *self.color.borrow_mut() = color;
+    }
+
     pub fn is_expanded(&self) -> bool {
         self.expanded
     }
