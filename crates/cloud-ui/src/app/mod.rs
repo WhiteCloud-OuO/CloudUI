@@ -53,13 +53,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    AdjustWindowRectEx, CS_DBLCLKS, CreateCaret, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT,
-    HTTRANSPARENT, IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsIconic,
-    IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG,
+    HTTRANSPARENT, HideCaret, IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG,
     PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED,
     SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    SWP_NOZORDER, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
@@ -1344,6 +1344,12 @@ impl AppWindow {
             x: margin + (x * scale).round() as i32,
             y: margin + ((y + height) * scale).round() as i32,
         };
+        // TSF 候选窗在没有文本存储时可能读系统光标位置；放一个隐藏 caret 当锚点。
+        unsafe {
+            let _ = CreateCaret(hwnd, None, 1, (height * scale).round().max(1.0) as i32);
+            let _ = SetCaretPos(point.x, point.y);
+            let _ = HideCaret(Some(hwnd));
+        }
         let himc = unsafe { ImmGetContext(hwnd) };
         if himc.is_invalid() {
             return;
