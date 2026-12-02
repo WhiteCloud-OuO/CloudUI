@@ -44,8 +44,9 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::Ime::{
-    GCS_COMPSTR, GCS_RESULTSTR, HIMC, IME_COMPOSITION_STRING, ImmGetCompositionStringW,
-    ImmGetContext, ImmReleaseContext,
+    CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
+    IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext,
+    ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -344,6 +345,8 @@ pub struct Context {
     keep_hosts: RefCell<Vec<String>>,
     /// 下一帧的延迟重绘请求（例如光标闪烁）。
     redraw_after: Cell<Option<Duration>>,
+    /// 自绘文本编辑框的光标区域（窗口内容坐标、点）；IME 候选窗用。
+    ime_caret: Cell<Option<(f32, f32, f32, f32)>>,
     painter: SharedPainter,
 }
 
@@ -486,6 +489,11 @@ impl Context {
     /// 请求在 `delay` 后重绘一次；用于光标闪烁等低频刷新。
     pub fn request_redraw_after(&self, delay: Duration) {
         self.redraw_after.set(Some(delay));
+    }
+
+    /// 报告自绘文本光标区域，窗口壳用它定位 IME 候选窗。
+    pub fn set_ime_caret(&self, area: Option<(f32, f32, f32, f32)>) {
+        self.ime_caret.set(area);
     }
 
     /// Shift 是否按下；面板键盘移动 / 缩放用。
@@ -785,6 +793,7 @@ fn create_window(
         cursor: None,
         keep_text_hosts: Vec::new(),
         ime_commit_until: None,
+        ime_caret: None,
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_animation: None,
@@ -827,6 +836,8 @@ struct AppWindow {
     keep_text_hosts: Vec<String>,
     /// IME 提交后短暂屏蔽 WM_CHAR / WM_IME_CHAR，避免重复插入。
     ime_commit_until: Option<Instant>,
+    /// 自绘文本光标区域（窗口内容坐标），用于 IME 候选窗。
+    ime_caret: Option<(f32, f32, f32, f32)>,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
@@ -1222,6 +1233,7 @@ impl AppWindow {
             cursor: Cell::new(self.cursor),
             keep_hosts: RefCell::new(Vec::new()),
             redraw_after: Cell::new(None),
+            ime_caret: Cell::new(None),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1263,6 +1275,7 @@ impl AppWindow {
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
+        self.ime_caret = ctx.ime_caret.get();
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_text_edits(hwnd, &mut document, dpi);
@@ -1316,6 +1329,43 @@ impl AppWindow {
     }
 
     /// 让蒙版窗跟住内容区、可见性和层级；主窗口隐藏 / 最小化时一起收起。
+    /// 把 IME 组合窗 / 候选窗定位到自绘光标。
+    fn apply_ime_caret(&self, hwnd: HWND) {
+        let Some((x, y, _width, height)) = self.ime_caret else {
+            return;
+        };
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let scale = dpi as f32 / 96.0;
+        let margin = self.margin(hwnd);
+        let mut point = POINT {
+            x: margin + (x * scale).round() as i32,
+            y: margin + ((y + height) * scale).round() as i32,
+        };
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut point);
+        }
+        let himc = unsafe { ImmGetContext(hwnd) };
+        if himc.is_invalid() {
+            return;
+        }
+        let composition = COMPOSITIONFORM {
+            dwStyle: CFS_POINT,
+            ptCurrentPos: point,
+            rcArea: RECT::default(),
+        };
+        let candidate = CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: CFS_CANDIDATEPOS,
+            ptCurrentPos: point,
+            rcArea: RECT::default(),
+        };
+        unsafe {
+            let _ = ImmSetCompositionWindow(himc, &composition);
+            let _ = ImmSetCandidateWindow(himc, &candidate);
+            let _ = ImmReleaseContext(hwnd, himc);
+        }
+    }
+
     /// 按延迟重绘请求启动 / 停止低频计时器。
     fn schedule_caret_timer(&self, hwnd: HWND, delay: Option<Duration>) {
         unsafe {
@@ -1434,6 +1484,7 @@ impl AppWindow {
             cursor: Cell::new(self.cursor),
             keep_hosts: RefCell::new(Vec::new()),
             redraw_after: Cell::new(None),
+            ime_caret: Cell::new(None),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1465,6 +1516,7 @@ impl AppWindow {
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
+        self.ime_caret = ctx.ime_caret.get();
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
@@ -2383,8 +2435,12 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
-        WM_IME_STARTCOMPOSITION => LRESULT(0),
+        WM_IME_STARTCOMPOSITION => {
+            with_window(hwnd, |window| window.apply_ime_caret(hwnd));
+            LRESULT(0)
+        }
         WM_IME_COMPOSITION => {
+            with_window(hwnd, |window| window.apply_ime_caret(hwnd));
             let himc = unsafe { ImmGetContext(hwnd) };
             if !himc.is_invalid() {
                 let flags = lparam.0 as u32;

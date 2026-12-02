@@ -1228,8 +1228,18 @@ impl AppLayout {
             ctx.request_redraw();
         }
         #[cfg(feature = "self-drawn-text")]
-        if self.state.focused_text.is_some() {
-            ctx.request_redraw_after(Duration::from_millis(500));
+        {
+            let area = self.state.focused_text.as_ref().and_then(|name| {
+                let state = self.state.text_edits.get(name)?;
+                let layout = state.geometry.layout.borrow();
+                let caret = layout.as_ref()?.caret;
+                let content = state.geometry.content.get();
+                Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height))
+            });
+            ctx.set_ime_caret(area);
+            if self.state.focused_text.is_some() {
+                ctx.request_redraw_after(Duration::from_millis(500));
+            }
         }
         self.take_events()
     }

@@ -2,8 +2,8 @@
 
 状态：阶段 0 / 1 已完成：编辑核心、`TextLayout`、`View::self_drawn_text_edit` 和
 `self-drawn-text` feature 下的 JSON `text_edit` / `text_box` 已接通；支持点击 / 拖动定位光标、
-双击选词、基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、Windows IMM32 组合串和
-`TextChanged` / `TextFocusChanged` / `TextPreedit`。候选窗跟随、macOS / Linux 桥尚未接入。
+双击选词、基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、Windows IMM32 组合串与候选窗跟随、
+`TextChanged` / `TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
 feature 默认关闭。
 
 ## 1. 目标
@@ -76,7 +76,8 @@ cloud-ui
 - `AppEvent::ImePreedit` / `ImeCommit` / `ImeCancel` 已能驱动组合串、提交和取消；
 - View 在光标处绘制组合串和下划线；
 - Windows 主窗口已接 IMM32 的 `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，
-  读取组合串并提交结果；候选窗位置尚未跟随光标。
+  读取组合串并提交结果；`TextGeometry` 的光标矩形回传给窗口壳，
+  用 `ImmSetCompositionWindow` / `ImmSetCandidateWindow` 跟随候选窗。
 
 默认不开启，验证用：
 
