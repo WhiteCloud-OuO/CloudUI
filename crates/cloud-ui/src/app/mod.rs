@@ -1460,27 +1460,29 @@ impl AppWindow {
             x: margin + (x * scale).round() as i32,
             y: margin + ((y + height) * scale).round() as i32,
         };
-        if self.ime_caret_applied == Some((point.x, point.y, caret_height)) {
+        let mut screen = point;
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut screen);
+        }
+        let screen_rect = RECT {
+            left: screen.x,
+            top: screen.y,
+            right: screen.x + 1,
+            bottom: screen.y + caret_height,
+        };
+        // 缓存用屏幕坐标：窗口移动后同一客户区位置也要重新上报。
+        if self.ime_caret_applied == Some((screen_rect.left, screen_rect.top, screen_rect.bottom)) {
             return;
         }
-        self.ime_caret_applied = Some((point.x, point.y, caret_height));
+        self.ime_caret_applied = Some((screen_rect.left, screen_rect.top, screen_rect.bottom));
         // 旧式 IME 用隐藏系统光标 / 组合窗定位；TSF 输入法读文本存储的 `GetTextExt`。
         unsafe {
             let _ = CreateCaret(hwnd, None, 1, caret_height);
             let _ = SetCaretPos(point.x, point.y);
             let _ = HideCaret(Some(hwnd));
         }
-        let mut screen = point;
-        unsafe {
-            let _ = ClientToScreen(hwnd, &mut screen);
-        }
         #[cfg(feature = "self-drawn-text")]
-        crate::text_tsf::set_caret_rect(RECT {
-            left: screen.x,
-            top: screen.y,
-            right: screen.x + 1,
-            bottom: screen.y + caret_height,
-        });
+        crate::text_tsf::set_caret_rect(screen_rect);
         // IME 收到布局 / 选区变化后会重新调 `GetTextExt`，候选窗跟着自绘光标走。
         #[cfg(all(windows, feature = "self-drawn-text"))]
         if let Some(tsf) = &self.tsf {
