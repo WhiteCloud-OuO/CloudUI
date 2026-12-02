@@ -219,9 +219,30 @@ pub(crate) fn add_self_drawn<F>(
             italic: false,
         });
     }
+    let mut caret_x = layout.caret.x;
+    if let Some(preedit) = editor.preedit() {
+        let y = top - inner.y + layout.caret.y;
+        let width = measure(&preedit.text, style.font, style.size).0;
+        children.push(Element::Text {
+            x: caret_x,
+            y,
+            text: preedit.text.clone(),
+            size: style.size,
+            slot: style.font,
+            color: text_color,
+            italic: false,
+        });
+        children.push(Element::Line {
+            from: (caret_x, y + layout.caret.height - 1.5),
+            to: (caret_x + width, y + layout.caret.height - 1.5),
+            thickness: 1.0,
+            color: text_color,
+        });
+        caret_x += width;
+    }
     if focused && caret_visible {
         children.push(Element::Rect {
-            x: layout.caret.x,
+            x: caret_x,
             y: top - inner.y + layout.caret.y,
             width: 1.5,
             height: layout.caret.height,

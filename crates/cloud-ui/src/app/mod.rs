@@ -261,6 +261,15 @@ pub enum AppEvent {
         modifiers: u8,
     },
 
+    /// 输入法组合串更新（自绘编辑框）；组合期间不写入正文。
+    ImePreedit(String),
+
+    /// 输入法提交文本（自绘编辑框）。
+    ImeCommit(String),
+
+    /// 输入法取消组合。
+    ImeCancel,
+
     /// 托盘图标事件。
     Tray(TrayEvent),
 

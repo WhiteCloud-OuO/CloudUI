@@ -195,6 +195,9 @@ pub enum LayoutEvent {
 
     /// 自绘文本编辑框获得 / 失去焦点。
     TextFocusChanged { name: String, focused: bool },
+
+    /// 自绘文本编辑框的输入法组合串变化。
+    TextPreedit { name: String, text: String },
 }
 
 /// 跨帧保存的控件状态；窗口句柄、滚动偏移、弹出窗都在这里。
@@ -1704,6 +1707,19 @@ impl AppLayout {
                     }
                     _ => consumed = false,
                 },
+                AppEvent::ImePreedit(text) => {
+                    editor.set_preedit(text.clone(), None);
+                    self.state.events.push(LayoutEvent::TextPreedit {
+                        name: name.clone(),
+                        text: text.clone(),
+                    });
+                }
+                AppEvent::ImeCommit(text) => {
+                    changed = editor.insert(text);
+                }
+                AppEvent::ImeCancel => {
+                    editor.cancel_preedit();
+                }
                 _ => consumed = false,
             }
         }
@@ -5743,6 +5759,56 @@ mod tests {
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert!(editor.cursor().has_selection());
         assert_eq!(editor.cursor().selection().end, editor.text().len());
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn self_drawn_text_edit_ime_preedit_and_commit() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "ab" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::ImePreedit("ni".to_owned())
+        ));
+        {
+            let editor = layout.state.text_edits["input"].editor.borrow();
+            assert_eq!(editor.text(), "ab");
+            assert_eq!(editor.preedit().map(|p| p.text.as_str()), Some("ni"));
+        }
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::ImeCommit("你".to_owned())
+        ));
+        {
+            let editor = layout.state.text_edits["input"].editor.borrow();
+            assert_eq!(editor.text(), "ab你");
+            assert!(editor.preedit().is_none());
+        }
+        assert!(layout.take_events().iter().any(|event| matches!(
+            event,
+            LayoutEvent::TextChanged { name, text } if name == "input" && text == "ab你"
+        )));
     }
 
     #[test]
