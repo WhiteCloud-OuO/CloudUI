@@ -1,0 +1,162 @@
+# 自绘文本编辑框（self-drawn text edit）
+
+状态：设计中；阶段 0（`cloud-ui-text` 编辑核心）已落地，View / AppLayout 与 IME 尚未接入。
+
+## 1. 目标
+
+把 `text_edit` / `text_box` 从「windowless RichEdit + 宿主窗口」改成 Cloud UI 自绘，
+为以后 macOS / Linux 等平台做准备：
+
+- 文字、选区、光标、placeholder、IME preedit 全部画进窗口位图；
+- 编辑状态归 `AppLayout`，输入法只负责 composition；
+- 编辑核心不依赖窗口系统，可以纯 Rust 单测；
+- 迁移期保留 RichEdit 后端，用 feature flag 或版本过渡。
+
+## 2. 分层
+
+```text
+cloud-ui-text（新 crate，纯 Rust）
+  Cursor / Affinity / Selection
+  Editor：插入、删除、移动、选区、preedit、剪贴板文本
+  Layout（后续）：换行、光标矩形、选区矩形、点击命中
+
+cloud-ui
+  AppLayout：TextEditState / TextBoxState、焦点、键盘路由
+  View：背景、文字、选区、光标、preedit
+  Document：ime_target（候选窗位置）
+
+平台层（Windows / macOS / Linux）
+  IME 开关、preedit / commit / cancel、候选窗定位、剪贴板
+```
+
+`cloud-ui-text` 不引用 `windows`、`cloud-ui` 或渲染器，方便跨平台复用和单测。
+
+## 3. 编辑核心
+
+`crates/cloud-ui-text/src/lib.rs`：
+
+- `Cursor { caret, anchor, affinity }`：选区与光标；
+- `Editor`：正文、光标、preedit、revision、numeric / password / max_length；
+- grapheme 级插入与删除，按词移动、双击取词；
+- `set_text` 处理外部 data 改动，保留并夹紧光标；
+- `set_preedit` / `commit_preedit` / `cancel_preedit`；
+- `display_text` 处理密码圆点；
+- `revision` 给布局缓存用。
+
+后续在同一 crate 增加 `layout` 模块：
+
+- 输入：文本、preedit、宽度、字号 / 行高、是否换行、measure 回调；
+- 输出：`lines`、`caret`、`selection` 矩形、点击坐标到 byte index；
+- 单行水平滚动、多行垂直滚动；bidi 先留接口。
+
+## 4. 状态归属
+
+`AppLayout` 新增：
+
+```rust
+struct LayoutState {
+    text_edits: HashMap<String, TextEditState>,
+    focused_text: Option<String>,
+    // ...
+}
+
+struct TextEditState {
+    editor: Editor,
+    last_external: String,
+    style: TextEditStyle,
+}
+```
+
+数据绑定语义：
+
+- data / JSON 里的 `text` 仍然可以控制显示值；
+- 每帧比较 data 文本与 `last_external`：
+  - 没变：保留光标、选区、滚动；
+  - 变了：`editor.set_text`，光标夹紧，preedit 清空；
+- 用户编辑后通知后端，下一帧 data 再传回。
+
+## 5. 焦点与事件
+
+- 点中编辑框：`focused_text = Some(name)`，同时置顶所在面板；
+- 点空白：清除焦点；
+- `Tab` / `Shift+Tab`（后续）按控件顺序移动焦点。
+
+键盘路由：
+
+- `Backspace` / `Delete` / 方向键 / `Home` / `End` / `Ctrl+A/C/X/V`；
+- `Text` 插入字符；
+- 单行 `Enter` 提交，多行插入换行；
+- 编辑框消费后不再交给普通控件；
+- `Esc` 等全局键仍由应用处理。
+
+事件建议迁到布局层，与 `ListSelected` 一致：
+
+```rust
+LayoutEvent::TextChanged { name, text }
+LayoutEvent::TextFocusChanged { name, focused }
+```
+
+迁移期可以暂时保留 `AppEvent::TextChanged`。
+
+## 6. IME
+
+`Document` 暴露：
+
+```rust
+pub struct ImeTarget {
+    pub name: String,
+    pub area: Rect,      // 光标矩形，窗口坐标
+    pub multiline: bool,
+}
+```
+
+窗口壳按 `Document.ime_target` 启用 / 关闭 IME，并设置候选窗位置。
+
+平台桥：
+
+```rust
+trait ImeBridge {
+    fn set_enabled(&mut self, enabled: bool);
+    fn set_caret_area(&mut self, area: Option<Rect>);
+    fn poll(&mut self) -> Vec<ImeEvent>;
+    fn clipboard_get(&self) -> Option<String>;
+    fn clipboard_set(&self, text: &str);
+}
+```
+
+- Windows：主窗口级 TSF 文本存储（复用并改造 `text_edit/tsf.rs`），不再每个编辑框一个宿主窗口；
+- macOS：`NSTextInputClient`；
+- Linux：XIM / IBus；
+- Android：`InputConnection`；
+- iOS：透明 `UITextField` 只做 IME 桥，显示仍自绘。
+
+## 7. 渲染
+
+编辑框区域按顺序输出：
+
+1. 背景 / 边框（沿用 `TextEditStyle`）；
+2. 选区矩形；
+3. 文本行（按滚动偏移平移，clip 到编辑框）；
+4. preedit 文本 + 下划线；
+5. 光标矩形；
+6. placeholder。
+
+后续可加 `Element::InputText` 把一段编辑状态交给渲染器，减少 View 每帧拼元素；
+第一版可以继续用现有 `Element::Text` / `Rect`。
+
+光标闪烁由窗口壳定时器驱动，只在焦点编辑框上请求重绘。
+
+## 8. 迁移阶段
+
+- **阶段 0**：`cloud-ui-text` 编辑核心（已完成）；纯 Rust 测试。
+- **阶段 1**：单行自绘 `text_edit`，先不接 IME；RichEdit 保留 fallback。
+- **阶段 2**：Windows TSF / IMM 接入，多行 `text_box`、剪贴板、拖选、双击选词。
+- **阶段 3**：macOS / Linux / Android / iOS 平台桥；无障碍。
+
+## 9. 风险
+
+- IME / TSF 是最大工作量；候选窗与组合串需要自己维护；
+- 文本布局要处理 CJK、bidi、emoji、组合字符和性能缓存；
+- 自绘后 UIA / AccessKit 需要重新接；
+- 现有应用依赖 `AppEvent::TextChanged` / `TextKey`，需要迁移方案；
+- cpui 是 Apache-2.0，Cloud UI 是 MIT-0；借鉴分层可以，复制代码需保留 Apache 许可与 NOTICE。

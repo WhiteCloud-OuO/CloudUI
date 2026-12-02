@@ -238,6 +238,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloud-ui-text"
+version = "0.0.3"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "cloud-ui-types"
 version = "0.0.3"
 dependencies = [

@@ -1,0 +1,427 @@
+//! 自绘文本编辑核心：光标、选区、grapheme 编辑与 IME 组合。
+//!
+//! 这里不依赖窗口系统，也不负责绘制；`View` / `AppLayout` 把用户输入交给 [`Editor`]，
+//! 再按它给出的 `text` / `cursor` / `preedit` 画文字、选区和光标。
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+/// 密码模式每个 grapheme 显示的字符。
+pub const MASK: &str = "•";
+
+/// 光标在双向文字交界处画在哪一侧。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Affinity {
+    /// 贴在前一个字符后面，正常输入后的状态。
+    #[default]
+    Before,
+    /// 贴在后一个字符前面。
+    After,
+}
+
+/// 一个选区：`anchor` 到 `caret`，两者相等时是普通光标。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cursor {
+    /// 输入与移动发生的位置。
+    pub caret: usize,
+    /// 选区的另一端。
+    pub anchor: usize,
+    /// 光标画在哪一侧。
+    pub affinity: Affinity,
+}
+
+impl Cursor {
+    /// 在 `pos` 放一个折叠光标。
+    pub fn at(pos: usize) -> Self {
+        Self {
+            caret: pos,
+            anchor: pos,
+            affinity: Affinity::Before,
+        }
+    }
+
+    /// 从 `anchor` 选到 `caret`。
+    pub fn span(anchor: usize, caret: usize) -> Self {
+        Self {
+            caret,
+            anchor,
+            affinity: Affinity::Before,
+        }
+    }
+
+    /// 选中整段文本，光标在末尾。
+    pub fn all(text: &str) -> Self {
+        Self::span(0, text.len())
+    }
+
+    /// 选区的字节范围。
+    pub fn selection(self) -> Range<usize> {
+        self.caret.min(self.anchor)..self.caret.max(self.anchor)
+    }
+
+    /// 是否有非空选区。
+    pub fn has_selection(self) -> bool {
+        self.caret != self.anchor
+    }
+
+    /// 移动光标；`extend` 为真时保留 `anchor`。
+    pub fn move_to(&mut self, pos: usize, extend: bool) {
+        self.move_to_side(pos, Affinity::Before, extend);
+    }
+
+    /// 移动光标并指定画在哪一侧。
+    pub fn move_to_side(&mut self, pos: usize, affinity: Affinity, extend: bool) {
+        (self.caret, self.affinity) = (pos, affinity);
+        if !extend {
+            self.anchor = pos;
+        }
+    }
+
+    /// 文本外部变化后把两端夹到合法边界。
+    pub fn clamp(self, text: &str) -> Self {
+        let fit = |mut pos: usize| {
+            pos = pos.min(text.len());
+            while !text.is_char_boundary(pos) {
+                pos -= 1;
+            }
+            pos
+        };
+        Self {
+            caret: fit(self.caret),
+            anchor: fit(self.anchor),
+            affinity: self.affinity,
+        }
+    }
+}
+
+/// 输入法正在组合的文本；组合期间不进入正文。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Preedit {
+    /// 组合串。
+    pub text: String,
+    /// 组合串内部的光标范围（字节）。
+    pub cursor: Option<(usize, usize)>,
+}
+
+/// 一块自绘文本编辑器的状态。
+#[derive(Debug, Clone)]
+pub struct Editor {
+    text: String,
+    cursor: Cursor,
+    preedit: Option<Preedit>,
+    revision: u64,
+    numeric: bool,
+    password: bool,
+    max_length: Option<usize>,
+}
+
+impl Editor {
+    /// 用一段文本建编辑器，光标在末尾。
+    pub fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let cursor = Cursor::at(text.len());
+        Self {
+            text,
+            cursor,
+            preedit: None,
+            revision: 0,
+            numeric: false,
+            password: false,
+            max_length: None,
+        }
+    }
+
+    /// 只有数字能输入。
+    pub fn numeric(mut self, numeric: bool) -> Self {
+        self.numeric = numeric;
+        self
+    }
+
+    /// 显示成圆点。
+    pub fn password(mut self, password: bool) -> Self {
+        self.password = password;
+        self
+    }
+
+    /// 最多允许的 grapheme 数。
+    pub fn max_length(mut self, max_length: Option<usize>) -> Self {
+        self.max_length = max_length;
+        self
+    }
+
+    /// 正文。
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// 文本修订号；每次正文变化加一，布局缓存用。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// 当前光标 / 选区。
+    pub fn cursor(&self) -> Cursor {
+        self.cursor
+    }
+
+    /// 直接设置光标；会夹到合法边界。
+    pub fn set_cursor(&mut self, cursor: Cursor) {
+        self.cursor = cursor.clamp(&self.text);
+    }
+
+    /// 当前组合串。
+    pub fn preedit(&self) -> Option<&Preedit> {
+        self.preedit.as_ref()
+    }
+
+    /// 正文是否为空。
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// 显示用文本：密码模式每个 grapheme 换成一个圆点。
+    pub fn display_text(&self) -> Cow<'_, str> {
+        if self.password {
+            Cow::Owned(MASK.repeat(self.text.graphemes(true).count()))
+        } else {
+            Cow::Borrowed(&self.text)
+        }
+    }
+
+    /// 外部 data 改了文本：保留光标位置并夹到新文本里。
+    pub fn set_text(&mut self, text: &str) -> bool {
+        if self.text == text {
+            self.cursor = self.cursor.clamp(text);
+            return false;
+        }
+        self.text.clear();
+        self.text.push_str(text);
+        self.preedit = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.cursor = self.cursor.clamp(text);
+        true
+    }
+
+    /// 插入一段用户输入；替换选区、过滤数字、截断到最大长度。
+    pub fn insert(&mut self, input: &str) -> bool {
+        let input = self.filter(input);
+        if input.is_empty() {
+            return false;
+        }
+        let range = self.cursor.selection();
+        let selected = self.text[range.clone()].graphemes(true).count();
+        let mut input = input;
+        if let Some(max) = self.max_length {
+            let total = self.text.graphemes(true).count();
+            let allowed = max.saturating_sub(total.saturating_sub(selected));
+            input = truncate_graphemes(&input, allowed).to_owned();
+        }
+        if input.is_empty() {
+            return false;
+        }
+        self.preedit = None;
+        self.replace(range, &input);
+        true
+    }
+
+    /// 退格：删除选区或前一个 grapheme。
+    pub fn backspace(&mut self) -> bool {
+        self.preedit = None;
+        if !self.cursor.has_selection() {
+            self.cursor.anchor = prev_grapheme(&self.text, self.cursor.caret);
+        }
+        self.delete_selection()
+    }
+
+    /// 向前删除：删除选区或后一个 grapheme。
+    pub fn delete(&mut self) -> bool {
+        self.preedit = None;
+        if !self.cursor.has_selection() {
+            self.cursor.anchor = next_grapheme(&self.text, self.cursor.caret);
+        }
+        self.delete_selection()
+    }
+
+    /// 全选。
+    pub fn select_all(&mut self) {
+        self.cursor = Cursor::all(&self.text);
+    }
+
+    /// 左右移动；`word` 按词，`extend` 保留选区。
+    pub fn move_horizontal(&mut self, right: bool, word: bool, extend: bool) {
+        let pos = match (right, word) {
+            (true, true) => next_word(&self.text, self.cursor.caret),
+            (false, true) => prev_word(&self.text, self.cursor.caret),
+            (true, false) => next_grapheme(&self.text, self.cursor.caret),
+            (false, false) => prev_grapheme(&self.text, self.cursor.caret),
+        };
+        self.cursor.move_to(pos, extend);
+    }
+
+    /// 移到正文开头；多行布局接入后再按当前行细化。
+    pub fn move_home(&mut self, extend: bool) {
+        self.cursor.move_to(0, extend);
+    }
+
+    /// 移到正文末尾；多行布局接入后再按当前行细化。
+    pub fn move_end(&mut self, extend: bool) {
+        self.cursor.move_to(self.text.len(), extend);
+    }
+
+    /// 选中的文本。
+    pub fn selected_text(&self) -> Option<&str> {
+        let range = self.cursor.selection();
+        (!range.is_empty()).then(|| &self.text[range])
+    }
+
+    /// 复制选区。
+    pub fn copy(&self) -> Option<&str> {
+        self.selected_text()
+    }
+
+    /// 剪切选区。
+    pub fn cut(&mut self) -> Option<String> {
+        let range = self.cursor.selection();
+        if range.is_empty() {
+            return None;
+        }
+        self.preedit = None;
+        let cut = self.text[range.clone()].to_owned();
+        self.text.replace_range(range.clone(), "");
+        self.revision = self.revision.wrapping_add(1);
+        self.cursor = Cursor::at(range.start);
+        Some(cut)
+    }
+
+    /// 粘贴文本，等同一次插入。
+    pub fn paste(&mut self, text: &str) -> bool {
+        self.insert(text)
+    }
+
+    /// 设置输入法组合串；空串结束组合。
+    pub fn set_preedit(&mut self, text: impl Into<String>, cursor: Option<(usize, usize)>) {
+        let text = text.into();
+        if text.is_empty() {
+            self.preedit = None;
+            return;
+        }
+        let cursor = cursor
+            .map(|(a, b)| (boundary(&text, a), boundary(&text, b)))
+            .filter(|(a, b)| a <= b);
+        self.preedit = Some(Preedit { text, cursor });
+    }
+
+    /// 提交组合串并清除组合状态。
+    pub fn commit_preedit(&mut self) -> bool {
+        let Some(preedit) = self.preedit.take() else {
+            return false;
+        };
+        self.insert(&preedit.text);
+        true
+    }
+
+    /// 取消组合。
+    pub fn cancel_preedit(&mut self) -> bool {
+        self.preedit.take().is_some()
+    }
+
+    /// `pos` 所在的词；双击选词用。
+    pub fn word_at(&self, pos: usize) -> Range<usize> {
+        word_at(&self.text, pos)
+    }
+
+    fn filter(&self, input: &str) -> String {
+        if self.numeric {
+            input.chars().filter(char::is_ascii_digit).collect()
+        } else {
+            input.to_owned()
+        }
+    }
+
+    fn delete_selection(&mut self) -> bool {
+        let range = self.cursor.selection();
+        if range.is_empty() {
+            return false;
+        }
+        self.text.replace_range(range.clone(), "");
+        self.revision = self.revision.wrapping_add(1);
+        self.cursor = Cursor::at(range.start);
+        true
+    }
+
+    fn replace(&mut self, range: Range<usize>, insert: &str) {
+        self.text.replace_range(range.clone(), insert);
+        self.revision = self.revision.wrapping_add(1);
+        self.cursor = Cursor::at(range.start + insert.len());
+    }
+}
+
+/// 删掉选区或前后一个 grapheme 的复制实现，供 [`Editor`] 使用。
+fn truncate_graphemes(text: &str, max: usize) -> &str {
+    if max == 0 {
+        return "";
+    }
+    match text.grapheme_indices(true).nth(max) {
+        Some((at, _)) => &text[..at],
+        None => text,
+    }
+}
+
+fn boundary(text: &str, mut pos: usize) -> usize {
+    pos = pos.min(text.len());
+    while !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    pos
+}
+
+/// 前一个 grapheme 的起点。
+pub fn prev_grapheme(text: &str, pos: usize) -> usize {
+    text[..pos]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(at, _)| at)
+}
+
+/// 后一个 grapheme 的终点。
+pub fn next_grapheme(text: &str, pos: usize) -> usize {
+    pos + text[pos..].graphemes(true).next().map_or(0, str::len)
+}
+
+fn is_word(segment: &str) -> bool {
+    segment.chars().any(char::is_alphanumeric)
+}
+
+/// 上一个词的起点。
+pub fn prev_word(text: &str, pos: usize) -> usize {
+    text[..pos]
+        .split_word_bound_indices()
+        .rev()
+        .find(|(_, word)| is_word(word))
+        .map_or(0, |(at, _)| at)
+}
+
+/// 下一个词的终点。
+pub fn next_word(text: &str, pos: usize) -> usize {
+    text[pos..]
+        .split_word_bound_indices()
+        .find(|(_, word)| is_word(word))
+        .map_or(text.len(), |(at, word)| pos + at + word.len())
+}
+
+/// `pos` 所在的词；没有词时是空范围。
+pub fn word_at(text: &str, pos: usize) -> Range<usize> {
+    let mut last = 0..0;
+    for (at, word) in text.split_word_bound_indices() {
+        last = at..at + word.len();
+        if pos < at + word.len() {
+            break;
+        }
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests;
