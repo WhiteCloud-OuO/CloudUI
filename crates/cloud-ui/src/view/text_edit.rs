@@ -134,6 +134,7 @@ pub(crate) fn add_self_drawn<F>(
     editor: &Rc<RefCell<Editor>>,
     geometry: &TextGeometry,
     style: &TextEditStyle,
+    multiline: bool,
     focused: bool,
     caret_visible: bool,
     measure: &mut F,
@@ -178,7 +179,7 @@ pub(crate) fn add_self_drawn<F>(
         &editor,
         LayoutStyle {
             width: inner.width,
-            wrap: false,
+            wrap: multiline && style.auto_line_wrap,
             line_height,
         },
         |text| measure(text, style.font, style.size).0,
@@ -364,9 +365,10 @@ impl super::View {
         )
     }
 
-    /// 加一个自绘单行文本输入；编辑状态由调用方持有的 [`Editor`] 提供。
+    /// 加一个自绘文本输入；编辑状态由调用方持有的 [`Editor`] 提供。
     ///
-    /// 目前只负责绘制与命中区域，键盘 / IME 路由还未接入 `AppLayout`。
+    /// 绘制与点击命中已接入；`self-drawn-text` feature 下由 `AppLayout` 负责焦点、键盘和鼠标。
+    #[allow(clippy::too_many_arguments)]
     pub fn self_drawn_text_edit(
         &mut self,
         name: impl Into<String>,
@@ -375,6 +377,7 @@ impl super::View {
         style: TextEditStyle,
         focused: bool,
         caret_visible: bool,
+        multiline: bool,
     ) -> cloud_ui_core::NodeId {
         let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::Control);
         node.width = cloud_ui_core::SizeSpec::Auto;
@@ -386,6 +389,7 @@ impl super::View {
                 editor,
                 geometry,
                 style,
+                multiline,
                 focused,
                 caret_visible,
             },
@@ -430,6 +434,7 @@ mod tests {
             TextEditStyle::default(),
             true,
             true,
+            false,
         );
         let document =
             view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));

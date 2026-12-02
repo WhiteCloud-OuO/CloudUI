@@ -954,6 +954,7 @@ enum Widget {
         editor: Rc<RefCell<cloud_ui_text::Editor>>,
         geometry: Rc<text_edit::TextGeometry>,
         style: TextEditStyle,
+        multiline: bool,
         focused: bool,
         caret_visible: bool,
     },
@@ -2074,6 +2075,7 @@ impl View {
                 editor,
                 geometry,
                 style,
+                multiline,
                 focused,
                 caret_visible,
             }) => {
@@ -2084,6 +2086,7 @@ impl View {
                     editor,
                     geometry,
                     style,
+                    *multiline,
                     *focused,
                     *caret_visible,
                     measure,

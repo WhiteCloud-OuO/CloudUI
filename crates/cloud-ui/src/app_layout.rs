@@ -40,6 +40,8 @@ use std::time::{Duration, Instant};
 use cloud_ui_core::{Edges, GridTrack, NodeId, Rect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(feature = "self-drawn-text")]
+use windows::Win32::Foundation::HWND;
 
 use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
 use crate::view::{
@@ -262,6 +264,7 @@ struct TextEditState {
     editor: std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
     geometry: std::rc::Rc<crate::view::text_edit::TextGeometry>,
     style: TextEditStyle,
+    multiline: bool,
     last_external: String,
     numeric: bool,
 }
@@ -275,6 +278,7 @@ impl LayoutState {
         text: &str,
         numeric: bool,
         style: &TextEditStyle,
+        multiline: bool,
     ) -> (
         std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
         std::rc::Rc<crate::view::text_edit::TextGeometry>,
@@ -285,11 +289,13 @@ impl LayoutState {
                 editor: std::rc::Rc::new(std::cell::RefCell::new(editor)),
                 geometry: std::rc::Rc::new(crate::view::text_edit::TextGeometry::default()),
                 style: style.clone(),
+                multiline,
                 last_external: text.to_owned(),
                 numeric,
             }
         });
         entry.style = style.clone();
+        entry.multiline = multiline;
         if entry.numeric != numeric {
             entry.numeric = numeric;
             let mut fresh =
@@ -1309,7 +1315,13 @@ impl AppLayout {
             return;
         }
         #[cfg(feature = "self-drawn-text")]
-        if self.handle_self_drawn_text(ctx.shift_down(), ctx.ctrl_down(), offset, event) {
+        if self.handle_self_drawn_text(
+            ctx.shift_down(),
+            ctx.ctrl_down(),
+            Some(ctx.hwnd()),
+            offset,
+            event,
+        ) {
             return;
         }
         // 同一时间只保留一个下拉式辅助窗口，避免两个顶层弹出窗互相抢焦点。
@@ -1560,6 +1572,7 @@ impl AppLayout {
         &mut self,
         shift: bool,
         ctrl: bool,
+        owner: Option<HWND>,
         offset: (f32, f32),
         event: &AppEvent,
     ) -> bool {
@@ -1641,11 +1654,36 @@ impl AppLayout {
                 AppEvent::Key { vk, pressed: true } => match *vk {
                     0x08 => changed = editor.backspace(),
                     0x2E => changed = editor.delete(),
+                    0x0D if self.state.text_edits[&name].multiline => {
+                        changed = editor.insert("\n");
+                    }
                     0x25 => editor.move_horizontal(false, ctrl, shift),
                     0x27 => editor.move_horizontal(true, ctrl, shift),
                     0x24 => editor.move_home(shift),
                     0x23 => editor.move_end(shift),
                     0x41 if ctrl => editor.select_all(),
+                    0x43 if ctrl => {
+                        if let Some(text) = editor.copy().map(str::to_owned)
+                            && let Some(owner) = owner
+                        {
+                            crate::clipboard::set(owner, &text);
+                        }
+                    }
+                    0x58 if ctrl => {
+                        if let Some(text) = editor.cut()
+                            && let Some(owner) = owner
+                        {
+                            crate::clipboard::set(owner, &text);
+                        }
+                        changed = true;
+                    }
+                    0x56 if ctrl => {
+                        if let Some(owner) = owner
+                            && let Some(text) = crate::clipboard::text(owner)
+                        {
+                            changed = editor.insert(&text);
+                        }
+                    }
                     _ => consumed = false,
                 },
                 _ => consumed = false,
@@ -2555,9 +2593,18 @@ fn build_node(
             #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
-                let (editor, geometry) = state.text_editor(name, &text, style.numeric_mode, &style);
+                let (editor, geometry) =
+                    state.text_editor(name, &text, style.numeric_mode, &style, false);
                 let focused = state.focused_text.as_deref() == Some(name.as_str());
-                view.self_drawn_text_edit(name.clone(), editor, geometry, style, focused, true);
+                view.self_drawn_text_edit(
+                    name.clone(),
+                    editor,
+                    geometry,
+                    style,
+                    focused,
+                    true,
+                    false,
+                );
             }
             #[cfg(not(feature = "self-drawn-text"))]
             view.text_edit(name, resolve(text, data), style);
@@ -2572,6 +2619,22 @@ fn build_node(
             if let Some(auto_wrap) = auto_wrap {
                 style.auto_line_wrap = auto_wrap.resolve(data);
             }
+            #[cfg(feature = "self-drawn-text")]
+            {
+                let text = resolve(text, data);
+                let (editor, geometry) = state.text_editor(name, &text, false, &style, true);
+                let focused = state.focused_text.as_deref() == Some(name.as_str());
+                view.self_drawn_text_edit(
+                    name.clone(),
+                    editor,
+                    geometry,
+                    style,
+                    focused,
+                    true,
+                    true,
+                );
+            }
+            #[cfg(not(feature = "self-drawn-text"))]
             view.text_box(name, resolve(text, data), style);
         }
         Node::RadioButton {
@@ -5604,6 +5667,7 @@ mod tests {
         layout.handle_self_drawn_text(
             false,
             false,
+            None,
             (0.0, 0.0),
             &AppEvent::RegionClicked("input".to_owned()),
         );
@@ -5611,6 +5675,7 @@ mod tests {
         assert!(layout.handle_self_drawn_text(
             false,
             false,
+            None,
             (0.0, 0.0),
             &AppEvent::Text("c".to_owned())
         ));
@@ -5645,7 +5710,7 @@ mod tests {
             x: content.x + 2.0,
             y: content.y + 2.0,
         };
-        layout.handle_self_drawn_text(false, false, (0.0, 0.0), &press);
+        layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &press);
         assert_eq!(layout.state.focused_text.as_deref(), Some("input"));
         assert!(layout.state.text_drag.is_some());
 
@@ -5654,7 +5719,7 @@ mod tests {
             x: pointer,
             y: content.y + 2.0,
         };
-        assert!(layout.handle_self_drawn_text(false, false, (0.0, 0.0), &moved));
+        assert!(layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &moved));
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert!(editor.cursor().has_selection());
         assert_eq!(editor.cursor().selection().end, editor.text().len());

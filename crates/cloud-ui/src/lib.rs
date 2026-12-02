@@ -24,6 +24,8 @@ pub mod app_layout;
 pub mod auxiliary;
 #[cfg(windows)]
 pub mod auxiliary_window_template;
+#[cfg(all(windows, feature = "self-drawn-text"))]
+mod clipboard;
 #[cfg(windows)]
 mod current;
 #[cfg(windows)]
