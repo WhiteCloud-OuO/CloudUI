@@ -216,6 +216,12 @@ struct LayoutState {
     /// 实验性自绘编辑框的当前焦点。
     #[cfg(feature = "self-drawn-text")]
     focused_text: Option<String>,
+    /// 自绘编辑框的拖选状态：(控件名, 锚点)。
+    #[cfg(feature = "self-drawn-text")]
+    text_drag: Option<(String, usize)>,
+    /// 上一次点击编辑框，用于双击选词。
+    #[cfg(feature = "self-drawn-text")]
+    last_text_click: Option<(String, Instant, (f32, f32))>,
     events: Vec<LayoutEvent>,
 }
 
@@ -254,6 +260,8 @@ struct PanelResize {
 #[cfg(feature = "self-drawn-text")]
 struct TextEditState {
     editor: std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
+    geometry: std::rc::Rc<crate::view::text_edit::TextGeometry>,
+    style: TextEditStyle,
     last_external: String,
     numeric: bool,
 }
@@ -266,15 +274,22 @@ impl LayoutState {
         name: &str,
         text: &str,
         numeric: bool,
-    ) -> std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>> {
+        style: &TextEditStyle,
+    ) -> (
+        std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
+        std::rc::Rc<crate::view::text_edit::TextGeometry>,
+    ) {
         let entry = self.text_edits.entry(name.to_owned()).or_insert_with(|| {
             let editor = cloud_ui_text::Editor::new(text).numeric(numeric);
             TextEditState {
                 editor: std::rc::Rc::new(std::cell::RefCell::new(editor)),
+                geometry: std::rc::Rc::new(crate::view::text_edit::TextGeometry::default()),
+                style: style.clone(),
                 last_external: text.to_owned(),
                 numeric,
             }
         });
+        entry.style = style.clone();
         if entry.numeric != numeric {
             entry.numeric = numeric;
             let mut fresh =
@@ -286,7 +301,10 @@ impl LayoutState {
             entry.editor.borrow_mut().set_text(text);
             entry.last_external = text.to_owned();
         }
-        std::rc::Rc::clone(&entry.editor)
+        (
+            std::rc::Rc::clone(&entry.editor),
+            std::rc::Rc::clone(&entry.geometry),
+        )
     }
 }
 
@@ -1291,7 +1309,7 @@ impl AppLayout {
             return;
         }
         #[cfg(feature = "self-drawn-text")]
-        if self.handle_self_drawn_text(ctx.shift_down(), ctx.ctrl_down(), event) {
+        if self.handle_self_drawn_text(ctx.shift_down(), ctx.ctrl_down(), offset, event) {
             return;
         }
         // 同一时间只保留一个下拉式辅助窗口，避免两个顶层弹出窗互相抢焦点。
@@ -1443,9 +1461,141 @@ impl AppLayout {
         true
     }
 
+    /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
+    #[cfg(feature = "self-drawn-text")]
+    fn press_text_edit(&mut self, point: (f32, f32)) {
+        let found = self
+            .state
+            .text_edits
+            .iter()
+            .find(|(_, state)| contains(state.geometry.rect.get(), point.0, point.1))
+            .map(|(name, _)| name.clone());
+        let Some(name) = found else {
+            if let Some(previous) = self.state.focused_text.take() {
+                self.state.events.push(LayoutEvent::TextFocusChanged {
+                    name: previous,
+                    focused: false,
+                });
+            }
+            self.state.text_drag = None;
+            return;
+        };
+        self.focus_text(&name);
+        let Some((editor, geometry)) = self.text_edit_target(&name) else {
+            return;
+        };
+        let Some((x, y)) = geometry.content_position(point) else {
+            return;
+        };
+        let Some(cursor) = geometry
+            .layout
+            .borrow()
+            .as_ref()
+            .map(|layout| layout.hit_test(&editor.borrow(), x, y))
+        else {
+            return;
+        };
+        let now = Instant::now();
+        let double = self
+            .state
+            .last_text_click
+            .as_ref()
+            .is_some_and(|(previous, at, position)| {
+                previous == &name
+                    && now.duration_since(*at) <= Duration::from_millis(400)
+                    && (position.0 - point.0).hypot(position.1 - point.1) < 4.0
+            });
+        {
+            let mut editor = editor.borrow_mut();
+            editor.set_cursor(cursor);
+            if double {
+                let word = editor.word_at(cursor.caret);
+                editor.set_cursor(cloud_ui_text::Cursor::span(word.start, word.end));
+            }
+        }
+        self.state.text_drag = if double {
+            None
+        } else {
+            Some((name.clone(), editor.borrow().cursor().caret))
+        };
+        self.state.last_text_click = Some((name, now, point));
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    fn text_edit_target(
+        &self,
+        name: &str,
+    ) -> Option<(
+        std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
+        std::rc::Rc<crate::view::text_edit::TextGeometry>,
+    )> {
+        self.state.text_edits.get(name).map(|state| {
+            (
+                std::rc::Rc::clone(&state.editor),
+                std::rc::Rc::clone(&state.geometry),
+            )
+        })
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    fn focus_text(&mut self, name: &str) {
+        if self.state.focused_text.as_deref() == Some(name) {
+            return;
+        }
+        if let Some(previous) = self.state.focused_text.replace(name.to_owned()) {
+            self.state.events.push(LayoutEvent::TextFocusChanged {
+                name: previous,
+                focused: false,
+            });
+        }
+        self.state.events.push(LayoutEvent::TextFocusChanged {
+            name: name.to_owned(),
+            focused: true,
+        });
+    }
+
     /// 实验性自绘编辑框：焦点、文本输入与基础编辑键。返回 `true` 表示事件已消费。
     #[cfg(feature = "self-drawn-text")]
-    fn handle_self_drawn_text(&mut self, shift: bool, ctrl: bool, event: &AppEvent) -> bool {
+    fn handle_self_drawn_text(
+        &mut self,
+        shift: bool,
+        ctrl: bool,
+        offset: (f32, f32),
+        event: &AppEvent,
+    ) -> bool {
+        if let AppEvent::MouseButton {
+            button: MouseButton::Left,
+            pressed,
+            x,
+            y,
+        } = event
+        {
+            let window = (*x + offset.0, *y + offset.1);
+            if *pressed {
+                self.press_text_edit(window);
+            } else {
+                self.state.text_drag = None;
+            }
+            return false;
+        }
+        if let AppEvent::MouseMoved { x, y } = event
+            && let Some((name, anchor)) = self.state.text_drag.clone()
+        {
+            let window = (*x + offset.0, *y + offset.1);
+            if let Some((editor, geometry)) = self.text_edit_target(&name)
+                && let Some(content) = geometry.content_position(window)
+                && let Some(cursor) = geometry
+                    .layout
+                    .borrow()
+                    .as_ref()
+                    .map(|layout| layout.hit_test(&editor.borrow(), content.0, content.1))
+            {
+                editor
+                    .borrow_mut()
+                    .set_cursor(cloud_ui_text::Cursor::span(anchor, cursor.caret));
+            }
+            return true;
+        }
         if let AppEvent::RegionClicked(name) = event {
             if self.state.text_edits.contains_key(name) {
                 if self.state.focused_text.as_deref() != Some(name.as_str()) {
@@ -2405,9 +2555,9 @@ fn build_node(
             #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
-                let editor = state.text_editor(name, &text, style.numeric_mode);
+                let (editor, geometry) = state.text_editor(name, &text, style.numeric_mode, &style);
                 let focused = state.focused_text.as_deref() == Some(name.as_str());
-                view.self_drawn_text_edit(name.clone(), editor, style, focused, true);
+                view.self_drawn_text_edit(name.clone(), editor, geometry, style, focused, true);
             }
             #[cfg(not(feature = "self-drawn-text"))]
             view.text_edit(name, resolve(text, data), style);
@@ -5451,9 +5601,19 @@ mod tests {
         );
         assert!(document.regions.iter().any(|region| region.name == "input"));
 
-        layout.handle_self_drawn_text(false, false, &AppEvent::RegionClicked("input".to_owned()));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
         assert_eq!(layout.state.focused_text.as_deref(), Some("input"));
-        assert!(layout.handle_self_drawn_text(false, false, &AppEvent::Text("c".to_owned())));
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            (0.0, 0.0),
+            &AppEvent::Text("c".to_owned())
+        ));
         assert_eq!(
             layout.state.text_edits["input"].editor.borrow().text(),
             "abc"
@@ -5463,6 +5623,41 @@ mod tests {
             event,
             LayoutEvent::TextChanged { name, text } if name == "input" && text == "abc"
         )));
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn self_drawn_text_edit_mouse_positions_and_drags() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abcd" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let content = layout.state.text_edits["input"].geometry.content.get();
+        let press = AppEvent::MouseButton {
+            button: MouseButton::Left,
+            pressed: true,
+            x: content.x + 2.0,
+            y: content.y + 2.0,
+        };
+        layout.handle_self_drawn_text(false, false, (0.0, 0.0), &press);
+        assert_eq!(layout.state.focused_text.as_deref(), Some("input"));
+        assert!(layout.state.text_drag.is_some());
+
+        let pointer = content.x + 40.0;
+        let moved = AppEvent::MouseMoved {
+            x: pointer,
+            y: content.y + 2.0,
+        };
+        assert!(layout.handle_self_drawn_text(false, false, (0.0, 0.0), &moved));
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert!(editor.cursor().has_selection());
+        assert_eq!(editor.cursor().selection().end, editor.text().len());
     }
 
     #[test]

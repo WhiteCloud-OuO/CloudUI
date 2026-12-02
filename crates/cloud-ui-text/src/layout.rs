@@ -37,6 +37,13 @@ pub struct Caret {
     pub line: usize,
 }
 
+/// 一行的可点击边界（显示文本 byte 位置 + x）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextStop {
+    pub pos: usize,
+    pub x: f32,
+}
+
 /// 矩形（相对编辑框内容左上角）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutRect {
@@ -50,6 +57,8 @@ pub struct LayoutRect {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextLayout {
     pub lines: Vec<Line>,
+    /// 每行的边界；`stops[line]` 从行首到行尾。
+    pub stops: Vec<Vec<TextStop>>,
     pub caret: Caret,
     pub selection: Vec<LayoutRect>,
     pub content_width: f32,
@@ -122,6 +131,22 @@ pub fn layout(
         &mut measure,
     );
 
+    let mut stops = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let mut row = vec![TextStop {
+            pos: line.start,
+            x: 0.0,
+        }];
+        for (offset, grapheme) in text[line.start..line.end].grapheme_indices(true) {
+            let pos = line.start + offset + grapheme.len();
+            row.push(TextStop {
+                pos,
+                x: measure(&text[line.start..pos]),
+            });
+        }
+        stops.push(row);
+    }
+
     let caret_pos = display_position(editor, editor.cursor().caret);
     let caret_line = lines
         .iter()
@@ -157,6 +182,7 @@ pub fn layout(
     let content_height = (lines.len() as f32 * line_height).max(line_height);
     TextLayout {
         lines,
+        stops,
         caret,
         selection,
         content_width,
@@ -166,36 +192,26 @@ pub fn layout(
 
 impl TextLayout {
     /// 把内容坐标 `(x, y)` 换成编辑器光标；超出编辑框时夹到首 / 尾。
-    pub fn hit_test(
-        &self,
-        editor: &Editor,
-        x: f32,
-        y: f32,
-        measure: impl Fn(&str) -> f32,
-    ) -> Cursor {
+    pub fn hit_test(&self, editor: &Editor, x: f32, y: f32) -> Cursor {
         let line_height = self.caret.height.max(1.0);
         let index = ((y / line_height).floor().max(0.0) as usize).min(self.lines.len() - 1);
-        let line = self.lines[index];
-        let display = editor.display_text();
-        let text = &display[line.start..line.end];
+        let row = &self.stops[index];
         let local = x.max(0.0);
         let mut previous_x = 0.0;
-        let mut previous_pos = line.start;
-        for (offset, grapheme) in text.grapheme_indices(true) {
-            let next = line.start + offset + grapheme.len();
-            let next_x = measure(&display[line.start..next]);
-            if local <= next_x {
-                let pos = if local - previous_x < next_x - local {
+        let mut previous_pos = self.lines[index].start;
+        for stop in row {
+            if local <= stop.x {
+                let pos = if local - previous_x < stop.x - local {
                     previous_pos
                 } else {
-                    next
+                    stop.pos
                 };
                 return Cursor::at(original_position(editor, pos));
             }
-            previous_x = next_x;
-            previous_pos = next;
+            previous_x = stop.x;
+            previous_pos = stop.pos;
         }
-        Cursor::at(original_position(editor, line.end))
+        Cursor::at(original_position(editor, self.lines[index].end))
     }
 }
 
@@ -294,9 +310,9 @@ mod tests {
     fn hit_test_finds_the_nearest_boundary() {
         let editor = Editor::new("abc");
         let layout = layout(&editor, style(100.0, false), measure);
-        assert_eq!(layout.hit_test(&editor, 12.0, 5.0, measure).caret, 1);
-        assert_eq!(layout.hit_test(&editor, 2.0, 5.0, measure).caret, 0);
-        assert_eq!(layout.hit_test(&editor, 90.0, 5.0, measure).caret, 3);
+        assert_eq!(layout.hit_test(&editor, 12.0, 5.0).caret, 1);
+        assert_eq!(layout.hit_test(&editor, 2.0, 5.0).caret, 0);
+        assert_eq!(layout.hit_test(&editor, 90.0, 5.0).caret, 3);
     }
 
     #[test]
@@ -305,7 +321,7 @@ mod tests {
         editor.set_cursor(Cursor::at(2));
         let layout = layout(&editor, style(100.0, false), measure);
         assert_eq!(layout.caret.x, 20.0);
-        assert_eq!(layout.hit_test(&editor, 5.0, 0.0, measure).caret, 1);
+        assert_eq!(layout.hit_test(&editor, 5.0, 0.0).caret, 1);
     }
 
     #[test]

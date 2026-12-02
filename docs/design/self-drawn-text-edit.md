@@ -1,9 +1,9 @@
 # 自绘文本编辑框（self-drawn text edit）
 
 状态：阶段 0 / 1 已完成：编辑核心、`TextLayout`、`View::self_drawn_text_edit` 和
-`self-drawn-text` feature 下的 JSON `text_edit` 已接通；支持点击聚焦、文本输入、
-退格 / 删除 / 左右 / 词移动 / Home / End / 全选。IME、鼠标定位 / 拖选、剪贴板、
-多行 `text_box` 尚未接入。feature 默认关闭。
+`self-drawn-text` feature 下的 JSON `text_edit` 已接通；支持点击 / 拖动定位光标、
+双击选词、基础键盘编辑和 `TextChanged` / `TextFocusChanged`。IME、剪贴板、
+多行 `text_box`、真实光标闪烁尚未接入。feature 默认关闭。
 
 ## 1. 目标
 
@@ -66,9 +66,10 @@ cloud-ui
 
 - `LayoutState` 持有 `text_edits` 与 `focused_text`；
 - `data` 文本变化时同步进 `Editor`，保留光标；
-- 点击编辑框获得焦点，发 `LayoutEvent::TextFocusChanged`；
+- 点击编辑框获得焦点，按点击位置放光标；拖动选择，双击选词；
+- 发 `LayoutEvent::TextFocusChanged`；
 - `AppEvent::Text` 与基础编辑键直接修改 `Editor`，发 `LayoutEvent::TextChanged`；
-- 目前没有 IME、剪贴板、鼠标定位 / 拖选和多行 `text_box`。
+- 目前没有 IME、剪贴板、多行 `text_box` 和真实光标闪烁。
 
 默认不开启，验证用：
 

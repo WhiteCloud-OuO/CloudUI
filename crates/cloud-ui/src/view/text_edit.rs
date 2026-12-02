@@ -4,14 +4,42 @@
 //! 这里只生成 [`cloud_ui_render::Element::TextEdit`] / [`cloud_ui_render::Element::TextBox`]，
 //! 宿主按 `region_name` 与它对齐。文本内容仍由应用保存，输入变化通过 `AppEvent::TextChanged` 交回。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use cloud_ui_core::Rect;
 use cloud_ui_render::{
     Color, Element, FontSlot, SvgAlign, TextBox as TextBoxElement, TextBoxScroll,
     TextEdit as TextEditElement,
 };
-use cloud_ui_text::{Editor, LayoutStyle};
+use cloud_ui_text::{Editor, LayoutStyle, TextLayout};
+
+/// 自绘编辑框在窗口里的几何与最近一次布局，供 `AppLayout` 做点击命中。
+#[derive(Debug, Default)]
+pub struct TextGeometry {
+    /// 控件外框（窗口坐标）。
+    pub rect: Cell<Rect>,
+    /// 文字内容区（窗口坐标）。
+    pub content: Cell<Rect>,
+    /// 最近一次布局；点击时用 `hit_test`。
+    pub layout: RefCell<Option<TextLayout>>,
+}
+
+impl TextGeometry {
+    /// 窗口坐标 → 内容区局部坐标；点在编辑框外时为 `None`。
+    pub fn content_position(&self, point: (f32, f32)) -> Option<(f32, f32)> {
+        let rect = self.content.get();
+        if point.0 >= rect.x
+            && point.0 < rect.x + rect.width
+            && point.1 >= rect.y
+            && point.1 < rect.y + rect.height
+        {
+            Some((point.0 - rect.x, point.1 - rect.y))
+        } else {
+            None
+        }
+    }
+}
 
 /// 文本编辑框的绘制参数（点）。
 #[derive(Debug, Clone)]
@@ -101,8 +129,10 @@ pub(crate) fn measure(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_self_drawn<F>(
     elements: &mut Vec<Element>,
+    rect: cloud_ui_core::Rect,
     local: cloud_ui_core::Rect,
     editor: &Rc<RefCell<Editor>>,
+    geometry: &TextGeometry,
     style: &TextEditStyle,
     focused: bool,
     caret_visible: bool,
@@ -153,6 +183,14 @@ pub(crate) fn add_self_drawn<F>(
         },
         |text| measure(text, style.font, style.size).0,
     );
+    geometry.rect.set(rect);
+    geometry.content.set(cloud_ui_core::Rect::new(
+        rect.x + inner.x - local.x,
+        rect.y + inner.y - local.y,
+        inner.width,
+        inner.height,
+    ));
+    *geometry.layout.borrow_mut() = Some(layout.clone());
     let top = inner.y + ((inner.height - line_height) * 0.5).max(0.0);
     let mut children = Vec::new();
     for rect in &layout.selection {
@@ -333,6 +371,7 @@ impl super::View {
         &mut self,
         name: impl Into<String>,
         editor: Rc<RefCell<Editor>>,
+        geometry: Rc<TextGeometry>,
         style: TextEditStyle,
         focused: bool,
         caret_visible: bool,
@@ -345,6 +384,7 @@ impl super::View {
             super::Widget::SelfDrawnTextEdit {
                 name: name.into(),
                 editor,
+                geometry,
                 style,
                 focused,
                 caret_visible,
@@ -382,9 +422,11 @@ mod tests {
     fn self_drawn_text_edit_emits_text_and_caret() {
         let mut view = crate::view::View::new(200.0, 40.0);
         let editor = Rc::new(RefCell::new(Editor::new("hi")));
+        let geometry = Rc::new(TextGeometry::default());
         view.self_drawn_text_edit(
             "input",
             Rc::clone(&editor),
+            geometry,
             TextEditStyle::default(),
             true,
             true,

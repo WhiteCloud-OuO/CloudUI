@@ -952,6 +952,7 @@ enum Widget {
     SelfDrawnTextEdit {
         name: String,
         editor: Rc<RefCell<cloud_ui_text::Editor>>,
+        geometry: Rc<text_edit::TextGeometry>,
         style: TextEditStyle,
         focused: bool,
         caret_visible: bool,
@@ -2071,14 +2072,17 @@ impl View {
             Some(Widget::SelfDrawnTextEdit {
                 name,
                 editor,
+                geometry,
                 style,
                 focused,
                 caret_visible,
             }) => {
                 text_edit::add_self_drawn(
                     target.elements,
+                    rect,
                     local,
                     editor,
+                    geometry,
                     style,
                     *focused,
                     *caret_visible,
