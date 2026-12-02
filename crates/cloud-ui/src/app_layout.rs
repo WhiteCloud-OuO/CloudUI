@@ -1107,7 +1107,19 @@ impl AppLayout {
         for event in ctx.events() {
             self.handle(ctx, event);
         }
+        // 事件里刚启动的动画要立刻安排下一帧，否则要等下一次输入 / 重绘才会动。
+        if self.has_panel_animation() {
+            ctx.request_redraw();
+        }
         self.take_events()
+    }
+
+    /// 本布局或任意子页面里是否还有面板动画在跑。
+    fn has_panel_animation(&self) -> bool {
+        self.state
+            .panels
+            .values()
+            .any(|panel| panel.animation.is_some() || panel.layout.has_panel_animation())
     }
 
     /// 每帧在 `Application::update` 里、处理事件前调用：推进下拉框 / 日历的弹出窗状态。
@@ -5109,6 +5121,7 @@ mod tests {
         layout.start_panel_press(72.0, 74.0);
         layout.finish_panel_press();
         assert_eq!(layout.active_panel_collapsed("settings"), Some(false));
+        assert!(layout.has_panel_animation(), "启动动画后要安排下一帧");
         let panel = &layout.state.panels["settings"];
         assert!(!panel.content_ready, "展开动画期间只画外框");
         assert_eq!(
