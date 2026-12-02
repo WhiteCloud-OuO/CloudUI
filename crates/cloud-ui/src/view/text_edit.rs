@@ -192,7 +192,11 @@ pub(crate) fn add_self_drawn<F>(
         inner.height,
     ));
     *geometry.layout.borrow_mut() = Some(layout.clone());
-    let top = inner.y + ((inner.height - line_height) * 0.5).max(0.0);
+    let top = if multiline {
+        inner.y
+    } else {
+        inner.y + ((inner.height - line_height) * 0.5).max(0.0)
+    };
     let mut children = Vec::new();
     for rect in &layout.selection {
         children.push(Element::Rect {
