@@ -10,6 +10,19 @@
         "style": "muted"
       },
       {
+        "type": "active_panel",
+        "name": "advanced",
+        "title": "高级",
+        "src": "advanced.json",
+        "x": 16,
+        "y": 120,
+        "width": 220,
+        "height": 150,
+        "min_width": 160,
+        "min_height": 110,
+        "closable": true
+      },
+      {
         "type": "text_edit",
         "name": "note",
         "text": "{{note}}"
@@ -28,6 +41,11 @@
           { "type": "text_button", "name": "apply", "text": "应用" },
           { "type": "text_button", "name": "close-note", "text": "仅作事件示例" }
         ]
+      },
+      {
+        "type": "text_block",
+        "text": "这段文字故意超过面板高度，用来验证子页面内容可以在面板里自行滚动；嵌套面板 advanced 也跟着内容一起滚动。",
+        "auto_wrap": true
       }
     ]
   }

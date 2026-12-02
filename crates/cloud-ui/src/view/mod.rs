@@ -39,8 +39,8 @@ mod theme;
 mod title_bar;
 
 pub use active_panel::{
-    ActivePanelStyle, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH, DRAG_THRESHOLD,
-    HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
+    ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH,
+    DRAG_THRESHOLD, HEADER_BUTTON_GAP, HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
 };
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
@@ -988,6 +988,9 @@ pub struct View {
     /// 否则面板拖过去时下面的编辑框会“漏”在最上层。
     host_occluders: Vec<Rect>,
 
+    /// 当前正在构建的覆盖层坐标原点（绝对文档坐标）；根覆盖层为 (0, 0)。
+    overlay_origin: (f32, f32),
+
     /// 本次构建里按 group 收集的单选按钮：`(index, value, node)`。
     radio_groups: HashMap<String, Vec<(u64, bool, NodeId)>>,
 }
@@ -1035,6 +1038,7 @@ impl View {
             pages: HashMap::new(),
             scale: system_scale(),
             host_occluders: Vec::new(),
+            overlay_origin: (0.0, 0.0),
             radio_groups: HashMap::new(),
         }
     }
@@ -1102,6 +1106,16 @@ impl View {
     /// 覆盖层自身透明、不产生命中区域；子节点可用 [`View::set_position_absolute`]
     /// 放到窗口内容坐标里的任意位置。用于 ActivePanel 这类必须盖住页面内容的浮层。
     pub fn overlay_layer(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        self.overlay_layer_at(0, add)
+    }
+
+    /// 在当前容器内建一层绝对定位、铺满父级的透明覆盖层；用于子页面里的嵌套面板。
+    pub(crate) fn local_overlay_layer(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        let parent = self.current;
+        self.overlay_layer_at(parent, add)
+    }
+
+    fn overlay_layer_at(&mut self, parent: NodeId, add: impl FnOnce(&mut Self)) -> NodeId {
         let mut node = Node::new(NodeKind::Container);
         node.position = Position::Absolute;
         node.insets.left = Some(0.0);
@@ -1109,12 +1123,17 @@ impl View {
         node.width = SizeSpec::Percent(1.0);
         node.height = SizeSpec::Percent(1.0);
         let previous = self.current;
-        self.current = 0;
+        self.current = parent;
         let id = self.push(node, Widget::Container);
         self.current = id;
         add(self);
         self.current = previous;
         id
+    }
+
+    /// 设置当前覆盖层的绝对坐标原点，返回上一份。
+    pub(crate) fn set_overlay_origin(&mut self, origin: (f32, f32)) -> (f32, f32) {
+        std::mem::replace(&mut self.overlay_origin, origin)
     }
 
     /// 无滚动的裁剪容器：子内容超出自身矩形时裁掉，不画滚动条、不响应滚轮。
@@ -5826,6 +5845,7 @@ mod tests {
             ActivePanelStyle::from_theme(&Theme::light(), "标题"),
             Rect::new(20.0, 30.0, 200.0, 100.0),
             true,
+            ScrollablePageState::default(),
             |_| {},
         );
         let document = view.build(measure);
@@ -5833,7 +5853,12 @@ mod tests {
             .elements
             .iter()
             .find_map(|element| match element {
-                Element::SelfDrawingPanel(panel) => Some(panel),
+                Element::SelfDrawingPanel(panel)
+                    if (panel.x, panel.y, panel.width, panel.height)
+                        == (20.0, 30.0, COLLAPSED_WIDTH, COLLAPSED_HEIGHT) =>
+                {
+                    Some(panel)
+                }
                 _ => None,
             })
             .expect("胶囊");
@@ -5857,6 +5882,7 @@ mod tests {
             ActivePanelStyle::from_theme(&Theme::light(), "面板"),
             Rect::new(20.0, 30.0, 200.0, 100.0),
             false,
+            ScrollablePageState::default(),
             |ui| {
                 ui.label("内容", LabelStyle::default());
             },
@@ -5882,6 +5908,14 @@ mod tests {
                 .any(|element| matches!(element, Element::Path { .. })),
             "边框应是一条圆角环"
         );
+        assert!(
+            document.elements.iter().any(|element| matches!(
+                element,
+                Element::SelfDrawingPanel(panel)
+                    if panel.x < 20.0 && panel.y < 30.0 && !panel.children.is_empty()
+            )),
+            "面板应有一层外扩阴影"
+        );
     }
 
     fn edit_names(document: &Document) -> Vec<String> {
@@ -5906,6 +5940,7 @@ mod tests {
             ActivePanelStyle::from_theme(&Theme::light(), "面板"),
             Rect::new(0.0, 0.0, 300.0, 200.0),
             false,
+            ScrollablePageState::default(),
             |ui| {
                 ui.text_edit("panel-input", "in", TextEditStyle::default());
             },
@@ -5931,6 +5966,7 @@ mod tests {
             ActivePanelStyle::from_theme(&Theme::light(), "面板"),
             Rect::new(0.0, 200.0, 300.0, 100.0),
             false,
+            ScrollablePageState::default(),
             |_| {},
         );
         let document = view.build(measure);
@@ -5949,6 +5985,7 @@ mod tests {
             ActivePanelStyle::from_theme(&Theme::light(), "下"),
             Rect::new(0.0, 0.0, 200.0, 120.0),
             false,
+            ScrollablePageState::default(),
             |ui| {
                 ui.text_edit("lower-input", "a", TextEditStyle::default());
             },
@@ -5958,6 +5995,7 @@ mod tests {
             ActivePanelStyle::from_theme(&Theme::light(), "上"),
             Rect::new(0.0, 60.0, 200.0, 120.0),
             false,
+            ScrollablePageState::default(),
             |ui| {
                 ui.text_edit("upper-input", "b", TextEditStyle::default());
             },

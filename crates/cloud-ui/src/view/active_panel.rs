@@ -7,8 +7,8 @@ use cloud_ui_core::{Edges, NodeId, Rect};
 use cloud_ui_render::{Color, Element, FontSlot, PathCommand};
 
 use super::{
-    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText, Theme, View,
-    squircle_path,
+    ScrollablePageState, ScrollablePageStyle, SelfDrawingPanelContext, SelfDrawingPanelStyle,
+    SelfDrawingPanelText, Theme, View, squircle_path,
 };
 
 /// 展开状态的标题栏高度（点）。
@@ -17,13 +17,19 @@ pub const HEADER_HEIGHT: f32 = 32.0;
 pub const COLLAPSED_WIDTH: f32 = 64.0;
 pub const COLLAPSED_HEIGHT: f32 = 28.0;
 pub const COLLAPSED_RADIUS: f32 = 12.0;
-/// 展开状态的收缩箭头命中边长。
+/// 展开状态的标题栏按钮边长（收缩 / 关闭）。
 pub const COLLAPSE_BUTTON: f32 = 24.0;
+/// 标题栏两个按钮之间的间隙。
+pub const HEADER_BUTTON_GAP: f32 = 4.0;
 /// 四边 / 四角缩放命中区。
 pub const RESIZE_BORDER: f32 = 6.0;
 pub const RESIZE_CORNER: f32 = 10.0;
 /// 拖动阈值：小于它按点击处理。
 pub const DRAG_THRESHOLD: f32 = 3.0;
+/// 浮层阴影：外扩留白、向下偏移与叠加层数。
+const SHADOW_MARGIN: f32 = 12.0;
+const SHADOW_OFFSET: f32 = 3.0;
+const SHADOW_LAYERS: usize = 5;
 
 /// ActivePanel 的外观参数。
 #[derive(Debug, Clone)]
@@ -35,6 +41,8 @@ pub struct ActivePanelStyle {
     pub muted: Color,
     pub border: Color,
     pub radius: f32,
+    /// 标题栏是否画关闭按钮。
+    pub closable: bool,
 }
 
 impl ActivePanelStyle {
@@ -48,11 +56,30 @@ impl ActivePanelStyle {
             muted: theme.muted,
             border: theme.border,
             radius: 10.0,
+            closable: false,
         }
     }
 }
 
 impl View {
+    /// 面板阴影：先画在面板下面，比面板外扩一圈。
+    fn add_panel_shadow(&mut self, name: &str, rect: Rect, radius: f32) {
+        let width = rect.width;
+        let height = rect.height;
+        let shadow = self.self_drawing_panel(
+            format!("{name}/__shadow"),
+            SelfDrawingPanelStyle::default(),
+            move |panel| draw_shadow(panel, width, height, radius),
+        );
+        self.set_width(shadow, width + SHADOW_MARGIN * 2.0);
+        self.set_height(shadow, height + SHADOW_MARGIN * 2.0);
+        self.set_position_absolute(
+            shadow,
+            rect.x - SHADOW_MARGIN,
+            rect.y - SHADOW_MARGIN + SHADOW_OFFSET,
+        );
+    }
+
     /// 画一个 ActivePanel；`content` 只在展开状态调用。
     ///
     /// 调用方负责把返回的节点放到覆盖层里；这里按 `rect` 设置绝对位置 / 尺寸。
@@ -62,12 +89,20 @@ impl View {
         style: ActivePanelStyle,
         rect: Rect,
         collapsed: bool,
+        scroll: ScrollablePageState,
         content: impl FnOnce(&mut Self),
     ) -> NodeId {
         let name = name.into();
         let panel = self.host_occluders.len();
-        self.push_host_occluder(rect);
+        let occluder = Rect::new(
+            rect.x + self.overlay_origin.0,
+            rect.y + self.overlay_origin.1,
+            rect.width,
+            rect.height,
+        );
+        self.push_host_occluder(occluder);
         if collapsed {
+            self.add_panel_shadow(&name, rect, COLLAPSED_RADIUS);
             let draw_name = name.clone();
             let draw_style = style.clone();
             let capsule = self.self_drawing_panel(
@@ -81,12 +116,25 @@ impl View {
             return capsule;
         }
 
+        self.add_panel_shadow(&name, rect, style.radius);
         let surface_name = format!("{name}/__surface");
         let header_name = format!("{name}/__header");
         let border_name = format!("{name}/__border");
+        let content_name = format!("{name}/__content");
         let header_style = style.clone();
         let border_style = style.clone();
         let content_height = (rect.height - HEADER_HEIGHT).max(1.0);
+        let scroll_style = ScrollablePageStyle {
+            height: content_height,
+            client_gap: 0.0,
+            padding: Edges::default(),
+            gap: 0.0,
+            background: None,
+            radius: 0.0,
+            scrollbar: true,
+            scrollbar_width: 6.0,
+            ..ScrollablePageStyle::default()
+        };
         let root = self.container(
             cloud_ui_core::NodeKind::SubpageContainer,
             cloud_ui_core::LayoutSpec::Flex {
@@ -116,7 +164,9 @@ impl View {
                 ui.set_width_percent(header, 1.0);
                 ui.set_height(header, HEADER_HEIGHT);
 
-                let content = ui.clip_container(Some(panel), content);
+                let content = ui.clip_container(Some(panel), move |ui| {
+                    ui.scrollable_page(content_name, scroll_style, scroll, |ui| content(ui));
+                });
                 ui.set_width_percent(content, 1.0);
                 ui.set_height(content, content_height);
 
@@ -138,6 +188,24 @@ impl View {
     }
 }
 
+fn draw_shadow(panel: &mut SelfDrawingPanelContext<'_>, width: f32, height: f32, radius: f32) {
+    // 从最大的浅层往内叠，越靠近面板越深；面板自己的不透明背景会盖住中间。
+    for index in 0..SHADOW_LAYERS {
+        let grow = (SHADOW_LAYERS - index) as f32 * 1.6;
+        let alpha = 5 + index as u8 * 5;
+        panel.rect(
+            Rect::new(
+                SHADOW_MARGIN - grow,
+                SHADOW_MARGIN + SHADOW_OFFSET - grow,
+                width + grow * 2.0,
+                height + grow * 2.0,
+            ),
+            radius + grow * 0.6,
+            Color::rgba(0, 0, 0, alpha),
+        );
+    }
+}
+
 fn draw_header(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle) {
     let width = panel.width();
     let height = panel.height();
@@ -152,11 +220,27 @@ fn draw_header(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle
         0.0,
         style.header_background,
     );
-    let arrow = COLLAPSE_BUTTON.min(height);
+    let button = COLLAPSE_BUTTON.min(height);
     let right = width - 8.0;
-    let left = (right - arrow).max(0.0);
-    draw_minus(panel, (left + arrow * 0.5, height * 0.5), style.muted);
-    let title = truncate(panel, &style.title, (width - arrow - 24.0).max(8.0), 13.0);
+    let collapse_left = (right - button).max(0.0);
+    let close_left = if style.closable {
+        (collapse_left - HEADER_BUTTON_GAP - button).max(0.0)
+    } else {
+        collapse_left
+    };
+    draw_minus(
+        panel,
+        (collapse_left + button * 0.5, height * 0.5),
+        style.muted,
+    );
+    if style.closable {
+        draw_close(
+            panel,
+            (close_left + button * 0.5, height * 0.5),
+            style.muted,
+        );
+    }
+    let title = truncate(panel, &style.title, (close_left - 24.0).max(8.0), 13.0);
     let text = SelfDrawingPanelText::new(13.0, style.title_color);
     let (_, text_height) = panel.measure(&title, text.slot, text.size);
     panel.text(title, 12.0, (height - text_height).max(0.0) * 0.5, text);
@@ -254,6 +338,24 @@ fn reverse_path(mut commands: Vec<PathCommand>) -> Vec<PathCommand> {
     }
     reversed.push(PathCommand::Close);
     reversed
+}
+
+/// 展开状态的关闭按钮：一个叉。
+fn draw_close(panel: &mut SelfDrawingPanelContext<'_>, center: (f32, f32), color: Color) {
+    let half = 3.5;
+    let thickness = 1.2 / panel.scale();
+    panel.line(
+        (center.0 - half, center.1 - half),
+        (center.0 + half, center.1 + half),
+        thickness,
+        color,
+    );
+    panel.line(
+        (center.0 + half, center.1 - half),
+        (center.0 - half, center.1 + half),
+        thickness,
+        color,
+    );
 }
 
 /// 展开状态的收缩按钮：一条横线。

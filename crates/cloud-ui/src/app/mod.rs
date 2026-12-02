@@ -49,17 +49,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT,
-    HTTRANSPARENT, IDC_ARROW, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW,
-    MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE,
-    SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    HTTRANSPARENT, IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsIconic,
+    IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG,
+    PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED,
+    SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
     WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -264,6 +265,20 @@ pub enum AppEvent {
     Focused(bool),
 }
 
+/// 主窗口客户区可用的鼠标指针形状。
+///
+/// 应用在 `update` 里通过 [`Context::set_cursor`] 设置；`None` 表示箭头。
+/// `AppLayout` 会在指针移到面板四边 / 四角时自动设置对应的缩放指针。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorKind {
+    #[default]
+    Arrow,
+    SizeNs,
+    SizeEw,
+    SizeNwse,
+    SizeNesw,
+}
+
 /// 鼠标按键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
@@ -306,6 +321,8 @@ pub struct Context {
     command: Cell<Option<WindowCommand>>,
     focus_text: Cell<Option<&'static str>>,
     mask: Cell<Option<WindowMask>>,
+    /// 本帧设置的光标；`None` = 箭头。
+    cursor: Cell<Option<CursorKind>>,
     painter: SharedPainter,
 }
 
@@ -428,6 +445,11 @@ impl Context {
     /// 设置窗口蒙版；`None` 关闭。`update` 返回后、这一帧贴图前生效。
     pub fn set_mask(&self, mask: Option<WindowMask>) {
         self.mask.set(mask);
+    }
+
+    /// 设置鼠标指针；`None` 恢复箭头。`update` 返回后生效。
+    pub fn set_cursor(&self, cursor: Option<CursorKind>) {
+        self.cursor.set(cursor);
     }
 
     /// 再开一个普通窗口（同一个 UI 线程、同一个消息循环）。
@@ -714,6 +736,7 @@ fn create_window(
         mask: options.mask,
         mask_window: None,
         corner_radius: options.corner_radius,
+        cursor: None,
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_animation: None,
@@ -750,6 +773,8 @@ struct AppWindow {
     mask: Option<WindowMask>,
     mask_window: Option<MaskWindow>,
     corner_radius: f32,
+    /// 当前客户区鼠标指针；`None` = 箭头。
+    cursor: Option<CursorKind>,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
@@ -1142,6 +1167,7 @@ impl AppWindow {
             command: Cell::new(None),
             focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
+            cursor: Cell::new(self.cursor),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1181,6 +1207,8 @@ impl AppWindow {
         }
         self.regions = document.regions.clone();
         self.mask = ctx.mask.get();
+        self.cursor = ctx.cursor.get();
+        self.apply_cursor();
         self.sync_text_edits(hwnd, &mut document, dpi);
         if let Some(name) = ctx.focus_text.take() {
             self.focus_edit(name);
@@ -1232,6 +1260,21 @@ impl AppWindow {
     }
 
     /// 让蒙版窗跟住内容区、可见性和层级；主窗口隐藏 / 最小化时一起收起。
+    fn apply_cursor(&self) {
+        let id = match self.cursor.unwrap_or_default() {
+            CursorKind::Arrow => IDC_ARROW,
+            CursorKind::SizeNs => IDC_SIZENS,
+            CursorKind::SizeEw => IDC_SIZEWE,
+            CursorKind::SizeNwse => IDC_SIZENWSE,
+            CursorKind::SizeNesw => IDC_SIZENESW,
+        };
+        if let Ok(cursor) = unsafe { LoadCursorW(None, id) } {
+            unsafe {
+                let _ = SetCursor(Some(cursor));
+            }
+        }
+    }
+
     fn sync_mask(&mut self, hwnd: HWND) {
         let Some(mask) = self.mask else {
             if let Some(window) = &self.mask_window {
@@ -1320,6 +1363,7 @@ impl AppWindow {
             command: Cell::new(None),
             focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
+            cursor: Cell::new(self.cursor),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1349,6 +1393,8 @@ impl AppWindow {
             self.pending_command = Some(command);
         }
         self.mask = ctx.mask.get();
+        self.cursor = ctx.cursor.get();
+        self.apply_cursor();
         self.sync_mask(hwnd);
     }
 
@@ -1883,6 +1929,14 @@ unsafe extern "system" fn wndproc(
                 }
             });
             LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            // 客户区用应用设置的指针；标题栏 / 边框仍交给系统。
+            if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
+                with_window(hwnd, |window| window.apply_cursor());
+                return LRESULT(1);
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_MOUSEMOVE => {
             // 进了客户区才登记离开消息；重复登记会重置跟踪，开销很小。

@@ -23,7 +23,8 @@
         "layout": { "direction": "row", "gap": 8 },
         "children": [
           { "type": "text_button", "name": "toggle", "text": "{{toggle_text}}" },
-          { "type": "text_button", "name": "reset", "text": "重置两个面板" }
+          { "type": "text_button", "name": "reset", "text": "重置两个面板" },
+          { "type": "text_button", "name": "show", "text": "重新显示设置面板" }
         ]
       },
       {
@@ -34,13 +35,13 @@
       { "type": "spacer", "width": 0, "height": 16 },
       {
         "type": "label",
-        "text": "下面两个面板分别加载 settings.json 与 notes.json；子页面控件事件带 settings/ 前缀，notes 面板初始为胶囊。",
+        "text": "下面两个面板分别加载 settings.json 与 notes.json；settings 里还有一个嵌套面板 advanced。子页面控件事件带 settings/ 前缀。",
         "style": "muted"
       },
       {
         "type": "active_panel",
         "name": "settings",
-        "title": "设置",
+        "title": "{{panel_title}}",
         "src": "settings.json",
         "x": 120,
         "y": 140,
@@ -49,7 +50,8 @@
         "min_width": 220,
         "min_height": 160,
         "max_width": 720,
-        "max_height": 560
+        "max_height": 560,
+        "closable": true
       },
       {
         "type": "active_panel",

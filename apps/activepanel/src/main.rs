@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         include_str!("app.json"),
         &[
             ("settings.json", include_str!("settings.json")),
+            ("advanced.json", include_str!("advanced.json")),
             ("notes.json", include_str!("notes.json")),
         ],
     )?;

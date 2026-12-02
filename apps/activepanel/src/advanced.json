@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "window": { "title": "高级" },
+  "page": {
+    "layout": { "direction": "column", "gap": 8, "padding": 10 },
+    "children": [
+      {
+        "type": "label",
+        "text": "这是嵌套在设置面板里的 active_panel。",
+        "style": "muted"
+      },
+      { "type": "text_button", "name": "apply", "text": "嵌套按钮" }
+    ]
+  }
+}

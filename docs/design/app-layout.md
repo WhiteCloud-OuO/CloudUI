@@ -293,7 +293,8 @@ data 里取；`text` 字段同理。
   "min_height": 80,
   "max_width": 800,
   "max_height": 600,
-  "collapsed": false
+  "collapsed": false,
+  "closable": false
 }
 ```
 
@@ -301,23 +302,28 @@ data 里取；`text` 字段同理。
 |---|---|---|---|
 | `name` | 是 | — | 面板名，同时是子页面控件名的前缀；全页唯一 |
 | `src` | 是 | — | 子页面 JSON，相对当前布局文件（`parse_with_sources` 用键值表） |
-| `title` | 否 | 子页面 `window.title` | 标题栏文字，再退回 `name` |
-| `x` / `y` | 否 | 24 | 相对**窗口内容区**的左上角（点） |
+| `title` | 否 | 子页面 `window.title` | 标题栏文字，再退回 `name`；支持 `{{...}}` 绑定 |
+| `x` / `y` | 否 | 24 | 相对**窗口内容区**的左上角（点）；嵌套面板相对父面板内容区 |
 | `width` / `height` | 否 | 360 / 260 | 初始展开尺寸（点），会先夹到 min / max |
 | `min_width` / `min_height` | 否 | 160 / 80 | 缩放下限（点） |
 | `max_width` / `max_height` | 否 | 不限 | 缩放上限（点）；小于 min 直接报错 |
 | `collapsed` | 否 | `false` | 初始是否收缩成胶囊 |
+| `closable` | 否 | `false` | 标题栏是否画关闭叉；关闭只隐藏，不销毁子页面 |
 
 - `active_panel` 必须直接放在页面根节点下；放进 `panel` / `stem` 里整份布局报错。
 - 子页面是一个独立 `AppLayout` 实例：`window` 忽略，`data` 与父页面共享；
   控件名、radio group、列表 action、`custom` 名统一加 `"{name}/"` 前缀；
   `subpage(name)` / `subpage_mut(name)` 拿到实例，公开 API 接受子页面里的本地名字。
 - 展开面板与胶囊**始终在当前窗口最顶层**，按最近按下的顺序叠放，遮挡下层普通控件；
-  标题栏拖动移动，四边 / 四角缩放，点右上角减号收缩，点胶囊右侧加号展开并恢复收缩前的宽高。
-- 子页面内容超出面板时按矩形裁剪，不滚动。
+  标题栏拖动移动，四边 / 四角缩放（带缩放光标），拖到窗口边缘 12 点内自动吸附；
+  点右上角减号收缩，点胶囊右侧加号展开并恢复收缩前的宽高。
+- 面板与胶囊共用圆角边框和阴影。
+- 子页面内容超出面板时在面板内滚动（滚轮与滚动条），不撑开面板。
+- 子页面里可以再放 `active_panel`：嵌套面板画在父面板内容区里，跟随父内容裁剪 / 滚动，
+  不会提升到窗口顶层；坐标与指针事件都相对父面板内容区。
 - 文本编辑宿主是独立子窗口：被面板盖住的宿主整块隐藏；面板内容里的宿主也会被更高层面板隐藏，
   避免编辑框漏在浮层之上。
-- v1 不支持在子页面里再放 `active_panel`，加载时直接报“暂未实现嵌套”。
+- 仍不支持键盘移动 / 缩放、吸附到其他面板和半屏停靠。
 
 相关 API / 事件：
 
@@ -326,9 +332,14 @@ layout.active_panel_rect("settings");                 // Option<(x, y, width, he
 layout.set_active_panel_rect("settings", (x, y, w, h));
 layout.active_panel_collapsed("settings");           // Option<bool>
 layout.set_active_panel_collapsed("settings", true);
+layout.active_panel_visible("settings");             // Option<bool>
+layout.set_active_panel_visible("settings", true);
 layout.subpage("settings");                          // Option<&AppLayout>
+layout.add_active_panel(ActivePanelOptions::new("settings", "settings.json"))?;
+layout.remove_active_panel("settings");              // bool
 
 LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed }
+LayoutEvent::ActivePanelClosed { name }
 ```
 
 ## 4. 状态归属、生命周期与事件
@@ -339,7 +350,7 @@ LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed }
 |---|---|---|
 | 滚动偏移、滚动条拖动、弹出窗、动画 | `AppLayout` | 内部状态，不进 data |
 | `list_box` 选中、ComboBox 选中 / 文字、CalendarBox 日期 | `AppLayout` | `LayoutEvent` + getter / setter |
-| ActivePanel 位置 / 尺寸 / 收缩、子页面实例 | `AppLayout` | `LayoutEvent` + getter / setter / `subpage` |
+| ActivePanel 位置 / 尺寸 / 收缩 / 可见性 / 滚动、子页面实例 | `AppLayout` | `LayoutEvent` + getter / setter / `subpage` |
 | `text_edit` / `text_box` 文本 | 后端 | data 绑定 + `AppEvent` |
 | radio / check / switch / slide | 后端 | data 绑定 + `AppEvent` |
 | 原始 `drop_down_button` 的 text / expanded | 后端 | data 绑定 + `AppEvent` |
@@ -378,8 +389,10 @@ fn update(&mut self, ctx: &mut Context) {
 - 需要从后端改选中项或月份模式用 `set_list_selected` / `set_combo_selected` /
   `set_calendar_selected` / `set_calendar_month_mode`（找不到控件时返回 `false`）；
 - ActivePanel 用 `active_panel_rect` / `set_active_panel_rect` /
-  `active_panel_collapsed` / `set_active_panel_collapsed`；拖动 / 缩放结束与展开 / 收缩
-  都会发一次 `ActivePanelChanged`；
+  `active_panel_collapsed` / `set_active_panel_collapsed` / `active_panel_visible` /
+  `set_active_panel_visible`；运行时增删用 `add_active_panel` / `remove_active_panel`；
+  拖动 / 缩放结束与展开 / 收缩都会发一次 `ActivePanelChanged`，标题栏关闭叉发
+  `ActivePanelClosed`；
 - `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开，子页面里的弹窗也计入；
 - **辅助窗口是控件内置布局**：`combo_box` / `calendar_box` 的 JSON 只声明按钮、选项 / 日期与
   必要尺寸，不写第二份弹窗布局；应用也不需要在 Rust 里再搭一个弹窗 `View`；

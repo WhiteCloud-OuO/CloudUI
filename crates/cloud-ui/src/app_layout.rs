@@ -39,16 +39,19 @@ use std::rc::Rc;
 use cloud_ui_core::{Edges, GridTrack, NodeId, Rect};
 use serde_json::Value;
 
-use crate::app::{AppEvent, Context, Decorations, MouseButton, WindowOptions};
+use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
 use crate::view::{
-    ActivePanelStyle, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox, CalendarDate, CalendarStyle,
-    ComboBox, ComboBoxStyle, DRAG_THRESHOLD, HEADER_HEIGHT, LabelStyle, ListBoxState, ListItem,
-    RESIZE_BORDER, RESIZE_CORNER, ScrollablePageState, StackStyle, TableStyle, TextBlockStyle,
-    TextEditStyle, Theme, View,
+    ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox,
+    CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, HEADER_BUTTON_GAP,
+    HEADER_HEIGHT, LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER,
+    ScrollablePageState, StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, View,
 };
 
 /// 布局文件最大字节数。
 const MAX_LAYOUT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// 拖动面板到窗口边缘的吸附距离（点）。
+const SNAP_DISTANCE: f32 = 12.0;
 
 /// 子页面来源：磁盘目录（相对布局文件）或内嵌文本表（demo / 测试）。
 #[derive(Clone)]
@@ -70,6 +73,8 @@ pub struct AppLayout {
     prefix: String,
     /// `active_panel.src` 的解析来源；从字符串解析时为空。
     root: Option<LayoutRoot>,
+    /// 嵌套层数；根布局为 0。
+    depth: usize,
     /// 最近一次窗口内容区尺寸（点），拖动 / 缩放夹紧用。
     host_size: (f32, f32),
 }
@@ -159,7 +164,7 @@ pub enum LayoutEvent {
     /// `calendar_box` 选中日期变化。
     CalendarChanged { name: String, date: CalendarDate },
 
-    /// ActivePanel 拖动 / 缩放结束或展开 / 收缩。
+    /// ActivePanel 拖动 / 缩放结束、展开 / 收缩或关闭。
     ActivePanelChanged {
         name: String,
         x: f32,
@@ -168,6 +173,9 @@ pub enum LayoutEvent {
         height: f32,
         collapsed: bool,
     },
+
+    /// ActivePanel 被标题栏关闭按钮隐藏。
+    ActivePanelClosed { name: String },
 }
 
 /// 跨帧保存的控件状态；窗口句柄、滚动偏移、弹出窗都在这里。
@@ -198,6 +206,7 @@ struct ResizeEdges {
 enum PanelPressMode {
     Header,
     Collapse,
+    Close,
     Capsule,
 }
 
@@ -219,15 +228,21 @@ struct PanelResize {
 }
 
 struct ActivePanelState {
-    title: String,
+    /// 标题模板（可能含 `{{...}}`）；为空表示用 fallback。
+    title_template: String,
+    /// `title` 为空时用子页面 `window.title`，再退回面板名。
+    fallback_title: String,
     rect: Rect,
     expanded_size: (f32, f32),
     collapsed: bool,
+    visible: bool,
+    closable: bool,
     min_width: f32,
     min_height: f32,
     max_width: Option<f32>,
     max_height: Option<f32>,
     layout: Box<AppLayout>,
+    scroll: ScrollablePageState,
     press: Option<PanelPress>,
     drag: Option<PanelDrag>,
     resize: Option<PanelResize>,
@@ -395,6 +410,64 @@ struct ActivePanelSpec {
     max_width: Option<f32>,
     max_height: Option<f32>,
     collapsed: bool,
+    closable: bool,
+}
+
+/// 运行时新增 ActivePanel 的参数；字段含义与 JSON `active_panel` 一致。
+#[derive(Debug, Clone)]
+pub struct ActivePanelOptions {
+    pub name: String,
+    pub title: String,
+    pub src: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub min_width: f32,
+    pub min_height: f32,
+    pub max_width: Option<f32>,
+    pub max_height: Option<f32>,
+    pub collapsed: bool,
+    pub closable: bool,
+}
+
+impl ActivePanelOptions {
+    /// 用名字与子页面 `src` 建一份缺省参数。
+    pub fn new(name: impl Into<String>, src: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            title: String::new(),
+            src: src.into(),
+            x: 24.0,
+            y: 24.0,
+            width: 360.0,
+            height: 260.0,
+            min_width: 160.0,
+            min_height: 80.0,
+            max_width: None,
+            max_height: None,
+            collapsed: false,
+            closable: false,
+        }
+    }
+
+    fn into_spec(self) -> ActivePanelSpec {
+        ActivePanelSpec {
+            name: self.name,
+            title: self.title,
+            src: self.src,
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+            min_width: self.min_width,
+            min_height: self.min_height,
+            max_width: self.max_width,
+            max_height: self.max_height,
+            collapsed: self.collapsed,
+            closable: self.closable,
+        }
+    }
 }
 
 /// `list_box` 的一行。
@@ -567,25 +640,19 @@ fn contains_active_panel(node: &Node) -> bool {
     node_children(node).is_some_and(|children| children.iter().any(contains_active_panel))
 }
 
-fn ensure_active_panel_placement(page: &Node, allow: bool) -> Result<(), LayoutError> {
-    fn check(node: &Node, direct_child: bool, allow: bool) -> Result<(), LayoutError> {
-        if let Node::ActivePanel(spec) = node {
-            if !allow {
-                return Err(LayoutError::new(format!(
-                    "子页面里的 active_panel {} 暂未实现嵌套",
-                    spec.name
-                )));
-            }
-            if !direct_child {
-                return Err(LayoutError::new(format!(
-                    "active_panel {} 必须直接放在页面根节点下",
-                    spec.name
-                )));
-            }
+fn ensure_active_panel_placement(page: &Node) -> Result<(), LayoutError> {
+    fn check(node: &Node, direct_child: bool) -> Result<(), LayoutError> {
+        if let Node::ActivePanel(spec) = node
+            && !direct_child
+        {
+            return Err(LayoutError::new(format!(
+                "active_panel {} 必须直接放在页面根节点下",
+                spec.name
+            )));
         }
         if let Some(children) = node_children(node) {
             for child in children {
-                check(child, false, allow)?;
+                check(child, false)?;
             }
         }
         Ok(())
@@ -595,7 +662,7 @@ fn ensure_active_panel_placement(page: &Node, allow: bool) -> Result<(), LayoutE
     }
     if let Some(children) = node_children(page) {
         for child in children {
-            check(child, true, allow)?;
+            check(child, true)?;
         }
     }
     Ok(())
@@ -707,7 +774,6 @@ impl AppLayout {
             base,
             String::new(),
             Rc::new(RefCell::new(HashMap::new())),
-            true,
             0,
         )
         .map_err(|error| {
@@ -731,7 +797,6 @@ impl AppLayout {
             Some(LayoutRoot::Embedded(Rc::new(map))),
             String::new(),
             Rc::new(RefCell::new(HashMap::new())),
-            true,
             0,
         )
     }
@@ -758,6 +823,7 @@ impl AppLayout {
             bindings,
             prefix: String::new(),
             root: None,
+            depth: 0,
             host_size: (0.0, 0.0),
         })
     }
@@ -770,7 +836,6 @@ impl AppLayout {
         root: Option<LayoutRoot>,
         prefix: String,
         custom: CustomRegistry,
-        allow_panels: bool,
         depth: usize,
     ) -> Result<Self, LayoutError> {
         if depth > 8 {
@@ -783,7 +848,7 @@ impl AppLayout {
                 binding.location = format!("子页面 {label} > {}", binding.location);
             }
         }
-        ensure_active_panel_placement(&page, allow_panels)?;
+        ensure_active_panel_placement(&page)?;
         validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
@@ -795,104 +860,104 @@ impl AppLayout {
             bindings,
             prefix,
             root,
+            depth,
             host_size: (0.0, 0.0),
         };
-        if allow_panels {
-            layout.load_active_panels()?;
-        }
+        layout.load_active_panels()?;
         Ok(layout)
     }
 
     fn load_active_panels(&mut self) -> Result<(), LayoutError> {
         let specs = root_active_panel_specs(&self.page);
         for spec in specs {
-            let root = self.root.clone().ok_or_else(|| {
-                LayoutError::new(format!(
-                    "active_panel {} 没有布局文件基准目录，不能用 AppLayout::parse",
-                    spec.name
-                ))
-            })?;
-            let (text, sub_root) = read_child_layout(&root, &spec.src).map_err(|error| {
-                LayoutError::new(format!(
-                    "active_panel {} 的子页面：{}",
-                    spec.name, error.message
-                ))
-            })?;
-            let (sub_window, sub_page, sub_bindings) = parse_parts(&text).map_err(|error| {
-                LayoutError::new(format!("子页面 {}：{}", spec.name, error.message))
-            })?;
-            if contains_active_panel(&sub_page) {
-                return Err(LayoutError::new(format!(
-                    "子页面 {} 里的 active_panel 暂未实现嵌套",
-                    spec.name
-                )));
-            }
-            let sub_prefix = format!("{}{}/", self.prefix, spec.name);
-            let sub = Self::build_from_parts(
-                sub_window,
-                sub_page,
-                sub_bindings,
-                Some(sub_root),
-                sub_prefix,
-                Rc::clone(&self.custom),
-                false,
-                1,
-            )?;
-            if spec.min_width > spec.max_width.unwrap_or(f32::INFINITY) {
-                return Err(LayoutError::new(format!(
-                    "active_panel {} 的 min_width 大于 max_width",
-                    spec.name
-                )));
-            }
-            if spec.min_height > spec.max_height.unwrap_or(f32::INFINITY) {
-                return Err(LayoutError::new(format!(
-                    "active_panel {} 的 min_height 大于 max_height",
-                    spec.name
-                )));
-            }
-            let title = if !spec.title.trim().is_empty() {
-                spec.title.clone()
-            } else if !sub.window.title.trim().is_empty() {
-                sub.window.title.clone()
-            } else {
-                spec.name.clone()
-            };
-            let width = spec
-                .width
-                .max(spec.min_width)
-                .min(spec.max_width.unwrap_or(f32::INFINITY))
-                .max(1.0);
-            let height = spec
-                .height
-                .max(spec.min_height)
-                .min(spec.max_height.unwrap_or(f32::INFINITY))
-                .max(1.0);
-            let collapsed = spec.collapsed;
-            let rect = if collapsed {
-                Rect::new(spec.x, spec.y, COLLAPSED_WIDTH, COLLAPSED_HEIGHT)
-            } else {
-                Rect::new(spec.x, spec.y, width, height)
-            };
-            self.state.panels.insert(
-                spec.name.clone(),
-                ActivePanelState {
-                    title,
-                    rect,
-                    expanded_size: (width, height),
-                    collapsed,
-                    min_width: spec.min_width.max(1.0),
-                    min_height: spec.min_height.max(1.0),
-                    max_width: spec.max_width,
-                    max_height: spec.max_height,
-                    layout: Box::new(sub),
-                    press: None,
-                    drag: None,
-                    resize: None,
-                },
-            );
-            self.state.panel_order.push(spec.name);
+            let key = self.qualified(&spec.name);
+            let state = self.panel_state_from_spec(&spec)?;
+            self.state.panel_order.push(key.clone());
+            self.state.panels.insert(key, state);
         }
         Ok(())
+    }
+
+    /// 从 JSON 规格加载子页面并生成面板状态；`active_panel` 加载与动态添加共用。
+    fn panel_state_from_spec(
+        &self,
+        spec: &ActivePanelSpec,
+    ) -> Result<ActivePanelState, LayoutError> {
+        if spec.min_width > spec.max_width.unwrap_or(f32::INFINITY) {
+            return Err(LayoutError::new(format!(
+                "active_panel {} 的 min_width 大于 max_width",
+                spec.name
+            )));
+        }
+        if spec.min_height > spec.max_height.unwrap_or(f32::INFINITY) {
+            return Err(LayoutError::new(format!(
+                "active_panel {} 的 min_height 大于 max_height",
+                spec.name
+            )));
+        }
+        let root = self.root.clone().ok_or_else(|| {
+            LayoutError::new(format!(
+                "active_panel {} 没有布局文件基准目录，不能用 AppLayout::parse",
+                spec.name
+            ))
+        })?;
+        let (text, sub_root) = read_child_layout(&root, &spec.src).map_err(|error| {
+            LayoutError::new(format!(
+                "active_panel {} 的子页面：{}",
+                spec.name, error.message
+            ))
+        })?;
+        let (sub_window, sub_page, sub_bindings) = parse_parts(&text).map_err(|error| {
+            LayoutError::new(format!("子页面 {}：{}", spec.name, error.message))
+        })?;
+        let sub_prefix = format!("{}/", self.qualified(&spec.name));
+        let sub = Self::build_from_parts(
+            sub_window,
+            sub_page,
+            sub_bindings,
+            Some(sub_root),
+            sub_prefix,
+            Rc::clone(&self.custom),
+            self.depth + 1,
+        )?;
+        let fallback_title = if !sub.window.title.trim().is_empty() {
+            sub.window.title.clone()
+        } else {
+            spec.name.clone()
+        };
+        let width = spec
+            .width
+            .max(spec.min_width)
+            .min(spec.max_width.unwrap_or(f32::INFINITY))
+            .max(1.0);
+        let height = spec
+            .height
+            .max(spec.min_height)
+            .min(spec.max_height.unwrap_or(f32::INFINITY))
+            .max(1.0);
+        let rect = if spec.collapsed {
+            Rect::new(spec.x, spec.y, COLLAPSED_WIDTH, COLLAPSED_HEIGHT)
+        } else {
+            Rect::new(spec.x, spec.y, width, height)
+        };
+        Ok(ActivePanelState {
+            title_template: spec.title.clone(),
+            fallback_title,
+            rect,
+            expanded_size: (width, height),
+            collapsed: spec.collapsed,
+            visible: true,
+            closable: spec.closable,
+            min_width: spec.min_width.max(1.0),
+            min_height: spec.min_height.max(1.0),
+            max_width: spec.max_width,
+            max_height: spec.max_height,
+            layout: Box::new(sub),
+            scroll: ScrollablePageState::default(),
+            press: None,
+            drag: None,
+            resize: None,
+        })
     }
 
     /// 注册一个 `custom` 节点的 Rust 构建器。
@@ -950,7 +1015,17 @@ impl AppLayout {
             calendar.sync();
         }
         for panel in self.state.panels.values_mut() {
+            let host = if panel.collapsed {
+                (1.0, 1.0)
+            } else {
+                (
+                    panel.rect.width.max(1.0),
+                    (panel.rect.height - HEADER_HEIGHT).max(1.0),
+                )
+            };
+            panel.layout.host_size = host;
             panel.layout.sync(ctx);
+            panel.layout.clamp_all_panels();
         }
     }
 
@@ -958,6 +1033,13 @@ impl AppLayout {
     ///
     /// 通常由 [`AppLayout::update`] 调用；只有自己拆分同步 / 事件流程时才直接调它。
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
+        self.handle_at(ctx, event, (0.0, 0.0), true);
+    }
+
+    /// `offset` 是本布局坐标原点相对父布局的偏移；嵌套面板收到的指针事件要换成局部坐标。
+    fn handle_at(&mut self, ctx: &Context, event: &AppEvent, offset: (f32, f32), set_cursor: bool) {
+        let translated = translate_event(event, -offset.0, -offset.1);
+        let event = translated.as_ref().unwrap_or(event);
         // 同一时间只保留一个下拉式辅助窗口，避免两个顶层弹出窗互相抢焦点。
         if let AppEvent::DropDownButtonChanged {
             name,
@@ -976,9 +1058,13 @@ impl AppLayout {
             }
         }
 
-        self.handle_active_panels(ctx, event);
+        self.handle_active_panels(ctx, event, set_cursor);
         for panel in self.state.panels.values_mut() {
-            panel.layout.handle(ctx, event);
+            let child_offset = (
+                panel.rect.x,
+                panel.rect.y + HEADER_HEIGHT - panel.scroll.offset.get(),
+            );
+            panel.layout.handle_at(ctx, event, child_offset, false);
         }
 
         let LayoutState {
@@ -1040,7 +1126,7 @@ impl AppLayout {
         events
     }
 
-    fn handle_active_panels(&mut self, _ctx: &Context, event: &AppEvent) {
+    fn handle_active_panels(&mut self, ctx: &Context, event: &AppEvent, set_cursor: bool) {
         match event {
             AppEvent::MouseButton {
                 button: MouseButton::Left,
@@ -1054,13 +1140,58 @@ impl AppLayout {
                     self.finish_panel_press();
                 }
             }
-            AppEvent::MouseMoved { x, y } => self.move_panel(*x, *y),
+            AppEvent::MouseMoved { x, y } => {
+                self.move_panel(*x, *y);
+                let cursor = self.panel_cursor(*x, *y);
+                if cursor.is_some() || set_cursor {
+                    ctx.set_cursor(cursor);
+                }
+            }
+            AppEvent::MouseLeft => {
+                if set_cursor {
+                    ctx.set_cursor(None);
+                }
+            }
             AppEvent::Resized { width, height } => {
                 self.host_size = (*width, *height);
                 self.clamp_all_panels();
             }
             _ => {}
         }
+    }
+
+    /// 指针在面板四边 / 四角时返回对应的缩放光标。
+    fn panel_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
+        if let Some(panel) = self
+            .state
+            .panels
+            .values()
+            .find(|panel| panel.visible && panel.resize.is_some())
+        {
+            let edges = panel
+                .resize
+                .as_ref()
+                .map(|resize| resize.edges)
+                .unwrap_or(ResizeEdges {
+                    left: false,
+                    right: false,
+                    top: false,
+                    bottom: false,
+                });
+            return Some(edge_cursor(edges));
+        }
+        let panel = self.state.panel_order.iter().rev().find_map(|name| {
+            let panel = self.state.panels.get(name)?;
+            (panel.visible && contains(panel.rect, x, y)).then_some(panel)
+        })?;
+        if panel.collapsed {
+            return None;
+        }
+        let edges = resize_edges(panel.rect, x, y);
+        if !(edges.left || edges.right || edges.top || edges.bottom) {
+            return None;
+        }
+        Some(edge_cursor(edges))
     }
 
     fn start_panel_press(&mut self, x: f32, y: f32) {
@@ -1073,7 +1204,7 @@ impl AppLayout {
                 self.state
                     .panels
                     .get(*name)
-                    .is_some_and(|panel| contains(panel.rect, x, y))
+                    .is_some_and(|panel| panel.visible && contains(panel.rect, x, y))
             })
             .cloned();
         let Some(name) = found else {
@@ -1094,6 +1225,13 @@ impl AppLayout {
             panel.press = Some(PanelPress {
                 start: (x, y),
                 mode: PanelPressMode::Capsule,
+            });
+            return;
+        }
+        if panel.closable && contains(close_button_rect(panel.rect), x, y) {
+            panel.press = Some(PanelPress {
+                start: (x, y),
+                mode: PanelPressMode::Close,
             });
             return;
         }
@@ -1124,6 +1262,12 @@ impl AppLayout {
     fn move_panel(&mut self, x: f32, y: f32) {
         let host = self.host_size;
         for panel in self.state.panels.values_mut() {
+            if !panel.visible {
+                panel.press = None;
+                panel.drag = None;
+                panel.resize = None;
+                continue;
+            }
             if let Some(resize) = panel.resize.as_ref() {
                 let origin = resize.origin;
                 let start = resize.start;
@@ -1136,12 +1280,15 @@ impl AppLayout {
             if let Some(drag) = panel.drag.as_ref() {
                 let start = drag.start;
                 let origin = drag.origin;
-                let rect = clamp_position(
-                    Rect::new(
-                        origin.0 + (x - start.0),
-                        origin.1 + (y - start.1),
-                        panel.rect.width,
-                        panel.rect.height,
+                let rect = snap_position(
+                    clamp_position(
+                        Rect::new(
+                            origin.0 + (x - start.0),
+                            origin.1 + (y - start.1),
+                            panel.rect.width,
+                            panel.rect.height,
+                        ),
+                        host,
                     ),
                     host,
                 );
@@ -1151,7 +1298,7 @@ impl AppLayout {
             let Some(press) = panel.press.as_ref() else {
                 continue;
             };
-            if press.mode == PanelPressMode::Collapse {
+            if matches!(press.mode, PanelPressMode::Collapse | PanelPressMode::Close) {
                 continue;
             }
             if (x - press.start.0).hypot(y - press.start.1) < DRAG_THRESHOLD {
@@ -1165,12 +1312,15 @@ impl AppLayout {
                 origin,
                 moved: true,
             });
-            panel.rect = clamp_position(
-                Rect::new(
-                    origin.0 + (x - start.0),
-                    origin.1 + (y - start.1),
-                    panel.rect.width,
-                    panel.rect.height,
+            panel.rect = snap_position(
+                clamp_position(
+                    Rect::new(
+                        origin.0 + (x - start.0),
+                        origin.1 + (y - start.1),
+                        panel.rect.width,
+                        panel.rect.height,
+                    ),
+                    host,
                 ),
                 host,
             );
@@ -1180,6 +1330,7 @@ impl AppLayout {
     fn finish_panel_press(&mut self) {
         let mut changed = Vec::new();
         let mut toggles = Vec::new();
+        let mut closes = Vec::new();
         for (name, panel) in self.state.panels.iter_mut() {
             if let Some(drag) = panel.drag.take()
                 && drag.moved
@@ -1193,6 +1344,7 @@ impl AppLayout {
                 match press.mode {
                     PanelPressMode::Capsule => toggles.push((name.clone(), false)),
                     PanelPressMode::Collapse => toggles.push((name.clone(), true)),
+                    PanelPressMode::Close => closes.push(name.clone()),
                     PanelPressMode::Header => {}
                 }
             }
@@ -1205,6 +1357,23 @@ impl AppLayout {
         for (name, collapsed) in toggles {
             self.toggle_collapsed(&name, collapsed);
         }
+        for name in closes {
+            self.hide_panel(&name);
+        }
+    }
+
+    /// 隐藏面板并发出关闭事件；状态保留，`set_active_panel_visible` 可以重新打开。
+    fn hide_panel(&mut self, name: &str) {
+        let Some(panel) = self.state.panels.get_mut(name) else {
+            return;
+        };
+        panel.visible = false;
+        panel.press = None;
+        panel.drag = None;
+        panel.resize = None;
+        self.state.events.push(LayoutEvent::ActivePanelClosed {
+            name: name.to_owned(),
+        });
     }
 
     fn toggle_collapsed(&mut self, name: &str, collapsed: bool) {
@@ -1255,7 +1424,7 @@ impl AppLayout {
 
     /// ActivePanel 当前可见矩形。
     pub fn active_panel_rect(&self, name: &str) -> Option<(f32, f32, f32, f32)> {
-        self.state.panels.get(name).map(|panel| {
+        self.state.panels.get(&self.qualified(name)).map(|panel| {
             (
                 panel.rect.x,
                 panel.rect.y,
@@ -1268,7 +1437,7 @@ impl AppLayout {
     /// 设置 ActivePanel 当前矩形；展开状态下同时更新展开尺寸。
     pub fn set_active_panel_rect(&mut self, name: &str, rect: (f32, f32, f32, f32)) -> bool {
         let host = self.host_size;
-        let Some(panel) = self.state.panels.get_mut(name) else {
+        let Some(panel) = self.state.panels.get_mut(&self.qualified(name)) else {
             return false;
         };
         if panel.collapsed {
@@ -1289,36 +1458,91 @@ impl AppLayout {
 
     /// ActivePanel 是否处于收缩状态。
     pub fn active_panel_collapsed(&self, name: &str) -> Option<bool> {
-        self.state.panels.get(name).map(|panel| panel.collapsed)
+        self.state
+            .panels
+            .get(&self.qualified(name))
+            .map(|panel| panel.collapsed)
     }
 
     /// 设置 ActivePanel 的收缩状态。
     pub fn set_active_panel_collapsed(&mut self, name: &str, collapsed: bool) -> bool {
-        if !self.state.panels.contains_key(name) {
+        let name = self.qualified(name);
+        if !self.state.panels.contains_key(&name) {
             return false;
         }
-        self.toggle_collapsed(name, collapsed);
+        self.toggle_collapsed(&name, collapsed);
         true
+    }
+
+    /// ActivePanel 当前是否可见（标题栏关闭按钮会把它置为不可见）。
+    pub fn active_panel_visible(&self, name: &str) -> Option<bool> {
+        self.state
+            .panels
+            .get(&self.qualified(name))
+            .map(|panel| panel.visible)
+    }
+
+    /// 显示 / 隐藏 ActivePanel；隐藏时保留位置、尺寸与子页面状态。
+    pub fn set_active_panel_visible(&mut self, name: &str, visible: bool) -> bool {
+        let Some(panel) = self.state.panels.get_mut(&self.qualified(name)) else {
+            return false;
+        };
+        panel.visible = visible;
+        panel.press = None;
+        panel.drag = None;
+        panel.resize = None;
+        true
+    }
+
+    /// 删除一个 ActivePanel；面板不存在时返回 `false`。
+    pub fn remove_active_panel(&mut self, name: &str) -> bool {
+        let name = self.qualified(name);
+        if self.state.panels.remove(&name).is_none() {
+            return false;
+        }
+        self.state.panel_order.retain(|other| other != &name);
+        true
+    }
+
+    /// 运行时新增一个 ActivePanel；`src` 按当前布局的根重新解析。
+    pub fn add_active_panel(&mut self, options: ActivePanelOptions) -> Result<(), LayoutError> {
+        let spec = options.into_spec();
+        let key = self.qualified(&spec.name);
+        if self.state.panels.contains_key(&key) {
+            return Err(LayoutError::new(format!(
+                "active_panel {} 已存在",
+                spec.name
+            )));
+        }
+        let state = self.panel_state_from_spec(&spec)?;
+        self.state.panels.insert(key.clone(), state);
+        self.state.panel_order.push(key);
+        Ok(())
     }
 
     /// 取面板内部的子页面 AppLayout；应用用它按本地名字读写子页面控件。
     pub fn subpage(&self, name: &str) -> Option<&AppLayout> {
         self.state
             .panels
-            .get(name)
+            .get(&self.qualified(name))
             .map(|panel| panel.layout.as_ref())
     }
 
     /// 取面板内部的子页面 AppLayout（可变）。
     pub fn subpage_mut(&mut self, name: &str) -> Option<&mut AppLayout> {
+        let name = self.qualified(name);
         self.state
             .panels
-            .get_mut(name)
+            .get_mut(&name)
             .map(|panel| panel.layout.as_mut())
     }
 
     fn qualified(&self, name: &str) -> String {
-        format!("{}{}", self.prefix, name)
+        if name.starts_with(&self.prefix) {
+            name.to_owned()
+        } else {
+            format!("{}{}", self.prefix, name)
+        }
     }
 
     /// 严格校验 `data` 是否覆盖所有 `{{path}}` 绑定，且类型匹配。
@@ -1489,19 +1713,50 @@ impl AppLayout {
         let order = self.state.panel_order.clone();
         let panels = &mut self.state.panels;
         view.overlay_layer(|ui| {
-            for name in &order {
-                let Some(panel) = panels.get_mut(name) else {
-                    continue;
-                };
-                let style = ActivePanelStyle::from_theme(theme, panel.title.clone());
-                let rect = panel.rect;
-                let collapsed = panel.collapsed;
-                let layout = &mut panel.layout;
-                ui.active_panel(name.clone(), style, rect, collapsed, |content| {
-                    layout.build_page(content, theme, data, &custom);
-                });
-            }
+            Self::build_panels(ui, theme, data, &custom, &order, panels, (0.0, 0.0));
         });
+    }
+
+    /// 按顺序构建面板；`origin` 是当前覆盖层的绝对文档坐标原点。
+    #[allow(clippy::too_many_arguments)]
+    fn build_panels(
+        view: &mut View,
+        theme: &Theme,
+        data: &Value,
+        custom: &HashMap<String, CustomBuilder>,
+        order: &[String],
+        panels: &mut HashMap<String, ActivePanelState>,
+        origin: (f32, f32),
+    ) {
+        let previous = view.set_overlay_origin(origin);
+        for name in order {
+            let Some(panel) = panels.get_mut(name) else {
+                continue;
+            };
+            if !panel.visible {
+                continue;
+            }
+            let title = if panel.title_template.trim().is_empty() {
+                panel.fallback_title.clone()
+            } else {
+                resolve(&panel.title_template, data)
+            };
+            let mut style = ActivePanelStyle::from_theme(theme, title);
+            style.closable = panel.closable;
+            let rect = panel.rect;
+            let collapsed = panel.collapsed;
+            let scroll = panel.scroll.clone();
+            let scroll_offset = scroll.offset.get();
+            let layout = &mut panel.layout;
+            view.active_panel(name.clone(), style, rect, collapsed, scroll, |content| {
+                let child_origin = (
+                    origin.0 + rect.x,
+                    origin.1 + rect.y + HEADER_HEIGHT - scroll_offset,
+                );
+                layout.build_page(content, theme, data, custom, child_origin);
+            });
+        }
+        view.set_overlay_origin(previous);
     }
 
     fn build_page(
@@ -1510,8 +1765,17 @@ impl AppLayout {
         theme: &Theme,
         data: &Value,
         custom: &HashMap<String, CustomBuilder>,
+        origin: (f32, f32),
     ) {
         build_node(view, theme, data, &self.page, &mut self.state, custom);
+        if self.state.panels.is_empty() {
+            return;
+        }
+        let order = self.state.panel_order.clone();
+        let panels = &mut self.state.panels;
+        view.local_overlay_layer(|ui| {
+            Self::build_panels(ui, theme, data, custom, &order, panels, origin);
+        });
     }
 }
 
@@ -1895,10 +2159,59 @@ fn contains(rect: Rect, x: f32, y: f32) -> bool {
 }
 
 fn collapse_button_rect(rect: Rect) -> Rect {
-    let size = 24.0;
+    let size = COLLAPSE_BUTTON;
     Rect::new(
         (rect.x + rect.width - 8.0 - size).max(rect.x),
         rect.y + (HEADER_HEIGHT - size).max(0.0) * 0.5,
+        size.min(rect.width),
+        size.min(HEADER_HEIGHT),
+    )
+}
+
+/// 把指针事件平移 `(dx, dy)`；其他事件不需要转换，返回 `None`。
+fn translate_event(event: &AppEvent, dx: f32, dy: f32) -> Option<AppEvent> {
+    match event {
+        AppEvent::MouseMoved { x, y } => Some(AppEvent::MouseMoved {
+            x: x + dx,
+            y: y + dy,
+        }),
+        AppEvent::MouseButton {
+            button,
+            pressed,
+            x,
+            y,
+        } => Some(AppEvent::MouseButton {
+            button: *button,
+            pressed: *pressed,
+            x: x + dx,
+            y: y + dy,
+        }),
+        _ => None,
+    }
+}
+
+fn edge_cursor(edges: ResizeEdges) -> CursorKind {
+    match (edges.left || edges.right, edges.top || edges.bottom) {
+        (true, true) => {
+            let nwse = (edges.left && edges.top) || (edges.right && edges.bottom);
+            if nwse {
+                CursorKind::SizeNwse
+            } else {
+                CursorKind::SizeNesw
+            }
+        }
+        (true, false) => CursorKind::SizeEw,
+        (false, true) => CursorKind::SizeNs,
+        (false, false) => CursorKind::Arrow,
+    }
+}
+
+fn close_button_rect(rect: Rect) -> Rect {
+    let size = COLLAPSE_BUTTON;
+    let collapse = collapse_button_rect(rect);
+    Rect::new(
+        (collapse.x - HEADER_BUTTON_GAP - size).max(rect.x),
+        collapse.y,
         size.min(rect.width),
         size.min(HEADER_HEIGHT),
     )
@@ -1928,6 +2241,27 @@ fn resize_edges(rect: Rect, x: f32, y: f32) -> ResizeEdges {
             bottom,
         }
     }
+}
+
+/// 拖动时吸附到窗口四边；离边缘 `SNAP_DISTANCE` 以内直接贴齐。
+fn snap_position(rect: Rect, host: (f32, f32)) -> Rect {
+    let mut x = rect.x;
+    let mut y = rect.y;
+    if host.0 > 0.0 {
+        if x <= SNAP_DISTANCE {
+            x = 0.0;
+        } else if host.0 - (x + rect.width) <= SNAP_DISTANCE {
+            x = (host.0 - rect.width).max(0.0);
+        }
+    }
+    if host.1 > 0.0 {
+        if y <= SNAP_DISTANCE {
+            y = 0.0;
+        } else if host.1 - (y + rect.height) <= SNAP_DISTANCE {
+            y = (host.1 - rect.height).max(0.0);
+        }
+    }
+    Rect::new(x, y, rect.width, rect.height)
 }
 
 fn clamp_position(rect: Rect, host: (f32, f32)) -> Rect {
@@ -2245,7 +2579,12 @@ fn collect_bindings(node: &Node, bindings: &mut Vec<Binding>) {
                 }
             }
         }
-        Node::Custom { .. } | Node::ActivePanel(_) | Node::FlexSpacer | Node::Spacer { .. } => {}
+        Node::Custom { .. } | Node::FlexSpacer | Node::Spacer { .. } => {}
+        Node::ActivePanel(spec) => {
+            if !spec.title.trim().is_empty() {
+                collect_text_bindings(&spec.title, format!("active_panel {}", spec.name), bindings);
+            }
+        }
     }
 }
 
@@ -2438,6 +2777,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "max_width",
             "max_height",
             "collapsed",
+            "closable",
         ]),
         "table" => Some(&[
             "type",
@@ -2813,6 +3153,10 @@ fn parse_active_panel(object: &serde_json::Map<String, Value>) -> Result<Node, L
         max_height,
         collapsed: object
             .get("collapsed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        closable: object
+            .get("closable")
             .and_then(Value::as_bool)
             .unwrap_or(false),
     }))
@@ -3721,6 +4065,26 @@ mod tests {
         view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25))
     }
 
+    fn contains_text(elements: &[cloud_ui_render::Element], needle: &str) -> bool {
+        elements.iter().any(|element| match element {
+            cloud_ui_render::Element::Text { text, .. } => text == needle,
+            cloud_ui_render::Element::SelfDrawingPanel(panel) => {
+                contains_text(&panel.children, needle) || contains_text(&panel.draw, needle)
+            }
+            _ => false,
+        })
+    }
+
+    fn has_panel_at(elements: &[cloud_ui_render::Element], rect: (f32, f32, f32, f32)) -> bool {
+        elements.iter().any(|element| match element {
+            cloud_ui_render::Element::SelfDrawingPanel(panel) => {
+                (panel.x, panel.y, panel.width, panel.height) == rect
+                    || has_panel_at(&panel.children, rect)
+            }
+            _ => false,
+        })
+    }
+
     #[test]
     fn active_panel_requires_a_source_root() {
         let error = AppLayout::parse(PANEL_MAIN).expect_err("parse 不能加载子页面");
@@ -3731,7 +4095,10 @@ mod tests {
     fn active_panel_loads_subpage_with_prefixed_names() {
         let mut layout = panel_layout();
         let panel = &layout.state.panels["settings"];
-        assert_eq!(panel.title, "设置", "title 省略时退回子页面窗口标题");
+        assert_eq!(
+            panel.fallback_title, "设置",
+            "title 省略时退回子页面窗口标题"
+        );
         assert_eq!(panel.rect, Rect::new(40.0, 60.0, 320.0, 240.0));
         assert_eq!(layout.active_panel_collapsed("settings"), Some(false));
 
@@ -3847,24 +4214,85 @@ mod tests {
         let error = AppLayout::parse_with_sources(
             r#"{
                 "page": { "children": [{
-                    "type": "active_panel",
-                    "name": "p",
-                    "src": "sub.json"
+                    "type": "panel",
+                    "children": [{
+                        "type": "active_panel",
+                        "name": "p",
+                        "src": "sub.json"
+                    }]
                 }] }
             }"#,
-            &[(
-                "sub.json",
-                r#"{
-                    "page": { "children": [{
-                        "type": "active_panel",
-                        "name": "inner",
-                        "src": "inner.json"
-                    }] }
-                }"#,
-            )],
+            &[("sub.json", r#"{ "page": { "children": [] } }"#)],
         )
-        .expect_err("v1 不支持嵌套");
-        assert!(error.to_string().contains("暂未实现嵌套"), "{error}");
+        .expect_err("不在页面根直接子节点");
+        assert!(
+            error.to_string().contains("直接放在页面根节点下"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn nested_active_panels_render_inside_the_parent_content() {
+        let main = r##"{
+            "page": { "children": [{
+                "type": "active_panel",
+                "name": "settings",
+                "src": "settings.json",
+                "x": 40,
+                "y": 60,
+                "width": 400,
+                "height": 320
+            }] }
+        }"##;
+        let settings = r##"{
+            "page": { "layout": { "direction": "column", "padding": 10 }, "children": [
+                { "type": "label", "text": "父页面" },
+                {
+                    "type": "active_panel",
+                    "name": "inner",
+                    "src": "inner.json",
+                    "x": 20,
+                    "y": 30,
+                    "width": 220,
+                    "height": 160
+                }
+            ] }
+        }"##;
+        let inner = r##"{
+            "page": { "children": [
+                { "type": "text_button", "name": "apply", "text": "内层" }
+            ] }
+        }"##;
+        let mut layout = AppLayout::parse_with_sources(
+            main,
+            &[("settings.json", settings), ("inner.json", inner)],
+        )
+        .expect("嵌套面板");
+
+        let sub = layout.subpage("settings").expect("子页面");
+        assert_eq!(
+            sub.active_panel_rect("inner"),
+            Some((20.0, 30.0, 220.0, 160.0))
+        );
+        assert!(sub.subpage("inner").is_some());
+
+        layout.host_size = (800.0, 600.0);
+        let document = panel_view(&mut layout, &serde_json::json!({}));
+        for name in [
+            "settings/__surface",
+            "settings/inner/__surface",
+            "settings/inner/apply",
+        ] {
+            assert!(
+                document.regions.iter().any(|region| region.name == name),
+                "{name} 应登记命中区域"
+            );
+        }
+        // 内层面板落在父面板内容区里；元素坐标相对父面板的滚动客户区。
+        assert!(
+            has_panel_at(&document.elements, (20.0, 30.0, 220.0, 160.0)),
+            "内层面板应画在父面板内容区里"
+        );
     }
 
     #[test]
@@ -3986,5 +4414,195 @@ mod tests {
             events.as_slice(),
             [LayoutEvent::ListSelected { name, index: 0 }] if name == "settings/items"
         ));
+    }
+
+    #[test]
+    fn active_panel_title_supports_binding() {
+        let main = r##"{
+            "page": { "children": [{
+                "type": "active_panel",
+                "name": "settings",
+                "title": "{{panel_title}}",
+                "src": "sub.json"
+            }] }
+        }"##;
+        let sub = r#"{ "page": { "children": [] } }"#;
+        let mut layout =
+            AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("标题绑定布局");
+        let errors = layout
+            .validate_data(&serde_json::json!({}))
+            .expect_err("缺 panel_title");
+        assert!(
+            errors[0].location.contains("active_panel settings"),
+            "{errors:?}"
+        );
+        layout
+            .validate_data(&serde_json::json!({ "panel_title": "动态标题" }))
+            .expect("类型匹配");
+        let document = panel_view(
+            &mut layout,
+            &serde_json::json!({ "panel_title": "动态标题" }),
+        );
+        assert!(contains_text(&document.elements, "动态标题"));
+    }
+
+    #[test]
+    fn active_panel_close_button_hides_and_can_show_again() {
+        let main = r##"{
+            "page": { "children": [{
+                "type": "active_panel",
+                "name": "settings",
+                "src": "sub.json",
+                "x": 40,
+                "y": 60,
+                "width": 320,
+                "height": 240,
+                "closable": true
+            }] }
+        }"##;
+        let sub = r#"{ "page": { "children": [] } }"#;
+        let mut layout =
+            AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("可关闭面板");
+        layout.host_size = (640.0, 480.0);
+        let close = (
+            40.0 + 320.0 - 8.0 - COLLAPSE_BUTTON - HEADER_BUTTON_GAP - COLLAPSE_BUTTON * 0.5,
+            60.0 + HEADER_HEIGHT * 0.5,
+        );
+        layout.start_panel_press(close.0, close.1);
+        layout.finish_panel_press();
+        assert_eq!(layout.active_panel_visible("settings"), Some(false));
+        assert!(matches!(
+            layout.take_events().as_slice(),
+            [LayoutEvent::ActivePanelClosed { name }] if name == "settings"
+        ));
+        let data = serde_json::json!({});
+        let document = panel_view(&mut layout, &data);
+        assert!(
+            !document
+                .regions
+                .iter()
+                .any(|region| region.name == "settings/__surface"),
+            "关闭后不应再绘制面板"
+        );
+        assert!(layout.set_active_panel_visible("settings", true));
+        let document = panel_view(&mut layout, &data);
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "settings/__surface")
+        );
+    }
+
+    #[test]
+    fn active_panel_can_be_added_and_removed_at_runtime() {
+        let mut layout = panel_layout();
+        assert!(layout.remove_active_panel("settings"));
+        assert!(!layout.remove_active_panel("settings"));
+        assert_eq!(layout.active_panel_rect("settings"), None);
+
+        let mut options = ActivePanelOptions::new("settings", "settings.json");
+        options.x = 10.0;
+        options.y = 20.0;
+        options.width = 300.0;
+        options.height = 200.0;
+        options.closable = true;
+        layout.add_active_panel(options.clone()).expect("重新添加");
+        assert_eq!(
+            layout.active_panel_rect("settings"),
+            Some((10.0, 20.0, 300.0, 200.0))
+        );
+        let error = layout.add_active_panel(options).expect_err("重名应报错");
+        assert!(error.to_string().contains("已存在"), "{error}");
+    }
+
+    #[test]
+    fn active_panel_content_scrolls_when_taller_than_the_panel() {
+        let main = r##"{
+            "page": { "children": [{
+                "type": "active_panel",
+                "name": "settings",
+                "src": "sub.json",
+                "x": 40,
+                "y": 60,
+                "width": 320,
+                "height": 140
+            }] }
+        }"##;
+        let mut rows = String::new();
+        for index in 0..30 {
+            rows.push_str(&format!(
+                r#"{{ "type": "label", "text": "第 {index} 行" }},"#
+            ));
+        }
+        let sub = format!(
+            r#"{{ "page": {{ "layout": {{ "direction": "column", "gap": 8, "padding": 14 }}, "children": [{}] }} }}"#,
+            rows.trim_end_matches(',')
+        );
+        let mut layout =
+            AppLayout::parse_with_sources(main, &[("sub.json", sub.as_str())]).expect("长内容面板");
+        layout.host_size = (640.0, 480.0);
+        let document = panel_view(&mut layout, &serde_json::json!({}));
+        let target = document
+            .scroll_targets
+            .iter()
+            .find(|target| target.name == "settings/__content")
+            .expect("面板内容应登记滚动目标");
+        assert!(target.max > 0.0, "内容高于面板时应可滚动");
+    }
+
+    #[test]
+    fn dragging_snaps_to_window_edges() {
+        let mut layout = panel_layout();
+        layout.host_size = (640.0, 480.0);
+        // 右边缘离窗口右侧 10 点，应吸附到 x = 640 - 320。
+        layout.start_panel_press(100.0, 70.0);
+        layout.move_panel(370.0, 70.0);
+        layout.finish_panel_press();
+        assert_eq!(
+            layout.active_panel_rect("settings"),
+            Some((320.0, 60.0, 320.0, 240.0))
+        );
+
+        // 左 / 上边缘吸附。
+        layout.start_panel_press(400.0, 80.0);
+        layout.move_panel(20.0, 20.0);
+        layout.finish_panel_press();
+        assert_eq!(
+            layout.active_panel_rect("settings"),
+            Some((0.0, 0.0, 320.0, 240.0))
+        );
+    }
+
+    #[test]
+    fn panel_cursor_follows_resize_edges() {
+        let layout = panel_layout();
+        assert_eq!(
+            layout.panel_cursor(40.0, 60.0),
+            Some(CursorKind::SizeNwse),
+            "左上角"
+        );
+        assert_eq!(
+            layout.panel_cursor(358.0, 298.0),
+            Some(CursorKind::SizeNwse),
+            "右下角"
+        );
+        assert_eq!(
+            layout.panel_cursor(358.0, 62.0),
+            Some(CursorKind::SizeNesw),
+            "右上角"
+        );
+        assert_eq!(
+            layout.panel_cursor(200.0, 62.0),
+            Some(CursorKind::SizeNs),
+            "上边"
+        );
+        assert_eq!(
+            layout.panel_cursor(42.0, 180.0),
+            Some(CursorKind::SizeEw),
+            "左边"
+        );
+        assert_eq!(layout.panel_cursor(200.0, 180.0), None, "内容区");
+        assert_eq!(layout.panel_cursor(1000.0, 10.0), None, "面板外");
     }
 }
