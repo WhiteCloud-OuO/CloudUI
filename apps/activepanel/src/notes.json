@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "window": { "title": "说明" },
+  "page": {
+    "layout": { "direction": "column", "gap": 8, "padding": 14 },
+    "children": [
+      {
+        "type": "text_block",
+        "text": "这个子页面故意放了一段很长的内容，用来验证超出面板的部分会被矩形裁剪，而且不会出现滚动条。把面板缩到最小尺寸时，下面的文字会被直接截断。",
+        "auto_wrap": true
+      },
+      {
+        "type": "text_block",
+        "text": "面板收缩成 64 × 28、圆角 12 的连续曲率胶囊；点胶囊会恢复收缩前的宽高。拖动胶囊本身可以移动位置。",
+        "auto_wrap": true
+      },
+      {
+        "type": "text_block",
+        "text": "面板尽量不被拖出窗口：窗口缩小或拖动到边缘时，位置与尺寸会重新夹紧到内容区。",
+        "auto_wrap": true
+      },
+      { "type": "text_button", "name": "expand-hint", "text": "缩小窗口试试夹紧" }
+    ]
+  }
+}

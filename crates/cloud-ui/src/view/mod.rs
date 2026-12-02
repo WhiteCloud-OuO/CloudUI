@@ -20,13 +20,14 @@ use std::time::{Duration, Instant};
 
 use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Justify, LayoutResult, LayoutSpec, Measure, Node,
-    NodeId, NodeKind, PageTree, Rect, Size, SizeSpec, layout,
+    NodeId, NodeKind, PageTree, Position, Rect, Size, SizeSpec, layout,
 };
 use cloud_ui_render::{
-    Color, Document, Element, FontSlot, HitShape, ListBox, PathCommand, Region, ScrollAxis,
-    ScrollHandle, ScrollTarget, WindowGlyph,
+    Color, Document, Element, FontSlot, HitRect, HitShape, ListBox, PathCommand, Region,
+    ScrollAxis, ScrollHandle, ScrollTarget, WindowGlyph,
 };
 
+mod active_panel;
 mod calendar;
 mod combo;
 mod list_box;
@@ -37,6 +38,10 @@ mod text_list;
 mod theme;
 mod title_bar;
 
+pub use active_panel::{
+    ActivePanelStyle, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH, DRAG_THRESHOLD,
+    HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
+};
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
     format_year_zh,
@@ -953,6 +958,15 @@ enum Widget {
     },
     Container,
     Spacer,
+    /// 无滚动、无绘制的裁剪容器：只把子元素的可见区域 / 文本宿主 clip 收进来。
+    Clip {
+        /// 内容所属的 ActivePanel 序号；`None` 是普通裁剪容器。
+        panel: Option<usize>,
+    },
+    /// 只登记一块命中区域、不绘制；用于挡住下层控件的面板表面。
+    HitSurface {
+        name: String,
+    },
 }
 
 /// 一棵可布局的控件树。
@@ -967,6 +981,12 @@ pub struct View {
     pages: HashMap<String, ScrollablePageMetrics>,
     /// 当前窗口的 DPI 缩放（96 = 1.0）；单选按钮的物理像素尺寸按它换算成点。
     scale: f32,
+
+    /// 本帧 ActivePanel 按绘制顺序占用的矩形。
+    ///
+    /// 文本编辑是独立子窗口，永远画在文档位图之上；被浮层盖住的宿主必须整块隐藏，
+    /// 否则面板拖过去时下面的编辑框会“漏”在最上层。
+    host_occluders: Vec<Rect>,
 
     /// 本次构建里按 group 收集的单选按钮：`(index, value, node)`。
     radio_groups: HashMap<String, Vec<(u64, bool, NodeId)>>,
@@ -984,6 +1004,9 @@ struct Target<'a> {
 
     /// 当前可见区域（绝对坐标）；滚动容器里生成的区域按它裁剪。
     clip: Option<Rect>,
+
+    /// 当前子树所在的面板序号；`None` 表示普通页面内容。
+    panel: Option<usize>,
 }
 
 impl View {
@@ -1011,6 +1034,7 @@ impl View {
             pointer: None,
             pages: HashMap::new(),
             scale: system_scale(),
+            host_occluders: Vec::new(),
             radio_groups: HashMap::new(),
         }
     }
@@ -1071,6 +1095,65 @@ impl View {
             Widget::Container,
             add,
         )
+    }
+
+    /// 根级覆盖层：挂在 `View` 根页面（不是当前容器）下，铺满整个窗口，最后绘制。
+    ///
+    /// 覆盖层自身透明、不产生命中区域；子节点可用 [`View::set_position_absolute`]
+    /// 放到窗口内容坐标里的任意位置。用于 ActivePanel 这类必须盖住页面内容的浮层。
+    pub fn overlay_layer(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        let mut node = Node::new(NodeKind::Container);
+        node.position = Position::Absolute;
+        node.insets.left = Some(0.0);
+        node.insets.top = Some(0.0);
+        node.width = SizeSpec::Percent(1.0);
+        node.height = SizeSpec::Percent(1.0);
+        let previous = self.current;
+        self.current = 0;
+        let id = self.push(node, Widget::Container);
+        self.current = id;
+        add(self);
+        self.current = previous;
+        id
+    }
+
+    /// 无滚动的裁剪容器：子内容超出自身矩形时裁掉，不画滚动条、不响应滚轮。
+    pub fn clipped_container(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        self.clip_container(None, add)
+    }
+
+    /// 裁剪容器；`panel` 标出内容属于第几个浮层，供文本宿主避让使用。
+    pub(crate) fn clip_container(
+        &mut self,
+        panel: Option<usize>,
+        add: impl FnOnce(&mut Self),
+    ) -> NodeId {
+        self.container(
+            NodeKind::Container,
+            LayoutSpec::Flex {
+                direction: Axis::Column,
+                wrap: false,
+                justify: Justify::Start,
+                align: Align::Start,
+                gap: 0.0,
+            },
+            Edges::default(),
+            Widget::Clip { panel },
+            add,
+        )
+    }
+
+    /// 登记一块浮层矩形；按调用顺序与面板绘制顺序一致。
+    pub(crate) fn push_host_occluder(&mut self, rect: Rect) {
+        self.host_occluders.push(rect);
+    }
+
+    /// 只登记一块矩形命中区域，不绘制；用来挡住下层控件。
+    pub fn hit_surface(&mut self, name: impl Into<String>) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Percent(1.0);
+        node.height = SizeSpec::Percent(1.0);
+        self.push(node, Widget::HitSurface { name: name.into() })
     }
 
     /// 网格容器：子项按列 / 行轨道摆放，未指定位置时行优先自动流。
@@ -1535,6 +1618,15 @@ impl View {
         self
     }
 
+    /// 把节点改成绝对定位；`x` / `y` 相对父节点 padding box。
+    pub fn set_position_absolute(&mut self, id: NodeId, x: f32, y: f32) -> &mut Self {
+        let node = self.node_mut(id);
+        node.position = Position::Absolute;
+        node.insets.left = Some(x);
+        node.insets.top = Some(y);
+        self
+    }
+
     /// 放在网格的第几列（0 起）；不设置时按自动流。
     pub fn set_grid_column(&mut self, id: NodeId, column: usize) -> &mut Self {
         self.node_mut(id).grid_column = Some(column);
@@ -1609,6 +1701,7 @@ impl View {
                 origin: (0.0, 0.0),
                 drawn: (0.0, 0.0),
                 clip: None,
+                panel: None,
             };
             self.emit(
                 0,
@@ -1716,6 +1809,7 @@ impl View {
                         origin: (rect.x + client.x, rect.y + client.y + offset),
                         drawn: (drawn.0 + local.x + client.x, drawn.1 + local.y + client.y),
                         clip: client_clip,
+                        panel: target.panel,
                     };
                     for child in &self.tree.nodes[id].children {
                         self.emit(
@@ -1929,10 +2023,14 @@ impl View {
                 }
             }
             Some(Widget::TextEdit { name, text, style }) => {
-                text_edit::build(target.elements, local, name, text, style)
+                if !self.text_host_occluded(target.panel, rect) {
+                    text_edit::build(target.elements, local, name, text, style);
+                }
             }
             Some(Widget::TextBox { name, text, style }) => {
-                text_edit::build_box(target.elements, local, name, text, style)
+                if !self.text_host_occluded(target.panel, rect) {
+                    text_edit::build_box(target.elements, local, name, text, style);
+                }
             }
             Some(Widget::TitleBar { style }) => {
                 title_bar::add_background(target.elements, local, style)
@@ -1954,6 +2052,57 @@ impl View {
                 style,
                 self.pointer,
             ),
+            Some(Widget::HitSurface { name }) => {
+                push_region(
+                    regions,
+                    name,
+                    HitShape::Rect(HitRect::new(local.x, local.y, local.width, local.height)),
+                    drawn,
+                    clip,
+                );
+            }
+            Some(Widget::Clip { panel }) => {
+                let content_clip =
+                    intersect_rect(clip, Rect::new(rect.x, rect.y, rect.width, rect.height));
+                // 完全落在裁剪区外时不能退化成“不裁剪”，否则子元素会整片漏出来。
+                let Some(content_clip) = content_clip else {
+                    return;
+                };
+                let panel_index = panel.or(target.panel);
+                // 自绘面板是文档里唯一能把子元素挡在矩形内的结构，文本宿主也靠它拿 clip。
+                let mut clip_panel = cloud_ui_render::SelfDrawingPanel {
+                    x: local.x,
+                    y: local.y,
+                    width: rect.width,
+                    height: rect.height,
+                    clip: true,
+                    draw: Vec::new(),
+                    children: Vec::new(),
+                    regions: Vec::new(),
+                };
+                {
+                    let mut child_target = Target {
+                        elements: &mut clip_panel.children,
+                        origin: (rect.x, rect.y),
+                        drawn: (drawn.0 + local.x, drawn.1 + local.y),
+                        clip: Some(content_clip),
+                        panel: panel_index,
+                    };
+                    for child in &self.tree.nodes[id].children {
+                        self.emit(
+                            *child,
+                            result,
+                            &mut child_target,
+                            regions,
+                            scroll_targets,
+                            measure,
+                            pages,
+                        );
+                    }
+                }
+                target.elements.push(Element::SelfDrawingPanel(clip_panel));
+                return;
+            }
             Some(Widget::Container | Widget::Spacer) | None => {}
         }
 
@@ -1977,6 +2126,19 @@ impl View {
             bottom = bottom.max(self.subtree_bottom(*child, result));
         }
         bottom
+    }
+
+    /// 文本宿主是否被更高层浮层盖住。
+    ///
+    /// 文本编辑宿主是独立子窗口，画在文档位图之上；被浮层盖住时必须整块不发射，
+    /// 否则面板拖过去时下面的编辑框会漏在最上层。
+    fn text_host_occluded(&self, panel: Option<usize>, rect: Rect) -> bool {
+        let start = panel.map_or(0, |index| index + 1);
+        self.host_occluders.get(start..).is_some_and(|occluders| {
+            occluders
+                .iter()
+                .any(|occluder| rects_overlap(*occluder, rect))
+        })
     }
 }
 
@@ -2149,10 +2311,12 @@ where
                 constraints.max_width,
                 style.height.min(constraints.max_height),
             ),
-            Widget::TitleBar { .. } | Widget::Panel { .. } | Widget::Container | Widget::Spacer => {
-                Size::ZERO
-            }
-            Widget::SelfDrawingPanel { .. } => {
+            Widget::TitleBar { .. }
+            | Widget::Panel { .. }
+            | Widget::Container
+            | Widget::Clip { .. }
+            | Widget::Spacer => Size::ZERO,
+            Widget::HitSurface { .. } | Widget::SelfDrawingPanel { .. } => {
                 Size::new(constraints.max_width, constraints.max_height)
             }
         }
@@ -3217,6 +3381,10 @@ fn intersect_rect(outer: Option<Rect>, inner: Rect) -> Option<Rect> {
     let right = outer.right().min(inner.right());
     let bottom = outer.bottom().min(inner.bottom());
     (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
 #[cfg(test)]
@@ -5591,5 +5759,180 @@ mod tests {
             icon_color(Theme::light().title_bar()),
             icon_color(Theme::dark().title_bar())
         );
+    }
+
+    #[test]
+    fn clipped_container_clips_text_hosts_to_its_rect() {
+        let mut view = View::new(200.0, 200.0);
+        let clip = view.clipped_container(|ui| {
+            ui.text_edit("inner", "hi", TextEditStyle::default());
+        });
+        view.set_width(clip, 120.0);
+        view.set_height(clip, 40.0);
+        let document = view.build(measure);
+
+        let placements = document.text_edits();
+        assert_eq!(placements.len(), 1);
+        let clip_rect = placements[0].clip.expect("文本宿主应拿到裁剪矩形");
+        assert_eq!(clip_rect.0, 0.0);
+        assert_eq!(clip_rect.1, 0.0);
+        assert_eq!(clip_rect.2, 120.0);
+        assert_eq!(clip_rect.3, 40.0);
+    }
+
+    #[test]
+    fn hit_surface_regions_come_after_page_controls() {
+        let mut view = View::new(200.0, 200.0);
+        view.button("under", "下", ButtonStyle::default());
+        let overlay = view.overlay_layer(|ui| {
+            let surface = ui.hit_surface("surface");
+            ui.set_position_absolute(surface, 10.0, 20.0);
+            ui.set_width(surface, 80.0);
+            ui.set_height(surface, 30.0);
+        });
+        let _ = overlay;
+        let document = view.build(measure);
+
+        let names: Vec<&str> = document
+            .regions
+            .iter()
+            .map(|region| region.name.as_str())
+            .collect();
+        let under = names
+            .iter()
+            .position(|name| *name == "under")
+            .expect("普通按钮");
+        let surface = names
+            .iter()
+            .position(|name| *name == "surface")
+            .expect("面板表面");
+        assert!(surface > under, "表面必须后登记才能盖住下层");
+
+        let region = &document.regions[surface];
+        let HitShape::Rect(rect) = region.shape else {
+            panic!("表面应是矩形");
+        };
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (10.0, 20.0, 80.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn collapsed_active_panel_is_a_capsule() {
+        let mut view = View::new(300.0, 200.0);
+        view.active_panel(
+            "p",
+            ActivePanelStyle::from_theme(&Theme::light(), "标题"),
+            Rect::new(20.0, 30.0, 200.0, 100.0),
+            true,
+            |_| {},
+        );
+        let document = view.build(measure);
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("胶囊");
+        assert_eq!(panel.x, 20.0);
+        assert_eq!(panel.y, 30.0);
+        assert_eq!(panel.width, COLLAPSED_WIDTH);
+        assert_eq!(panel.height, COLLAPSED_HEIGHT);
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "p/__surface")
+        );
+    }
+
+    fn edit_names(document: &Document) -> Vec<String> {
+        document
+            .text_edits()
+            .iter()
+            .filter_map(
+                |placement| match document.element_at_path(&placement.path) {
+                    Some(Element::TextEdit(edit)) => Some(edit.region_name.clone()),
+                    _ => None,
+                },
+            )
+            .collect()
+    }
+
+    #[test]
+    fn active_panel_hides_text_hosts_under_it() {
+        let mut view = View::new(300.0, 200.0);
+        view.text_edit("page-input", "hi", TextEditStyle::default());
+        view.active_panel(
+            "p",
+            ActivePanelStyle::from_theme(&Theme::light(), "面板"),
+            Rect::new(0.0, 0.0, 300.0, 200.0),
+            false,
+            |ui| {
+                ui.text_edit("panel-input", "in", TextEditStyle::default());
+            },
+        );
+        let document = view.build(measure);
+        let names = edit_names(&document);
+        assert!(
+            !names.iter().any(|name| name == "page-input"),
+            "被面板盖住的页面编辑框必须整块隐藏：{names:?}"
+        );
+        assert!(
+            names.iter().any(|name| name == "panel-input"),
+            "面板自己的编辑框要保留：{names:?}"
+        );
+    }
+
+    #[test]
+    fn active_panel_keeps_text_hosts_outside_its_rect() {
+        let mut view = View::new(300.0, 300.0);
+        view.text_edit("page-input", "hi", TextEditStyle::default());
+        view.active_panel(
+            "p",
+            ActivePanelStyle::from_theme(&Theme::light(), "面板"),
+            Rect::new(0.0, 200.0, 300.0, 100.0),
+            false,
+            |_| {},
+        );
+        let document = view.build(measure);
+        let names = edit_names(&document);
+        assert!(
+            names.iter().any(|name| name == "page-input"),
+            "面板没盖住时页面编辑框应保留：{names:?}"
+        );
+    }
+
+    #[test]
+    fn higher_active_panel_hides_lower_panel_text_hosts() {
+        let mut view = View::new(300.0, 200.0);
+        view.active_panel(
+            "lower",
+            ActivePanelStyle::from_theme(&Theme::light(), "下"),
+            Rect::new(0.0, 0.0, 200.0, 120.0),
+            false,
+            |ui| {
+                ui.text_edit("lower-input", "a", TextEditStyle::default());
+            },
+        );
+        view.active_panel(
+            "upper",
+            ActivePanelStyle::from_theme(&Theme::light(), "上"),
+            Rect::new(0.0, 60.0, 200.0, 120.0),
+            false,
+            |ui| {
+                ui.text_edit("upper-input", "b", TextEditStyle::default());
+            },
+        );
+        let document = view.build(measure);
+        let names = edit_names(&document);
+        assert!(
+            !names.iter().any(|name| name == "lower-input"),
+            "下层面板的编辑框不能漏到上层：{names:?}"
+        );
+        assert!(names.iter().any(|name| name == "upper-input"), "{names:?}");
     }
 }

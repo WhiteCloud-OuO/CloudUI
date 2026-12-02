@@ -37,7 +37,10 @@ run_native(options, App { layout, ... })?;
 
 - 文件上限 4 MB；UTF-8（允许 BOM）；
 - 根必须是对象；`page` 必需；可选的 `version` 只接受 `2`；
-- 读到不支持的节点类型 / 字段值会返回 `LayoutError`，不会静默丢掉界面。
+- 读到不支持的节点类型 / 字段值会返回 `LayoutError`，不会静默丢掉界面；
+- 含 `active_panel` 的布局必须用 `AppLayout::load`（子页面 `src` 相对布局文件）或
+  `AppLayout::parse_with_sources(text, &[(src, text)])`（`include_str!` 内嵌 demo / 测试）；
+  普通 `parse` 遇到 `active_panel` 会明确报错。
 
 ## 2. 文件结构
 
@@ -274,6 +277,60 @@ data 里取；`text` 字段同理。
 `AppLayout::register_custom(name, |view, theme, data, name| { ... })` 注册构建器。
 普通控件不要走 `custom`；只有 `self_drawing_panel` 这类无法用 JSON 表达的内容才用它。
 
+### 3.9 窗口内浮层 `active_panel`
+
+```json
+{
+  "type": "active_panel",
+  "name": "settings",
+  "title": "设置",
+  "src": "settings.json",
+  "x": 40,
+  "y": 60,
+  "width": 420,
+  "height": 300,
+  "min_width": 160,
+  "min_height": 80,
+  "max_width": 800,
+  "max_height": 600,
+  "collapsed": false
+}
+```
+
+| 字段 | 必填 | 缺省 | 说明 |
+|---|---|---|---|
+| `name` | 是 | — | 面板名，同时是子页面控件名的前缀；全页唯一 |
+| `src` | 是 | — | 子页面 JSON，相对当前布局文件（`parse_with_sources` 用键值表） |
+| `title` | 否 | 子页面 `window.title` | 标题栏文字，再退回 `name` |
+| `x` / `y` | 否 | 24 | 相对**窗口内容区**的左上角（点） |
+| `width` / `height` | 否 | 360 / 260 | 初始展开尺寸（点），会先夹到 min / max |
+| `min_width` / `min_height` | 否 | 160 / 80 | 缩放下限（点） |
+| `max_width` / `max_height` | 否 | 不限 | 缩放上限（点）；小于 min 直接报错 |
+| `collapsed` | 否 | `false` | 初始是否收缩成胶囊 |
+
+- `active_panel` 必须直接放在页面根节点下；放进 `panel` / `stem` 里整份布局报错。
+- 子页面是一个独立 `AppLayout` 实例：`window` 忽略，`data` 与父页面共享；
+  控件名、radio group、列表 action、`custom` 名统一加 `"{name}/"` 前缀；
+  `subpage(name)` / `subpage_mut(name)` 拿到实例，公开 API 接受子页面里的本地名字。
+- 展开面板与胶囊**始终在当前窗口最顶层**，按最近按下的顺序叠放，遮挡下层普通控件；
+  标题栏拖动移动，四边 / 四角缩放，点右上箭头收缩，点胶囊展开并恢复收缩前的宽高。
+- 子页面内容超出面板时按矩形裁剪，不滚动。
+- 文本编辑宿主是独立子窗口：被面板盖住的宿主整块隐藏；面板内容里的宿主也会被更高层面板隐藏，
+  避免编辑框漏在浮层之上。
+- v1 不支持在子页面里再放 `active_panel`，加载时直接报“暂未实现嵌套”。
+
+相关 API / 事件：
+
+```rust
+layout.active_panel_rect("settings");                 // Option<(x, y, width, height)>
+layout.set_active_panel_rect("settings", (x, y, w, h));
+layout.active_panel_collapsed("settings");           // Option<bool>
+layout.set_active_panel_collapsed("settings", true);
+layout.subpage("settings");                          // Option<&AppLayout>
+
+LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed }
+```
+
 ## 4. 状态归属、生命周期与事件
 
 ### 4.1 状态归属
@@ -282,6 +339,7 @@ data 里取；`text` 字段同理。
 |---|---|---|
 | 滚动偏移、滚动条拖动、弹出窗、动画 | `AppLayout` | 内部状态，不进 data |
 | `list_box` 选中、ComboBox 选中 / 文字、CalendarBox 日期 | `AppLayout` | `LayoutEvent` + getter / setter |
+| ActivePanel 位置 / 尺寸 / 收缩、子页面实例 | `AppLayout` | `LayoutEvent` + getter / setter / `subpage` |
 | `text_edit` / `text_box` 文本 | 后端 | data 绑定 + `AppEvent` |
 | radio / check / switch / slide | 后端 | data 绑定 + `AppEvent` |
 | 原始 `drop_down_button` 的 text / expanded | 后端 | data 绑定 + `AppEvent` |
@@ -307,6 +365,7 @@ fn update(&mut self, ctx: &mut Context) {
             LayoutEvent::ComboChanged { name, index } => { /* ... */ }
             LayoutEvent::ComboTextChanged { name, text } => { /* ... */ }
             LayoutEvent::CalendarChanged { name, date } => { /* ... */ }
+            LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed } => { /* ... */ }
         }
     }
 }
@@ -314,10 +373,14 @@ fn update(&mut self, ctx: &mut Context) {
 
 - 普通应用只调 `update`；`sync` / `handle` / `take_events` 保留给需要拆开流程的场景；
 - 需要读当前值用 `list_selected(name)` / `combo_selected(name)` / `combo_text(name)` /
-  `calendar_selected(name)` / `calendar_month_mode(name)`；
+  `calendar_selected(name)` / `calendar_month_mode(name)`；子页面实例用同名 API 或
+  `subpage(name)` / `subpage_mut(name)`；
 - 需要从后端改选中项或月份模式用 `set_list_selected` / `set_combo_selected` /
   `set_calendar_selected` / `set_calendar_month_mode`（找不到控件时返回 `false`）；
-- `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开；
+- ActivePanel 用 `active_panel_rect` / `set_active_panel_rect` /
+  `active_panel_collapsed` / `set_active_panel_collapsed`；拖动 / 缩放结束与展开 / 收缩
+  都会发一次 `ActivePanelChanged`；
+- `popup_open()` 可用于 ESC 等全局按键前判断是否有下拉框 / 日历打开，子页面里的弹窗也计入；
 - **辅助窗口是控件内置布局**：`combo_box` / `calendar_box` 的 JSON 只声明按钮、选项 / 日期与
   必要尺寸，不写第二份弹窗布局；应用也不需要在 Rust 里再搭一个弹窗 `View`；
 - 多个下拉式辅助窗口互斥由 `AppLayout::update` 内部处理，不需要应用自己关另一个。
@@ -346,7 +409,8 @@ self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
   一次返回全部 `BindingError`；
 - `build` 在 debug 构建里会做同样校验并断言；release 记录 `tracing::error!` 后继续绘制；
 - JSON 里未知字段直接报错，不会静默忽略；
-- `list_box` / `scrollable_page` / `combo_box` / `calendar_box` / `custom` 的名字必须唯一。
+- `list_box` / `scrollable_page` / `combo_box` / `calendar_box` / `active_panel` / `custom`
+  的名字必须唯一。
 
 demo 的 data 用 `#[derive(Serialize)]` 结构体生成，再由测试调用 `validate_data`，避免手写
 `json!` 时字段名和 JSON 绑定对不上。
@@ -356,7 +420,7 @@ demo 的 data 用 `#[derive(Serialize)]` 结构体生成，再由测试调用 `v
 ## 6. 与完整页面树的关系
 
 本文件描述的是**应用侧布局子集**：容器 / 基础控件 / 列表盒 / 可滚动页面 / 下拉框 /
-日期框 / 表格，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
+日期框 / 表格 / `active_panel` 浮层，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
 responsive、子页面、数据上下文、状态值等）见 [`ui-layout.md`](ui-layout.md)；
 它目前由脚本侧使用，应用宿主的 JSON 加载器还没有接全部节点类型，遇到不支持的节点会明确报错。
 

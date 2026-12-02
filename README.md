@@ -23,6 +23,7 @@ apps/
   quickfontbox       app.json（前端）+ app.rs / quickfontbox.rs（后端与复合控件）
   calendarbox        app.json（前端）+ app.rs（CalendarBox 日期 / 月份模式）
   quickcolorbox      app.json（前端）+ app.rs / quickcolorbox.rs（颜色下拉与调色窗口）
+  activepanel        app.json / settings.json / notes.json（前端）+ app.rs（ActivePanel 窗口内浮层）
 Images/SVG/          自绘标题栏使用的 SVG 图标
 ```
 

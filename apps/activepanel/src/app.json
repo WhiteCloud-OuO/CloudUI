@@ -1,0 +1,66 @@
+{
+  "version": 2,
+  "window": {
+    "title": "ActivePanel Demo",
+    "size": [920, 640]
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 10, "padding": 24 },
+    "children": [
+      { "type": "label", "text": "ActivePanel", "style": "title" },
+      {
+        "type": "label",
+        "text": "拖动标题栏移动；拖四边 / 四角缩放；点右上箭头收缩成胶囊，再点胶囊展开。面板与胶囊始终在窗口最顶层。",
+        "style": "muted"
+      },
+      { "type": "label", "text": "{{status}}", "style": "muted" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 8 },
+        "children": [
+          { "type": "text_button", "name": "toggle", "text": "{{toggle_text}}" },
+          { "type": "text_button", "name": "reset", "text": "重置两个面板" }
+        ]
+      },
+      {
+        "type": "label",
+        "text": "共享 data note：{{note}}",
+        "style": "muted"
+      },
+      { "type": "spacer", "width": 0, "height": 16 },
+      {
+        "type": "label",
+        "text": "下面两个面板分别加载 settings.json 与 notes.json；子页面控件事件带 settings/ 前缀，notes 面板初始为胶囊。",
+        "style": "muted"
+      },
+      {
+        "type": "active_panel",
+        "name": "settings",
+        "title": "设置",
+        "src": "settings.json",
+        "x": 120,
+        "y": 140,
+        "width": 380,
+        "height": 320,
+        "min_width": 220,
+        "min_height": 160,
+        "max_width": 720,
+        "max_height": 560
+      },
+      {
+        "type": "active_panel",
+        "name": "notes",
+        "src": "notes.json",
+        "x": 560,
+        "y": 380,
+        "width": 320,
+        "height": 240,
+        "min_width": 180,
+        "min_height": 120,
+        "max_width": 600,
+        "max_height": 480,
+        "collapsed": true
+      }
+    ]
+  }
+}

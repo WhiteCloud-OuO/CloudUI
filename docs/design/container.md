@@ -1,6 +1,6 @@
 # 容器（container）
 
-状态：设计初稿。控件容器已有实现（`panel`），子页面容器留待后续实现。
+状态：设计初稿。控件容器已有实现（`panel`）；`active_panel` 是已实现的浮层子页面容器，通用 `subpage_container` 留待后续实现。
 
 ## 1. 定位
 
@@ -23,6 +23,7 @@ Container（抽象）
 │  └─ Panel（静态面板）
 └─ SubpageContainer（子页面容器）
    ├─ ListBox（list_box，单列列表盒）
+   ├─ ActivePanel（active_panel，窗口内浮层）
    └─ 其他子页面容器（后续）
 ```
 
@@ -85,6 +86,8 @@ Container（抽象）
 - 不允许 `Control`、`Stem`、`ControlsContainer` 或嵌套 `SubpageContainer`。
 - `list_box` 是具体的子页面容器，但使用 `list_box.subpage` 数组声明模板（只用第一个）；
   不是通用容器的 `children` 写法，完整规则见 [`list-box.md`](list-box.md)。
+- `active_panel` 也是具体子页面容器，用 `src` 直接指向一份子页面 JSON，不用 `children`；
+  见 4.6。
 
 子页面内部仍是一棵完整的 Page 树，可以包含控件容器、控件、Stem 等；
 这些属于子页面内部作用域，不是子页面容器的直接子节点。
@@ -114,6 +117,22 @@ v1 子页面容器**没有自己的视觉外观**：
 - 子页面实例路径以子页面节点名为基准；如果容器有名字，完整路径包含容器名前缀，
   例如 `pages.rows[0].title`。
 - 控件名在实例内部唯一，跨实例允许重名；完整路径用实例路径拼接。
+
+### 4.6 ActivePanel：窗口内浮层子页面容器
+
+`active_panel` 是 `SubpageContainer` 的第一个实现，但和通用子页面容器有两点不同：
+
+- **它有自己的视觉外观**：圆角背景、32 点标题栏、右侧收缩箭头；收缩状态画成
+  64 × 28、圆角 12 的连续曲率胶囊。这不违反 4.3 的“通用子页面容器无外观”规则，
+  那一条只约束通用 `subpage_container`。
+- **它不参与普通页面流**：必须直接挂在页面根节点下，构建时被抽到一个全窗口覆盖层里，
+  坐标相对窗口内容区；展开面板与胶囊始终在当前窗口最顶层，遮挡普通控件。
+
+其余规则沿用子页面容器：子页面是独立的 `AppLayout` 实例，控件名带 `"{name}/"` 前缀，
+在实例内部唯一；`src` 相对当前布局文件；内容超出面板时裁剪，不滚动。
+
+完整 JSON 契约、拖动 / 缩放 / 收缩交互和公开 API 见
+[`app-layout.md`](app-layout.md) 的「窗口内浮层 `active_panel`」一节。
 
 ## 5. 允许的子节点矩阵
 

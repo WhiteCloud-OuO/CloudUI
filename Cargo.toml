@@ -9,6 +9,7 @@ members = [
     "apps/quickfontbox",
     "apps/calendarbox",
     "apps/quickcolorbox",
+    "apps/activepanel",
 ]
 
 [workspace.package]
