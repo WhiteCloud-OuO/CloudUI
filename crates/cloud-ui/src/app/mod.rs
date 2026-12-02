@@ -324,6 +324,8 @@ pub struct Context {
     mask: Cell<Option<WindowMask>>,
     /// 本帧设置的光标；`None` = 箭头。
     cursor: Cell<Option<CursorKind>>,
+    /// 本帧要求保活的文本宿主名（收起面板的内容暂时不画，但窗口别销毁）。
+    keep_hosts: RefCell<Vec<String>>,
     painter: SharedPainter,
 }
 
@@ -451,6 +453,16 @@ impl Context {
     /// 设置鼠标指针；`None` 恢复箭头。`update` 返回后生效。
     pub fn set_cursor(&self, cursor: Option<CursorKind>) {
         self.cursor.set(cursor);
+    }
+
+    /// 请求窗口保活这些文本宿主（隐藏但不要销毁）；收起的面板用它避免下次展开重建。
+    pub(crate) fn keep_text_hosts(&self, names: Vec<String>) {
+        self.keep_hosts.borrow_mut().extend(names);
+    }
+
+    /// 清空本帧的文本宿主保活请求；根布局每帧开始时调用。
+    pub(crate) fn clear_keep_text_hosts(&self) {
+        self.keep_hosts.borrow_mut().clear();
     }
 
     /// Shift 是否按下；面板键盘移动 / 缩放用。
@@ -748,6 +760,7 @@ fn create_window(
         mask_window: None,
         corner_radius: options.corner_radius,
         cursor: None,
+        keep_text_hosts: Vec::new(),
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_animation: None,
@@ -786,6 +799,8 @@ struct AppWindow {
     corner_radius: f32,
     /// 当前客户区鼠标指针；`None` = 箭头。
     cursor: Option<CursorKind>,
+    /// 需要保活的文本宿主名（收起面板的内容暂时不画）。
+    keep_text_hosts: Vec<String>,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
@@ -1179,6 +1194,7 @@ impl AppWindow {
             focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
+            keep_hosts: RefCell::new(Vec::new()),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1219,6 +1235,7 @@ impl AppWindow {
         self.regions = document.regions.clone();
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
+        self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.apply_cursor();
         self.sync_text_edits(hwnd, &mut document, dpi);
         if let Some(name) = ctx.focus_text.take() {
@@ -1375,6 +1392,7 @@ impl AppWindow {
             focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
+            keep_hosts: RefCell::new(Vec::new()),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1405,6 +1423,7 @@ impl AppWindow {
         }
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
+        self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.apply_cursor();
         self.sync_mask(hwnd);
     }
@@ -1600,6 +1619,14 @@ impl AppWindow {
                 h_scroll,
                 v_scroll,
             });
+        }
+        // 收起面板暂时不画内容，但把它的文本宿主隐藏保活，下次展开不用重建 RichEdit。
+        for name in self.keep_text_hosts.clone() {
+            if let Some(index) = old.iter().position(|item| item.name == name) {
+                let item = old.swap_remove(index);
+                let _ = item.host.show(false);
+                next.push(item);
+            }
         }
         self.edits = next;
         // 动画指向的编辑框宿主已不在这一帧：直接停掉，别再往旧宿主写滚动位置。

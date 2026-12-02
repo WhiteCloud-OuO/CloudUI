@@ -74,6 +74,8 @@ pub struct AppLayout {
     custom: CustomRegistry,
     /// 解析时收集的 `{{path}}` 绑定；`build` 前用它校验 data。
     bindings: Vec<Binding>,
+    /// 本页面里的文本宿主名（带前缀），收起面板时请求窗口保活。
+    text_hosts: Vec<String>,
     /// 子页面实例的命名前缀；根布局为空。
     prefix: String,
     /// `active_panel.src` 的解析来源；从字符串解析时为空。
@@ -914,12 +916,15 @@ impl AppLayout {
         validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
+        let mut text_hosts = Vec::new();
+        collect_text_hosts(&page, &mut text_hosts);
         Ok(Self {
             window,
             page,
             state,
             custom: Rc::new(RefCell::new(HashMap::new())),
             bindings,
+            text_hosts,
             prefix: String::new(),
             root: None,
             depth: 0,
@@ -951,12 +956,15 @@ impl AppLayout {
         validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
+        let mut text_hosts = Vec::new();
+        collect_text_hosts(&page, &mut text_hosts);
         let mut layout = Self {
             window,
             page,
             state,
             custom,
             bindings,
+            text_hosts,
             prefix,
             root,
             depth,
@@ -1115,6 +1123,16 @@ impl AppLayout {
         for calendar in self.state.calendars.values_mut() {
             calendar.sync();
         }
+        if self.prefix.is_empty() {
+            ctx.clear_keep_text_hosts();
+        }
+        let mut kept = Vec::new();
+        for panel in self.state.panels.values() {
+            if panel.collapsed {
+                panel.layout.collect_all_text_hosts(&mut kept);
+            }
+        }
+        ctx.keep_text_hosts(kept);
         let now = Instant::now();
         let mut animating = false;
         for panel in self.state.panels.values_mut() {
@@ -1789,6 +1807,14 @@ impl AppLayout {
             .panels
             .get_mut(&name)
             .map(|panel| panel.layout.as_mut())
+    }
+
+    /// 递归收集本布局与所有子页面里的文本宿主名。
+    fn collect_all_text_hosts(&self, out: &mut Vec<String>) {
+        out.extend(self.text_hosts.iter().cloned());
+        for panel in self.state.panels.values() {
+            panel.layout.collect_all_text_hosts(out);
+        }
     }
 
     /// 导出面板层级与几何快照；可直接序列化保存。
@@ -2844,6 +2870,17 @@ fn collect_number_binding(value: &NumberSpec, location: String, bindings: &mut V
             kind: BindingKind::Number,
             location,
         });
+    }
+}
+
+fn collect_text_hosts(node: &Node, hosts: &mut Vec<String>) {
+    if let Node::TextEdit { name, .. } | Node::TextBox { name, .. } = node {
+        hosts.push(name.clone());
+    }
+    if let Some(children) = node_children(node) {
+        for child in children {
+            collect_text_hosts(child, hosts);
+        }
     }
 }
 
@@ -5060,6 +5097,29 @@ mod tests {
             layout.active_panel_rect("a"),
             Some((100.0, 0.0, 200.0, 150.0))
         );
+    }
+
+    #[test]
+    fn text_hosts_are_collected_with_prefixes() {
+        let main = r##"{
+            "page": { "children": [{
+                "type": "active_panel", "name": "settings", "src": "sub.json"
+            }] }
+        }"##;
+        let sub = r##"{
+            "page": { "children": [
+                { "type": "text_edit", "name": "input", "text": "x" },
+                { "type": "text_box", "name": "notes", "text": "y" }
+            ] }
+        }"##;
+        let layout =
+            AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("文本宿主布局");
+        let sub = layout.subpage("settings").expect("子页面");
+        assert_eq!(sub.text_hosts, ["settings/input", "settings/notes"]);
+        let mut hosts = Vec::new();
+        layout.collect_all_text_hosts(&mut hosts);
+        assert!(hosts.contains(&"settings/input".to_owned()));
+        assert!(hosts.contains(&"settings/notes".to_owned()));
     }
 
     #[test]
