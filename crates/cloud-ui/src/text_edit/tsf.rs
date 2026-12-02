@@ -71,26 +71,33 @@ impl TsfThread {
 pub(crate) struct TsfContext {
     thread: Rc<TsfThread>,
     document: ITfDocumentMgr,
-    store: TextStoreHandle,
+    store: Option<TextStoreHandle>,
 }
 
 impl TsfContext {
     pub(crate) fn create(hwnd: HWND, services: ITextServices, line_height: i32) -> Result<Self> {
-        let thread = TsfThread::get().ok_or_else(|| Error::from(E_FAIL))?;
-        let document = unsafe { thread.thread_mgr.CreateDocumentMgr()? };
         let (store, handle) = text_store::create(hwnd, services, line_height);
         let unknown = store.cast::<windows::core::IUnknown>()?;
+        let mut context = Self::create_document(hwnd, &unknown)?;
+        context.store = Some(handle);
+        Ok(context)
+    }
+
+    /// 用调用方提供的 `ITextStoreACP` 建文档 / 上下文；自绘编辑框走这条。
+    pub(crate) fn create_document(_hwnd: HWND, store: &windows::core::IUnknown) -> Result<Self> {
+        let thread = TsfThread::get().ok_or_else(|| Error::from(E_FAIL))?;
+        let document = unsafe { thread.thread_mgr.CreateDocumentMgr()? };
         let mut context: Option<ITfContext> = None;
         let mut cookie = 0u32;
         unsafe {
-            document.CreateContext(thread.client_id, 0, &unknown, &mut context, &mut cookie)?;
+            document.CreateContext(thread.client_id, 0, store, &mut context, &mut cookie)?;
             let context = context.ok_or_else(|| Error::from(E_FAIL))?;
             document.Push(&context)?;
         }
         Ok(Self {
             thread,
             document,
-            store: handle,
+            store: None,
         })
     }
 
@@ -132,11 +139,15 @@ impl TsfContext {
     }
 
     pub(crate) fn notify_selection(&self) {
-        self.store.notify_selection();
+        if let Some(store) = &self.store {
+            store.notify_selection();
+        }
     }
 
     pub(crate) fn notify_layout(&self) {
-        self.store.notify_layout();
+        if let Some(store) = &self.store {
+            store.notify_layout();
+        }
     }
 }
 

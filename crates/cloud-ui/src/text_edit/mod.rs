@@ -70,7 +70,7 @@ use windows::core::{
 
 pub(crate) mod numeric;
 mod text_store;
-mod tsf;
+pub(crate) mod tsf;
 
 use crate::window::module_handle;
 use crate::window_class::WindowClass;

@@ -1231,26 +1231,45 @@ impl AppLayout {
         {
             ctx.set_ime_caret(self.text_caret_area());
             if self.has_text_focus() {
+                self.sync_text_store();
                 ctx.request_redraw_after(Duration::from_millis(500));
+            } else {
+                crate::text_tsf::clear_focus();
             }
         }
         self.take_events()
     }
 
-    /// 递归找当前获得焦点的自绘编辑框光标区域。
+    /// 递归找当前获得焦点的自绘编辑框光标区域（换算到本布局的父坐标）。
     #[cfg(feature = "self-drawn-text")]
     fn text_caret_area(&self) -> Option<(f32, f32, f32, f32)> {
+        self.text_caret_area_at(0.0, 0.0)
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    fn text_caret_area_at(&self, dx: f32, dy: f32) -> Option<(f32, f32, f32, f32)> {
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
             && let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret)
         {
             let content = state.geometry.content.get();
-            return Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height));
+            return Some((
+                dx + content.x + caret.x,
+                dy + content.y + caret.y,
+                2.0,
+                caret.height,
+            ));
         }
-        self.state
-            .panels
-            .values()
-            .find_map(|panel| panel.layout.text_caret_area())
+        for panel in self.state.panels.values() {
+            let offset = (
+                dx + panel.rect.x,
+                dy + panel.rect.y + HEADER_HEIGHT - panel.scroll.offset.get(),
+            );
+            if let Some(area) = panel.layout.text_caret_area_at(offset.0, offset.1) {
+                return Some(area);
+            }
+        }
+        None
     }
 
     /// 递归判断是否有自绘编辑框持有焦点。
@@ -1262,6 +1281,22 @@ impl AppLayout {
                 .panels
                 .values()
                 .any(|panel| panel.layout.has_text_focus())
+    }
+
+    /// 把获得焦点的编辑框文本与选区同步给 TSF 文本存储。
+    #[cfg(feature = "self-drawn-text")]
+    pub(crate) fn sync_text_store(&self) {
+        if let Some(name) = &self.state.focused_text
+            && let Some(state) = self.state.text_edits.get(name)
+        {
+            let editor = state.editor.borrow();
+            let cursor = editor.cursor();
+            crate::text_tsf::sync(name, editor.text(), cursor.anchor, cursor.caret);
+            return;
+        }
+        for panel in self.state.panels.values() {
+            panel.layout.sync_text_store();
+        }
     }
 
     /// 本布局或任意子页面里是否还有面板动画在跑。
@@ -1682,6 +1717,7 @@ impl AppLayout {
                     focused: false,
                 });
             }
+            self.sync_text_store();
             return false;
         }
 
@@ -1748,6 +1784,27 @@ impl AppLayout {
                 }
                 AppEvent::ImeCommit(text) => {
                     changed = editor.insert(text);
+                }
+                AppEvent::ImeStore {
+                    name: target,
+                    text,
+                    anchor,
+                    caret,
+                } if *target == name => {
+                    changed = editor.set_text(text);
+                    let anchor = crate::text_tsf::utf16_to_byte(text, *anchor);
+                    let caret = crate::text_tsf::utf16_to_byte(text, *caret);
+                    editor.set_cursor(cloud_ui_text::Cursor::span(anchor, caret));
+                }
+                AppEvent::ImeSelection {
+                    name: target,
+                    anchor,
+                    caret,
+                } if *target == name => {
+                    let text = editor.text().to_owned();
+                    let anchor = crate::text_tsf::utf16_to_byte(&text, *anchor);
+                    let caret = crate::text_tsf::utf16_to_byte(&text, *caret);
+                    editor.set_cursor(cloud_ui_text::Cursor::span(anchor, caret));
                 }
                 AppEvent::ImeCancel => {
                     editor.cancel_preedit();
@@ -5844,6 +5901,64 @@ mod tests {
             event,
             LayoutEvent::TextChanged { name, text } if name == "input" && text == "ab你"
         )));
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn self_drawn_text_edit_applies_tsf_store_event() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "ab" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        // TSF 把组合串写进文本存储，再整段同步回编辑框。
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::ImeStore {
+                name: "input".to_owned(),
+                text: "abni".to_owned(),
+                anchor: 4,
+                caret: 4,
+            },
+        ));
+        {
+            let editor = layout.state.text_edits["input"].editor.borrow();
+            assert_eq!(editor.text(), "abni");
+            assert_eq!(editor.cursor().caret, 4);
+            assert!(editor.preedit().is_none());
+        }
+        // 只移动选区。
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::ImeSelection {
+                name: "input".to_owned(),
+                anchor: 1,
+                caret: 3,
+            },
+        ));
+        {
+            let editor = layout.state.text_edits["input"].editor.borrow();
+            assert_eq!(editor.cursor().anchor, 1);
+            assert_eq!(editor.cursor().caret, 3);
+        }
     }
 
     #[test]

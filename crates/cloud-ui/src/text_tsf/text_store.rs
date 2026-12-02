@@ -1,15 +1,15 @@
-//! 最小 `ITextStoreACP`：足够 TSF 建组句、读写文本、量光标矩形。
+//! 最小 `ITextStoreACP`：文本桥到自绘编辑框，`GetTextExt` 返回自绘光标矩形。
 //!
 //! 只实现 TSF 组句真正会走的那几个方法；格式化文本 / 嵌入对象 / 属性一律 `E_NOTIMPL`。
 //! 锁是同步授予的（`RequestLock` 里直接回调 `OnLockGranted`），宿主 UI 线程不会被跨线程锁住。
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use windows::Win32::Foundation::{E_NOTIMPL, HWND, POINT, RECT, S_FALSE, S_OK};
 use windows::Win32::System::Com::{FORMATETC, IDataObject};
 use windows::Win32::UI::TextServices::{
     ITextStoreACP, ITextStoreACP_Impl, ITextStoreACPSink, TEXT_STORE_LOCK_FLAGS,
-    TEXT_STORE_TEXT_CHANGE_FLAGS, TS_AE_START, TS_ATTRVAL, TS_RT_PLAIN, TS_RUNINFO,
+    TEXT_STORE_TEXT_CHANGE_FLAGS, TS_AE_END, TS_AE_START, TS_ATTRVAL, TS_RT_PLAIN, TS_RUNINFO,
     TS_SELECTION_ACP, TS_SELECTIONSTYLE, TS_STATUS, TS_TEXTCHANGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
@@ -17,24 +17,14 @@ use windows::core::{
     BOOL, Error, GUID, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement,
 };
 
-thread_local! {
-    /// 自绘编辑框最近一次报告的**屏幕**光标矩形；`GetTextExt` 直接返回它。
-    static CARET: Cell<RECT> = const { Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }) };
-}
-
-/// 由 CloudUI 窗口层在 IME 组字前写入屏幕坐标的光标矩形。
-pub(crate) fn set_caret_rect(rect: RECT) {
-    CARET.with(|caret| caret.set(rect));
-}
+use super::{byte_to_utf16, caret_rect, edit, set_selection, snapshot};
 
 struct StoreState {
-    text: Vec<u16>,
-    caret: i32,
     sink: Option<ITextStoreACPSink>,
     hwnd: HWND,
 }
 
-/// 测试宿主的文本存区；内容在 `text()` 里读出来打印。
+/// 自绘编辑框的 TSF 文本存储；内容在 [`super`] 的线程镜像里。
 #[implement(ITextStoreACP)]
 pub(crate) struct TextStore {
     state: RefCell<StoreState>,
@@ -43,18 +33,8 @@ pub(crate) struct TextStore {
 impl TextStore {
     pub(crate) fn new(hwnd: HWND) -> Self {
         Self {
-            state: RefCell::new(StoreState {
-                text: Vec::new(),
-                caret: 0,
-                sink: None,
-                hwnd,
-            }),
+            state: RefCell::new(StoreState { sink: None, hwnd }),
         }
-    }
-
-    /// 当前文本（控制台打印用）。
-    pub(crate) fn text(&self) -> String {
-        String::from_utf16_lossy(&self.state.borrow().text)
     }
 
     fn notify(&self, change: TS_TEXTCHANGE) {
@@ -103,7 +83,8 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         pacpresultstart: *mut i32,
         pacpresultend: *mut i32,
     ) -> Result<()> {
-        let len = self.state.borrow().text.len() as i32;
+        let text = snapshot().text;
+        let len = byte_to_utf16(&text, text.len()) as i32;
         let start = acpteststart.clamp(0, len);
         let end = acptestend.clamp(start, len);
         unsafe {
@@ -124,15 +105,20 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         pselection: *mut TS_SELECTION_ACP,
         pcfetched: *mut u32,
     ) -> Result<()> {
-        let state = self.state.borrow();
-        let caret = state.caret.clamp(0, state.text.len() as i32);
+        let state = snapshot();
+        let anchor = byte_to_utf16(&state.text, state.anchor);
+        let caret = byte_to_utf16(&state.text, state.caret);
         unsafe {
             if ulindex == 0 && ulcount > 0 && !pselection.is_null() {
                 *pselection = TS_SELECTION_ACP {
-                    acpStart: caret,
-                    acpEnd: caret,
+                    acpStart: anchor.min(caret) as i32,
+                    acpEnd: anchor.max(caret) as i32,
                     style: TS_SELECTIONSTYLE {
-                        ase: TS_AE_START,
+                        ase: if caret < anchor {
+                            TS_AE_END
+                        } else {
+                            TS_AE_START
+                        },
                         fInterimChar: BOOL(0),
                     },
                 };
@@ -149,9 +135,10 @@ impl ITextStoreACP_Impl for TextStore_Impl {
     fn SetSelection(&self, ulcount: u32, pselection: *const TS_SELECTION_ACP) -> Result<()> {
         if ulcount > 0 && !pselection.is_null() {
             let selection = unsafe { *pselection };
-            let mut state = self.state.borrow_mut();
-            let len = state.text.len() as i32;
-            state.caret = selection.acpEnd.clamp(0, len);
+            set_selection(
+                selection.acpStart.max(0) as usize,
+                selection.acpEnd.max(0) as usize,
+            );
         }
         Ok(())
     }
@@ -168,15 +155,16 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         pcruninforet: *mut u32,
         pacpnext: *mut i32,
     ) -> Result<()> {
-        let state = self.state.borrow();
-        let len = state.text.len() as i32;
+        let text = snapshot().text;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let len = units.len() as i32;
         let start = acpstart.clamp(0, len);
         let end = acpend.clamp(start, len);
         let count = ((end - start) as u32).min(cchplainreq);
         if !pchplain.is_null() && count > 0 {
             unsafe {
                 std::ptr::copy_nonoverlapping(
-                    state.text[start as usize..].as_ptr(),
+                    units[start as usize..].as_ptr(),
                     pchplain.0,
                     count as usize,
                 );
@@ -210,19 +198,8 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         pchtext: &PCWSTR,
         cch: u32,
     ) -> Result<TS_TEXTCHANGE> {
-        let inserted = unsafe { std::slice::from_raw_parts(pchtext.0, cch as usize) }.to_vec();
-        let mut state = self.state.borrow_mut();
-        let len = state.text.len() as i32;
-        let start = acpstart.clamp(0, len) as usize;
-        let end = acpend.clamp(start as i32, len) as usize;
-        state.text.splice(start..end, inserted.iter().copied());
-        state.caret = (start + inserted.len()) as i32;
-        let change = TS_TEXTCHANGE {
-            acpStart: start as i32,
-            acpOldEnd: end as i32,
-            acpNewEnd: (start + inserted.len()) as i32,
-        };
-        drop(state);
+        let inserted = unsafe { std::slice::from_raw_parts(pchtext.0, cch as usize) };
+        let change = edit(acpstart.max(0) as usize, acpend.max(0) as usize, inserted);
         self.notify(change);
         Ok(change)
     }
@@ -267,17 +244,11 @@ impl ITextStoreACP_Impl for TextStore_Impl {
         pacpend: *mut i32,
         pchange: *mut TS_TEXTCHANGE,
     ) -> Result<()> {
-        let inserted = unsafe { std::slice::from_raw_parts(pchtext.0, cch as usize) }.to_vec();
-        let mut state = self.state.borrow_mut();
-        let start = state.caret.clamp(0, state.text.len() as i32) as usize;
-        state.text.splice(start..start, inserted.iter().copied());
-        state.caret = (start + inserted.len()) as i32;
-        let change = TS_TEXTCHANGE {
-            acpStart: start as i32,
-            acpOldEnd: start as i32,
-            acpNewEnd: (start + inserted.len()) as i32,
-        };
-        drop(state);
+        let inserted = unsafe { std::slice::from_raw_parts(pchtext.0, cch as usize) };
+        let state = snapshot();
+        let start = byte_to_utf16(&state.text, state.anchor);
+        let end = byte_to_utf16(&state.text, state.caret);
+        let change = edit(start.min(end), start.max(end), inserted);
         self.notify(change);
         unsafe {
             if !pacpstart.is_null() {
@@ -360,7 +331,8 @@ impl ITextStoreACP_Impl for TextStore_Impl {
     }
 
     fn GetEndACP(&self) -> Result<i32> {
-        Ok(self.state.borrow().text.len() as i32)
+        let text = snapshot().text;
+        Ok(byte_to_utf16(&text, text.len()) as i32)
     }
 
     fn GetActiveView(&self) -> Result<u32> {
@@ -381,7 +353,7 @@ impl ITextStoreACP_Impl for TextStore_Impl {
     ) -> Result<()> {
         unsafe {
             if !prc.is_null() {
-                *prc = CARET.with(Cell::get);
+                *prc = caret_rect();
             }
             if !pfclipped.is_null() {
                 *pfclipped = BOOL(0);

@@ -69,6 +69,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
+#[cfg(all(windows, feature = "self-drawn-text"))]
+use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::RenderSettings;
@@ -275,6 +277,21 @@ pub enum AppEvent {
 
     /// 输入法取消组合。
     ImeCancel,
+
+    /// TSF 文本存储改了整段文本（自绘编辑框）；偏移是 UTF-8 字节偏移。
+    ImeStore {
+        name: String,
+        text: String,
+        anchor: usize,
+        caret: usize,
+    },
+
+    /// TSF 文本存储只移动了选区（自绘编辑框）；偏移是 UTF-8 字节偏移。
+    ImeSelection {
+        name: String,
+        anchor: usize,
+        caret: usize,
+    },
 
     /// 托盘图标事件。
     Tray(TrayEvent),
@@ -794,6 +811,13 @@ fn create_window(
         keep_text_hosts: Vec::new(),
         ime_commit_until: None,
         ime_caret: None,
+        ime_caret_applied: None,
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        tsf: self_drawn_tsf(hwnd),
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        self_drawn_focus: false,
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        ime_key_eaten: false,
         caret_timer: false,
         last_pointer: None,
         scroll_targets: Vec::new(),
@@ -803,6 +827,30 @@ fn create_window(
     }));
     window.borrow_mut().sync_mask(hwnd);
     Ok((hwnd, window))
+}
+
+/// 为自绘编辑框建 TSF 会话；失败只告警，退回 IMM32。
+#[cfg(all(windows, feature = "self-drawn-text"))]
+fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
+    let store = ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
+    let store_unknown: windows::core::IUnknown = store.to_interface();
+    match crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown) {
+        Ok(context) => Some(SelfDrawnTsf {
+            context,
+            _store: store,
+        }),
+        Err(error) => {
+            tracing::warn!(%error, "自绘编辑框：TSF 初始化失败，退回 IMM32");
+            None
+        }
+    }
+}
+
+/// 自绘编辑框的 TSF 会话；同时持有文本存储对象，保证上下文存活期间存储不被释放。
+#[cfg(all(windows, feature = "self-drawn-text"))]
+struct SelfDrawnTsf {
+    context: crate::text_edit::tsf::TsfContext,
+    _store: ComObject<crate::text_tsf::text_store::TextStore>,
 }
 
 struct AppWindow {
@@ -839,6 +887,17 @@ struct AppWindow {
     ime_commit_until: Option<Instant>,
     /// 自绘文本光标区域（窗口内容坐标），用于 IME 候选窗。
     ime_caret: Option<(f32, f32, f32, f32)>,
+    /// 上次真正写进 IME / 文本存储的光标位置与高度（屏幕坐标）。
+    ime_caret_applied: Option<(i32, i32, i32)>,
+    /// 自绘编辑框的 TSF 会话；创建失败时退回 IMM32。
+    #[cfg(all(windows, feature = "self-drawn-text"))]
+    tsf: Option<SelfDrawnTsf>,
+    /// 上一帧是否有自绘编辑框持有焦点（切换时把 TSF 文档焦点交给 / 收回）。
+    #[cfg(all(windows, feature = "self-drawn-text"))]
+    self_drawn_focus: bool,
+    /// 上一个按键是否被 TSF 吃掉；紧跟的 WM_CHAR 要屏蔽掉。
+    #[cfg(all(windows, feature = "self-drawn-text"))]
+    ime_key_eaten: bool,
     /// 低频光标计时器是否已启动。
     caret_timer: bool,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
@@ -1143,6 +1202,47 @@ impl AppWindow {
         self.redraw(hwnd);
     }
 
+    /// 把文本存储里输入法做过的修改转成应用事件。
+    #[cfg(not(all(windows, feature = "self-drawn-text")))]
+    fn drain_tsf_events(&mut self, _hwnd: HWND) {}
+
+    /// 把文本存储里输入法做过的修改转成应用事件。
+    #[cfg(all(windows, feature = "self-drawn-text"))]
+    fn drain_tsf_events(&mut self, hwnd: HWND) {
+        let events = crate::text_tsf::take_events();
+        for event in events {
+            match event {
+                crate::text_tsf::StoreEvent::Edited {
+                    name: Some(name),
+                    text,
+                    anchor,
+                    caret,
+                } => self.push(
+                    hwnd,
+                    AppEvent::ImeStore {
+                        name,
+                        text,
+                        anchor,
+                        caret,
+                    },
+                ),
+                crate::text_tsf::StoreEvent::Selection {
+                    name: Some(name),
+                    anchor,
+                    caret,
+                } => self.push(
+                    hwnd,
+                    AppEvent::ImeSelection {
+                        name,
+                        anchor,
+                        caret,
+                    },
+                ),
+                _ => {}
+            }
+        }
+    }
+
     /// 重画一帧；滚动条拖拽只改共享句柄，不往应用派鼠标事件。
     fn redraw(&self, hwnd: HWND) {
         unsafe {
@@ -1279,6 +1379,21 @@ impl AppWindow {
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.ime_caret = ctx.ime_caret.get();
+        self.apply_ime_caret(hwnd);
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        {
+            let has_focus = self.ime_caret.is_some();
+            if has_focus != self.self_drawn_focus {
+                self.self_drawn_focus = has_focus;
+                if let Some(tsf) = &self.tsf {
+                    if has_focus {
+                        tsf.context.focus();
+                    } else {
+                        tsf.context.blur();
+                    }
+                }
+            }
+        }
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_text_edits(hwnd, &mut document, dpi);
@@ -1333,23 +1448,39 @@ impl AppWindow {
 
     /// 让蒙版窗跟住内容区、可见性和层级；主窗口隐藏 / 最小化时一起收起。
     /// 把 IME 组合窗 / 候选窗定位到自绘光标。
-    fn apply_ime_caret(&self, hwnd: HWND) {
+    fn apply_ime_caret(&mut self, hwnd: HWND) {
         let Some((x, y, _width, height)) = self.ime_caret else {
             return;
         };
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let scale = dpi as f32 / 96.0;
         let margin = self.margin(hwnd);
+        let caret_height = (height * scale).round().max(1.0) as i32;
         let point = POINT {
             x: margin + (x * scale).round() as i32,
             y: margin + ((y + height) * scale).round() as i32,
         };
-        // TSF 候选窗在没有文本存储时可能读系统光标位置；放一个隐藏 caret 当锚点。
+        if self.ime_caret_applied == Some((point.x, point.y, caret_height)) {
+            return;
+        }
+        self.ime_caret_applied = Some((point.x, point.y, caret_height));
+        // 旧式 IME 用隐藏系统光标 / 组合窗定位；TSF 输入法读文本存储的 `GetTextExt`。
         unsafe {
-            let _ = CreateCaret(hwnd, None, 1, (height * scale).round().max(1.0) as i32);
+            let _ = CreateCaret(hwnd, None, 1, caret_height);
             let _ = SetCaretPos(point.x, point.y);
             let _ = HideCaret(Some(hwnd));
         }
+        let mut screen = point;
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut screen);
+        }
+        #[cfg(feature = "self-drawn-text")]
+        crate::text_tsf::set_caret_rect(RECT {
+            left: screen.x,
+            top: screen.y,
+            right: screen.x + 1,
+            bottom: screen.y + caret_height,
+        });
         let himc = unsafe { ImmGetContext(hwnd) };
         if himc.is_invalid() {
             return;
@@ -1359,17 +1490,6 @@ impl AppWindow {
             ptCurrentPos: point,
             rcArea: RECT::default(),
         };
-        let mut screen = point;
-        unsafe {
-            let _ = ClientToScreen(hwnd, &mut screen);
-        }
-        #[cfg(feature = "self-drawn-text")]
-        crate::text_tsf::text_store::set_caret_rect(RECT {
-            left: screen.x,
-            top: screen.y,
-            right: screen.x + 1,
-            bottom: screen.y + (height * scale).round().max(1.0) as i32,
-        });
         let candidate = CANDIDATEFORM {
             dwIndex: 0,
             dwStyle: CFS_CANDIDATEPOS,
@@ -1540,6 +1660,7 @@ impl AppWindow {
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.ime_caret = ctx.ime_caret.get();
+        self.apply_ime_caret(hwnd);
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
@@ -2451,6 +2572,16 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_KEYDOWN | WM_KEYUP => {
+            #[cfg(all(windows, feature = "self-drawn-text"))]
+            {
+                let eaten = route_tsf_key(hwnd, message, wparam, lparam);
+                if message == WM_KEYDOWN {
+                    with_window(hwnd, |window| window.ime_key_eaten = eaten);
+                }
+                if eaten {
+                    return LRESULT(0);
+                }
+            }
             let pressed = message == WM_KEYDOWN;
             let vk = wparam.0 as u32;
             with_window(hwnd, |window| {
@@ -2459,10 +2590,17 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_IME_STARTCOMPOSITION => {
+            if tsf_active(hwnd) {
+                return LRESULT(0);
+            }
             with_window(hwnd, |window| window.apply_ime_caret(hwnd));
             LRESULT(0)
         }
         WM_IME_COMPOSITION => {
+            if tsf_active(hwnd) {
+                with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
             with_window(hwnd, |window| window.apply_ime_caret(hwnd));
             let himc = unsafe { ImmGetContext(hwnd) };
             if !himc.is_invalid() {
@@ -2490,17 +2628,29 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_IME_ENDCOMPOSITION => {
+            if tsf_active(hwnd) {
+                with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
             with_window(hwnd, |window| window.push(hwnd, AppEvent::ImeCancel));
             LRESULT(0)
         }
         WM_IME_NOTIFY => {
+            if tsf_active(hwnd) {
+                with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
             with_window(hwnd, |window| window.apply_ime_caret(hwnd));
             LRESULT(0)
         }
         WM_CHAR | WM_IME_CHAR => {
             let mut suppressed = false;
             with_window(hwnd, |window| {
-                suppressed = window
+                #[cfg(all(windows, feature = "self-drawn-text"))]
+                if std::mem::take(&mut window.ime_key_eaten) {
+                    suppressed = true;
+                }
+                suppressed |= window
                     .ime_commit_until
                     .is_some_and(|until| Instant::now() < until);
             });
@@ -2526,6 +2676,19 @@ unsafe extern "system" fn wndproc(
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let focused = message == WM_SETFOCUS;
+            #[cfg(all(windows, feature = "self-drawn-text"))]
+            with_window(hwnd, |window| {
+                if let Some(tsf) = &window.tsf {
+                    if focused {
+                        tsf.context.focus();
+                    } else {
+                        tsf.context.blur();
+                    }
+                }
+                if !focused {
+                    crate::text_tsf::clear_focus();
+                }
+            });
             with_window(hwnd, |window| window.push(hwnd, AppEvent::Focused(focused)));
             LRESULT(0)
         }
@@ -2756,6 +2919,34 @@ fn shape_bounds(shape: &HitShape) -> Option<(f32, f32, f32, f32)> {
             (min_x <= max_x).then_some((min_x, min_y, max_x - min_x, max_y - min_y))
         }
     }
+}
+
+/// 自绘编辑框的 TSF 会话是否在跑；在跑时不再走主窗口的 IMM32 兼容层。
+#[cfg(all(windows, feature = "self-drawn-text"))]
+fn tsf_active(hwnd: HWND) -> bool {
+    with_window_value(hwnd, |window| window.tsf.is_some()).unwrap_or(false)
+}
+
+#[cfg(not(all(windows, feature = "self-drawn-text")))]
+fn tsf_active(_hwnd: HWND) -> bool {
+    false
+}
+
+#[cfg(all(windows, feature = "self-drawn-text"))]
+fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    // 只有自绘编辑框拿到焦点时才把按键交给 TSF，否则普通快捷键会被输入法截走。
+    let eaten = with_window_value(hwnd, |window| {
+        window.ime_caret.is_some()
+            && window
+                .tsf
+                .as_ref()
+                .is_some_and(|tsf| tsf.context.key(message, wparam, lparam))
+    })
+    .unwrap_or(false);
+    if eaten {
+        with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+    }
+    eaten
 }
 
 fn with_window(hwnd: HWND, action: impl FnOnce(&mut AppWindow)) {

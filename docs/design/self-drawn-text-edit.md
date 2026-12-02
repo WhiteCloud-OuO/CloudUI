@@ -75,9 +75,14 @@ cloud-ui
 - 光标每 500ms 闪烁，窗口壳用低频计时器重绘；
 - `AppEvent::ImePreedit` / `ImeCommit` / `ImeCancel` 已能驱动组合串、提交和取消；
 - View 在光标处绘制组合串和下划线；
-- Windows 主窗口已接 IMM32 的 `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，
-  读取组合串并提交结果；`TextGeometry` 的光标矩形回传给窗口壳，
-  用 `ImmSetCompositionWindow` / `ImmSetCandidateWindow` 跟随候选窗。
+- Windows 主窗口同时接了两套输入法通道：
+  - **IMM32**（旧式 IME）：`WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION` 读组合串，
+    `ImmSetCompositionWindow` / `ImmSetCandidateWindow` 跟随候选窗；
+  - **TSF**（微软拼音、云朵输入法等）：`text_tsf` 里的主窗口级 `ITextStoreACP`
+    把自绘编辑框镜像成文本存储；`GetTextExt` 返回自绘光标的屏幕矩形，
+    输入法的候选窗因此能贴在插入点下方。`ITfKeystrokeMgr` 吃掉的按键不再转成
+    `AppEvent::Key`，紧接着的 `WM_CHAR` 也会屏蔽；
+  - TSF 会话建成功时不再走主窗口的 IMM32 兼容层。
 
 默认不开启，验证用：
 
@@ -161,11 +166,35 @@ trait ImeBridge {
 }
 ```
 
-- Windows：主窗口级 TSF 文本存储（复用并改造 `text_edit/tsf.rs`），不再每个编辑框一个宿主窗口；
+- Windows：主窗口级 TSF 文本存储（`text_tsf`），不再每个编辑框一个宿主窗口；
+  `AppLayout` 每帧把焦点编辑框的文本 / 选区同步进线程镜像，输入法改写镜像后由
+  `AppEvent::ImeStore` / `ImeSelection` 回写 `Editor`；
 - macOS：`NSTextInputClient`；
 - Linux：XIM / IBus；
 - Android：`InputConnection`；
 - iOS：透明 `UITextField` 只做 IME 桥，显示仍自绘。
+
+### 6.1 自绘编辑框的 TSF 文本存储
+
+`crates/cloud-ui/src/text_tsf/`：
+
+- `mod.rs`：UI 线程内的镜像（焦点控件名、文本、选区，UTF-8 字节偏移）与事件队列；
+- `text_store.rs`：`ITextStoreACP` 最小实现：
+  - `GetTextExt` 直接返回 `apply_ime_caret` 写入的屏幕光标矩形；
+  - `GetText` / `SetText` / `InsertTextAtSelection` / `GetSelection` / `SetSelection`
+    读写镜像，偏移在 UTF-16 码元与 UTF-8 字节之间换算；
+  - 格式化文本 / 嵌入对象 / 属性查询一律 `E_NOTIMPL`。
+
+窗口层：
+
+- `self-drawn-text` 开启时创建 `TsfContext`（复用 `text_edit/tsf.rs` 的线程管理器）；
+- 有自绘编辑框焦点时 `SetFocus` 到该文档，失去焦点时收回；
+- `WM_KEYDOWN` / `WM_KEYUP` 先给 `ITfKeystrokeMgr`，被吃掉就不派 `AppEvent::Key`，
+  紧跟的 `WM_CHAR` 一并屏蔽；
+- 文本存储改写后抛 `AppEvent::ImeStore` / `ImeSelection`，`AppLayout` 整段回写 `Editor`。
+
+组合串因此直接以正文形式进入编辑框（组合期间不做独立 preedit 渲染），
+提交时输入法替换组合区间，不会出现「组合串和提交文本重叠」。
 
 ## 7. 渲染
 
