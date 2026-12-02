@@ -27,6 +27,12 @@
         "text": "{{note}}"
       },
       {
+        "type": "text_box",
+        "name": "detail",
+        "text": "多行文本：第一行\n第二行，用来验证自动换行和 Enter。",
+        "height": 70
+      },
+      {
         "type": "list_box",
         "name": "options",
         "height": 96,

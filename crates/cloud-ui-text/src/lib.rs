@@ -427,6 +427,30 @@ pub fn next_word(text: &str, pos: usize) -> usize {
 
 /// `pos` 所在的词；没有词时是空范围。
 pub fn word_at(text: &str, pos: usize) -> Range<usize> {
+    // 中文没有空格，按连续的 CJK 字符选一段，而不是只选一个字。
+    if let Some((at, ch)) = text
+        .char_indices()
+        .find(|(at, ch)| *at <= pos && pos < *at + ch.len_utf8())
+        && is_cjk(ch)
+    {
+        let mut start = at;
+        let mut end = at + ch.len_utf8();
+        for (before, ch) in text[..start].char_indices().rev() {
+            if is_cjk(ch) {
+                start = before;
+            } else {
+                break;
+            }
+        }
+        for (_, ch) in text[end..].char_indices() {
+            if is_cjk(ch) {
+                end += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        return start..end;
+    }
     let mut last = 0..0;
     for (at, word) in text.split_word_bound_indices() {
         last = at..at + word.len();
@@ -435,6 +459,16 @@ pub fn word_at(text: &str, pos: usize) -> Range<usize> {
         }
     }
     last
+}
+
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x20000..=0x2FA1F
+    )
 }
 
 #[cfg(test)]

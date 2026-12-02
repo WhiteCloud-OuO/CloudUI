@@ -794,6 +794,7 @@ fn create_window(
         keep_text_hosts: Vec::new(),
         ime_commit_until: None,
         ime_caret: None,
+        caret_timer: false,
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_animation: None,
@@ -838,6 +839,8 @@ struct AppWindow {
     ime_commit_until: Option<Instant>,
     /// 自绘文本光标区域（窗口内容坐标），用于 IME 候选窗。
     ime_caret: Option<(f32, f32, f32, f32)>,
+    /// 低频光标计时器是否已启动。
+    caret_timer: bool,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
@@ -1337,13 +1340,10 @@ impl AppWindow {
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let scale = dpi as f32 / 96.0;
         let margin = self.margin(hwnd);
-        let mut point = POINT {
+        let point = POINT {
             x: margin + (x * scale).round() as i32,
             y: margin + ((y + height) * scale).round() as i32,
         };
-        unsafe {
-            let _ = ClientToScreen(hwnd, &mut point);
-        }
         let himc = unsafe { ImmGetContext(hwnd) };
         if himc.is_invalid() {
             return;
@@ -1367,13 +1367,19 @@ impl AppWindow {
     }
 
     /// 按延迟重绘请求启动 / 停止低频计时器。
-    fn schedule_caret_timer(&self, hwnd: HWND, delay: Option<Duration>) {
+    fn schedule_caret_timer(&mut self, hwnd: HWND, delay: Option<Duration>) {
         unsafe {
-            if let Some(delay) = delay {
-                let millis = delay.as_millis().clamp(16, u32::MAX as u128) as u32;
-                let _ = SetTimer(Some(hwnd), CARET_TIMER_ID, millis, None);
-            } else {
-                let _ = KillTimer(Some(hwnd), CARET_TIMER_ID);
+            match delay {
+                Some(delay) if !self.caret_timer => {
+                    let millis = delay.as_millis().clamp(16, u32::MAX as u128) as u32;
+                    let _ = SetTimer(Some(hwnd), CARET_TIMER_ID, millis, None);
+                    self.caret_timer = true;
+                }
+                None if self.caret_timer => {
+                    let _ = KillTimer(Some(hwnd), CARET_TIMER_ID);
+                    self.caret_timer = false;
+                }
+                _ => {}
             }
         }
     }
