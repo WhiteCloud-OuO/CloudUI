@@ -1481,6 +1481,12 @@ impl AppWindow {
             right: screen.x + 1,
             bottom: screen.y + caret_height,
         });
+        // IME 收到布局 / 选区变化后会重新调 `GetTextExt`，候选窗跟着自绘光标走。
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        if let Some(tsf) = &self.tsf {
+            tsf._store.notify_layout();
+            tsf._store.notify_selection();
+        }
         let himc = unsafe { ImmGetContext(hwnd) };
         if himc.is_invalid() {
             return;

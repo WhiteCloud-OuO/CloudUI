@@ -9,8 +9,9 @@ use windows::Win32::Foundation::{E_NOTIMPL, HWND, POINT, RECT, S_FALSE, S_OK};
 use windows::Win32::System::Com::{FORMATETC, IDataObject};
 use windows::Win32::UI::TextServices::{
     ITextStoreACP, ITextStoreACP_Impl, ITextStoreACPSink, TEXT_STORE_LOCK_FLAGS,
-    TEXT_STORE_TEXT_CHANGE_FLAGS, TS_AE_END, TS_AE_START, TS_ATTRVAL, TS_RT_PLAIN, TS_RUNINFO,
-    TS_SELECTION_ACP, TS_SELECTIONSTYLE, TS_STATUS, TS_TEXTCHANGE,
+    TEXT_STORE_TEXT_CHANGE_FLAGS, TS_AE_END, TS_AE_START, TS_AS_LAYOUT_CHANGE, TS_AS_SEL_CHANGE,
+    TS_ATTRVAL, TS_LC_CHANGE, TS_RT_PLAIN, TS_RUNINFO, TS_SELECTION_ACP, TS_SELECTIONSTYLE,
+    TS_STATUS, TS_TEXTCHANGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{
@@ -21,6 +22,8 @@ use super::{byte_to_utf16, caret_rect, edit, set_selection, snapshot};
 
 struct StoreState {
     sink: Option<ITextStoreACPSink>,
+    /// `AdviseSink` 里请求的通知掩码。
+    mask: u32,
     hwnd: HWND,
 }
 
@@ -33,7 +36,33 @@ pub(crate) struct TextStore {
 impl TextStore {
     pub(crate) fn new(hwnd: HWND) -> Self {
         Self {
-            state: RefCell::new(StoreState { sink: None, hwnd }),
+            state: RefCell::new(StoreState {
+                sink: None,
+                mask: 0,
+                hwnd,
+            }),
+        }
+    }
+
+    /// 光标 / 布局变了；TSF 用来重算候选窗位置。
+    pub(crate) fn notify_layout(&self) {
+        let state = self.state.borrow();
+        if state.mask & TS_AS_LAYOUT_CHANGE == 0 {
+            return;
+        }
+        if let Some(sink) = &state.sink {
+            let _ = unsafe { sink.OnLayoutChange(TS_LC_CHANGE, 0) };
+        }
+    }
+
+    /// 选区变了。
+    pub(crate) fn notify_selection(&self) {
+        let state = self.state.borrow();
+        if state.mask & TS_AS_SEL_CHANGE == 0 {
+            return;
+        }
+        if let Some(sink) = &state.sink {
+            let _ = unsafe { sink.OnSelectionChange() };
         }
     }
 
@@ -46,9 +75,11 @@ impl TextStore {
 }
 
 impl ITextStoreACP_Impl for TextStore_Impl {
-    fn AdviseSink(&self, _riid: *const GUID, punk: Ref<IUnknown>, _dwmask: u32) -> Result<()> {
+    fn AdviseSink(&self, _riid: *const GUID, punk: Ref<IUnknown>, dwmask: u32) -> Result<()> {
         if let Ok(sink) = punk.ok()?.cast::<ITextStoreACPSink>() {
-            self.state.borrow_mut().sink = Some(sink);
+            let mut state = self.state.borrow_mut();
+            state.sink = Some(sink);
+            state.mask = dwmask;
         }
         Ok(())
     }
