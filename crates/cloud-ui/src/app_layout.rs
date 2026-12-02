@@ -1229,19 +1229,39 @@ impl AppLayout {
         }
         #[cfg(feature = "self-drawn-text")]
         {
-            let area = self.state.focused_text.as_ref().and_then(|name| {
-                let state = self.state.text_edits.get(name)?;
-                let layout = state.geometry.layout.borrow();
-                let caret = layout.as_ref()?.caret;
-                let content = state.geometry.content.get();
-                Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height))
-            });
-            ctx.set_ime_caret(area);
-            if self.state.focused_text.is_some() {
+            ctx.set_ime_caret(self.text_caret_area());
+            if self.has_text_focus() {
                 ctx.request_redraw_after(Duration::from_millis(500));
             }
         }
         self.take_events()
+    }
+
+    /// 递归找当前获得焦点的自绘编辑框光标区域。
+    #[cfg(feature = "self-drawn-text")]
+    fn text_caret_area(&self) -> Option<(f32, f32, f32, f32)> {
+        if let Some(name) = &self.state.focused_text
+            && let Some(state) = self.state.text_edits.get(name)
+            && let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret)
+        {
+            let content = state.geometry.content.get();
+            return Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height));
+        }
+        self.state
+            .panels
+            .values()
+            .find_map(|panel| panel.layout.text_caret_area())
+    }
+
+    /// 递归判断是否有自绘编辑框持有焦点。
+    #[cfg(feature = "self-drawn-text")]
+    fn has_text_focus(&self) -> bool {
+        self.state.focused_text.is_some()
+            || self
+                .state
+                .panels
+                .values()
+                .any(|panel| panel.layout.has_text_focus())
     }
 
     /// 本布局或任意子页面里是否还有面板动画在跑。
