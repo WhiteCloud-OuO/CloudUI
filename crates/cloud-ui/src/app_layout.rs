@@ -187,6 +187,12 @@ pub enum LayoutEvent {
 
     /// ActivePanel 因指针按下而改变了叠放顺序（移到最上层）。
     ActivePanelLayerChanged { name: String },
+
+    /// 自绘文本编辑框的正文变化。
+    TextChanged { name: String, text: String },
+
+    /// 自绘文本编辑框获得 / 失去焦点。
+    TextFocusChanged { name: String, focused: bool },
 }
 
 /// 跨帧保存的控件状态；窗口句柄、滚动偏移、弹出窗都在这里。
@@ -204,6 +210,12 @@ struct LayoutState {
     panel_order: Vec<String>,
     /// 最近一次按下的面板；键盘移动 / 缩放作用在它上面。
     focused_panel: Option<String>,
+    /// 实验性自绘编辑框：控件名 → 编辑状态。
+    #[cfg(feature = "self-drawn-text")]
+    text_edits: HashMap<String, TextEditState>,
+    /// 实验性自绘编辑框的当前焦点。
+    #[cfg(feature = "self-drawn-text")]
+    focused_text: Option<String>,
     events: Vec<LayoutEvent>,
 }
 
@@ -237,6 +249,45 @@ struct PanelResize {
     start: (f32, f32),
     origin: Rect,
     edges: ResizeEdges,
+}
+
+#[cfg(feature = "self-drawn-text")]
+struct TextEditState {
+    editor: std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
+    last_external: String,
+    numeric: bool,
+}
+
+#[cfg(feature = "self-drawn-text")]
+impl LayoutState {
+    /// 取（或建）自绘编辑状态，并把 data 里的文本同步进编辑器。
+    fn text_editor(
+        &mut self,
+        name: &str,
+        text: &str,
+        numeric: bool,
+    ) -> std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>> {
+        let entry = self.text_edits.entry(name.to_owned()).or_insert_with(|| {
+            let editor = cloud_ui_text::Editor::new(text).numeric(numeric);
+            TextEditState {
+                editor: std::rc::Rc::new(std::cell::RefCell::new(editor)),
+                last_external: text.to_owned(),
+                numeric,
+            }
+        });
+        if entry.numeric != numeric {
+            entry.numeric = numeric;
+            let mut fresh =
+                cloud_ui_text::Editor::new(entry.last_external.as_str()).numeric(numeric);
+            fresh.set_text(text);
+            entry.editor = std::rc::Rc::new(std::cell::RefCell::new(fresh));
+            entry.last_external = text.to_owned();
+        } else if entry.last_external != text {
+            entry.editor.borrow_mut().set_text(text);
+            entry.last_external = text.to_owned();
+        }
+        std::rc::Rc::clone(&entry.editor)
+    }
 }
 
 /// 视觉过渡：逻辑 rect 立即变成目标，绘制时按时间插值。
@@ -1239,6 +1290,10 @@ impl AppLayout {
         if self.handle_panel_keys(event, ctx.shift_down(), ctx.ctrl_down()) {
             return;
         }
+        #[cfg(feature = "self-drawn-text")]
+        if self.handle_self_drawn_text(ctx.shift_down(), ctx.ctrl_down(), event) {
+            return;
+        }
         // 同一时间只保留一个下拉式辅助窗口，避免两个顶层弹出窗互相抢焦点。
         if let AppEvent::DropDownButtonChanged {
             name,
@@ -1386,6 +1441,73 @@ impl AppLayout {
             .events
             .push(panel_changed_event(&name, rect, collapsed));
         true
+    }
+
+    /// 实验性自绘编辑框：焦点、文本输入与基础编辑键。返回 `true` 表示事件已消费。
+    #[cfg(feature = "self-drawn-text")]
+    fn handle_self_drawn_text(&mut self, shift: bool, ctrl: bool, event: &AppEvent) -> bool {
+        if let AppEvent::RegionClicked(name) = event {
+            if self.state.text_edits.contains_key(name) {
+                if self.state.focused_text.as_deref() != Some(name.as_str()) {
+                    if let Some(previous) = self.state.focused_text.replace(name.clone()) {
+                        self.state.events.push(LayoutEvent::TextFocusChanged {
+                            name: previous,
+                            focused: false,
+                        });
+                    }
+                    self.state.events.push(LayoutEvent::TextFocusChanged {
+                        name: name.clone(),
+                        focused: true,
+                    });
+                }
+            } else if let Some(previous) = self.state.focused_text.take() {
+                self.state.events.push(LayoutEvent::TextFocusChanged {
+                    name: previous,
+                    focused: false,
+                });
+            }
+            return false;
+        }
+
+        let Some(name) = self.state.focused_text.clone() else {
+            return false;
+        };
+        let Some(editor) = self
+            .state
+            .text_edits
+            .get(&name)
+            .map(|state| std::rc::Rc::clone(&state.editor))
+        else {
+            return false;
+        };
+        let mut changed = false;
+        let mut consumed = true;
+        {
+            let mut editor = editor.borrow_mut();
+            match event {
+                AppEvent::Text(text) => {
+                    changed = editor.insert(text);
+                }
+                AppEvent::Key { vk, pressed: true } => match *vk {
+                    0x08 => changed = editor.backspace(),
+                    0x2E => changed = editor.delete(),
+                    0x25 => editor.move_horizontal(false, ctrl, shift),
+                    0x27 => editor.move_horizontal(true, ctrl, shift),
+                    0x24 => editor.move_home(shift),
+                    0x23 => editor.move_end(shift),
+                    0x41 if ctrl => editor.select_all(),
+                    _ => consumed = false,
+                },
+                _ => consumed = false,
+            }
+        }
+        if changed {
+            self.state.events.push(LayoutEvent::TextChanged {
+                name,
+                text: editor.borrow().text().to_owned(),
+            });
+        }
+        consumed
     }
 
     fn handle_active_panels(&mut self, ctx: &Context, event: &AppEvent, set_cursor: bool) {
@@ -2276,14 +2398,19 @@ fn build_node(
             text,
             numeric_mode,
         } => {
-            view.text_edit(
-                name,
-                resolve(text, data),
-                TextEditStyle {
-                    numeric_mode: *numeric_mode,
-                    ..theme.text_edit()
-                },
-            );
+            let style = TextEditStyle {
+                numeric_mode: *numeric_mode,
+                ..theme.text_edit()
+            };
+            #[cfg(feature = "self-drawn-text")]
+            {
+                let text = resolve(text, data);
+                let editor = state.text_editor(name, &text, style.numeric_mode);
+                let focused = state.focused_text.as_deref() == Some(name.as_str());
+                view.self_drawn_text_edit(name.clone(), editor, style, focused, true);
+            }
+            #[cfg(not(feature = "self-drawn-text"))]
+            view.text_edit(name, resolve(text, data), style);
         }
         Node::TextBox {
             name,
@@ -5210,12 +5337,13 @@ mod tests {
             .expect("淡入起点");
         layout.finish_panel_animations(fade + PANEL_CONTENT_FADE + Duration::from_millis(1));
         assert!(layout.state.panels["settings"].fade_started.is_none());
+        let expected = usize::from(!cfg!(feature = "self-drawn-text"));
         assert_eq!(
             panel_view(&mut layout, &serde_json::json!({}))
                 .text_edits()
                 .len(),
-            1,
-            "淡入完成后文本宿主出现"
+            expected,
+            "淡入完成后文本宿主出现（自绘模式没有宿主）"
         );
     }
 
@@ -5298,6 +5426,43 @@ mod tests {
         let end = animation.started + animation.duration + Duration::from_millis(1);
         assert_eq!(panel.visual_rect(end), panel.rect);
         assert!(panel.visual_collapsed(end));
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn self_drawn_text_edit_builds_and_handles_typing() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "ab" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        let data = serde_json::json!({});
+        let document = panel_view(&mut layout, &data);
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
+            "自绘模式不应创建 RichEdit 宿主元素"
+        );
+        assert!(document.regions.iter().any(|region| region.name == "input"));
+
+        layout.handle_self_drawn_text(false, false, &AppEvent::RegionClicked("input".to_owned()));
+        assert_eq!(layout.state.focused_text.as_deref(), Some("input"));
+        assert!(layout.handle_self_drawn_text(false, false, &AppEvent::Text("c".to_owned())));
+        assert_eq!(
+            layout.state.text_edits["input"].editor.borrow().text(),
+            "abc"
+        );
+        let events = layout.take_events();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            LayoutEvent::TextChanged { name, text } if name == "input" && text == "abc"
+        )));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 # 自绘文本编辑框（self-drawn text edit）
 
-状态：阶段 0 / 1（绘制）已落地：`cloud-ui-text` 编辑核心与 `TextLayout` 完成，
-`View::self_drawn_text_edit` 能绘制文字、选区与光标；键盘、焦点与 IME 尚未接入 `AppLayout`。
+状态：阶段 0 / 1 已完成：编辑核心、`TextLayout`、`View::self_drawn_text_edit` 和
+`self-drawn-text` feature 下的 JSON `text_edit` 已接通；支持点击聚焦、文本输入、
+退格 / 删除 / 左右 / 词移动 / Home / End / 全选。IME、鼠标定位 / 拖选、剪贴板、
+多行 `text_box` 尚未接入。feature 默认关闭。
 
 ## 1. 目标
 
@@ -60,7 +62,19 @@ cloud-ui
 - 单元测试用等宽假字体。
 
 `View::self_drawn_text_edit` 已能输出背景、边框、选区、文字与光标；
-`AppLayout` 还没有把 JSON `text_edit` 切到它，也没有接焦点 / 键盘 / IME。
+`AppLayout` 在 `self-drawn-text` feature 下把 JSON `text_edit` 切到它：
+
+- `LayoutState` 持有 `text_edits` 与 `focused_text`；
+- `data` 文本变化时同步进 `Editor`，保留光标；
+- 点击编辑框获得焦点，发 `LayoutEvent::TextFocusChanged`；
+- `AppEvent::Text` 与基础编辑键直接修改 `Editor`，发 `LayoutEvent::TextChanged`；
+- 目前没有 IME、剪贴板、鼠标定位 / 拖选和多行 `text_box`。
+
+默认不开启，验证用：
+
+```bash
+cargo test -p cloud-ui --features self-drawn-text
+```
 
 ## 4. 状态归属
 
