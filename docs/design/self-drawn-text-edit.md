@@ -215,8 +215,9 @@ trait ImeBridge {
 ## 8. 迁移阶段
 
 - **阶段 0**：`cloud-ui-text` 编辑核心（已完成）；纯 Rust 测试。
-- **阶段 1**：单行自绘 `text_edit`，先不接 IME；RichEdit 保留 fallback。
-- **阶段 2**：Windows TSF / IMM 接入，多行 `text_box`、剪贴板、拖选、双击选词。
+- **阶段 1**：单行自绘 `text_edit`，先不接 IME；RichEdit 保留 fallback（已完成）。
+- **阶段 2**：Windows TSF / IMM 接入，多行 `text_box`、剪贴板、拖选、双击选词（已完成；
+  TSF 文本存储让候选窗跟随自绘光标，IMM32 保留给旧式输入法）。
 - **阶段 3**：macOS / Linux / Android / iOS 平台桥；无障碍。
 
 ## 9. 风险
