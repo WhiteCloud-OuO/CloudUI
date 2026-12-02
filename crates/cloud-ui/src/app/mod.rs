@@ -43,6 +43,10 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::Ime::{
+    GCS_COMPSTR, GCS_RESULTSTR, HIMC, IME_COMPOSITION_STRING, ImmGetCompositionStringW,
+    ImmGetContext, ImmReleaseContext,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
     VK_CONTROL, VK_SHIFT,
@@ -56,12 +60,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOZORDER, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -779,6 +784,7 @@ fn create_window(
         corner_radius: options.corner_radius,
         cursor: None,
         keep_text_hosts: Vec::new(),
+        ime_commit_until: None,
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_animation: None,
@@ -819,6 +825,8 @@ struct AppWindow {
     cursor: Option<CursorKind>,
     /// 需要保活的文本宿主名（收起面板的内容暂时不画）。
     keep_text_hosts: Vec<String>,
+    /// IME 提交后短暂屏蔽 WM_CHAR / WM_IME_CHAR，避免重复插入。
+    ime_commit_until: Option<Instant>,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
@@ -2375,7 +2383,45 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
-        WM_CHAR => {
+        WM_IME_STARTCOMPOSITION => LRESULT(0),
+        WM_IME_COMPOSITION => {
+            let himc = unsafe { ImmGetContext(hwnd) };
+            if !himc.is_invalid() {
+                let flags = lparam.0 as u32;
+                let result = (flags & GCS_RESULTSTR.0 != 0)
+                    .then(|| composition_string(himc, GCS_RESULTSTR))
+                    .flatten()
+                    .filter(|text| !text.is_empty());
+                if let Some(text) = result {
+                    with_window(hwnd, |window| {
+                        window.push(hwnd, AppEvent::ImeCommit(text));
+                        // IME 通常还会补一个 WM_IME_CHAR / WM_CHAR；短暂屏蔽避免重复。
+                        window.ime_commit_until = Some(Instant::now() + Duration::from_millis(100));
+                    });
+                } else if flags & GCS_COMPSTR.0 != 0 {
+                    let text = composition_string(himc, GCS_COMPSTR).unwrap_or_default();
+                    with_window(hwnd, |window| window.push(hwnd, AppEvent::ImePreedit(text)));
+                }
+                unsafe {
+                    let _ = ImmReleaseContext(hwnd, himc);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_IME_ENDCOMPOSITION => {
+            with_window(hwnd, |window| window.push(hwnd, AppEvent::ImeCancel));
+            LRESULT(0)
+        }
+        WM_CHAR | WM_IME_CHAR => {
+            let mut suppressed = false;
+            with_window(hwnd, |window| {
+                suppressed = window
+                    .ime_commit_until
+                    .is_some_and(|until| Instant::now() < until);
+            });
+            if suppressed {
+                return LRESULT(0);
+            }
             if let Some(text) = char::from_u32(wparam.0 as u32)
                 && !text.is_control()
             {
@@ -2701,6 +2747,28 @@ fn wheel_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
 
 fn key_down(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+fn composition_string(himc: HIMC, flag: IME_COMPOSITION_STRING) -> Option<String> {
+    let bytes = unsafe { ImmGetCompositionStringW(himc, flag, None, 0) };
+    if bytes <= 1 {
+        return Some(String::new());
+    }
+    let units = bytes as usize / 2;
+    let mut buffer = vec![0u16; units];
+    let copied = unsafe {
+        ImmGetCompositionStringW(
+            himc,
+            flag,
+            Some(buffer.as_mut_ptr().cast()),
+            (units * 2) as u32,
+        )
+    };
+    if copied < 0 {
+        return None;
+    }
+    buffer.truncate(copied as usize / 2);
+    Some(String::from_utf16_lossy(&buffer))
 }
 
 fn is_zoomed(hwnd: HWND) -> bool {
