@@ -224,6 +224,9 @@ struct LayoutState {
     /// 上一次点击编辑框，用于双击选词。
     #[cfg(feature = "self-drawn-text")]
     last_text_click: Option<(String, Instant, (f32, f32))>,
+    /// 光标闪烁起点。
+    #[cfg(feature = "self-drawn-text")]
+    caret_epoch: Option<Instant>,
     events: Vec<LayoutEvent>,
 }
 
@@ -311,6 +314,14 @@ impl LayoutState {
             std::rc::Rc::clone(&entry.editor),
             std::rc::Rc::clone(&entry.geometry),
         )
+    }
+
+    /// 光标闪烁：焦点后每 500ms 切换一次。
+    fn caret_visible(&self, name: &str) -> bool {
+        self.focused_text.as_deref() == Some(name)
+            && self
+                .caret_epoch
+                .is_some_and(|epoch| (epoch.elapsed().as_millis() / 500) % 2 == 0)
     }
 }
 
@@ -1213,6 +1224,10 @@ impl AppLayout {
         if self.has_panel_animation() {
             ctx.request_redraw();
         }
+        #[cfg(feature = "self-drawn-text")]
+        if self.state.focused_text.is_some() {
+            ctx.request_redraw_after(Duration::from_millis(500));
+        }
         self.take_events()
     }
 
@@ -1484,6 +1499,7 @@ impl AppLayout {
             .map(|(name, _)| name.clone());
         let Some(name) = found else {
             if let Some(previous) = self.state.focused_text.take() {
+                self.state.caret_epoch = None;
                 self.state.events.push(LayoutEvent::TextFocusChanged {
                     name: previous,
                     focused: false,
@@ -1560,6 +1576,7 @@ impl AppLayout {
                 focused: false,
             });
         }
+        self.state.caret_epoch = Some(Instant::now());
         self.state.events.push(LayoutEvent::TextFocusChanged {
             name: name.to_owned(),
             focused: true,
@@ -1624,6 +1641,7 @@ impl AppLayout {
                     });
                 }
             } else if let Some(previous) = self.state.focused_text.take() {
+                self.state.caret_epoch = None;
                 self.state.events.push(LayoutEvent::TextFocusChanged {
                     name: previous,
                     focused: false,
@@ -2596,13 +2614,14 @@ fn build_node(
                 let (editor, geometry) =
                     state.text_editor(name, &text, style.numeric_mode, &style, false);
                 let focused = state.focused_text.as_deref() == Some(name.as_str());
+                let caret_visible = state.caret_visible(name);
                 view.self_drawn_text_edit(
                     name.clone(),
                     editor,
                     geometry,
                     style,
                     focused,
-                    true,
+                    caret_visible,
                     false,
                 );
             }
@@ -2624,13 +2643,14 @@ fn build_node(
                 let text = resolve(text, data);
                 let (editor, geometry) = state.text_editor(name, &text, false, &style, true);
                 let focused = state.focused_text.as_deref() == Some(name.as_str());
+                let caret_visible = state.caret_visible(name);
                 view.self_drawn_text_edit(
                     name.clone(),
                     editor,
                     geometry,
                     style,
                     focused,
-                    true,
+                    caret_visible,
                     true,
                 );
             }

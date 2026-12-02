@@ -91,6 +91,8 @@ const WM_SCROLL_BY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x51
 
 /// `Document.animating` 时每 16ms 触发一次的动画定时器。
 const ANIMATION_TIMER_ID: usize = 1;
+/// 光标闪烁 / 低频重绘计时器。
+const CARET_TIMER_ID: usize = 2;
 
 /// 滚轮平滑动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
 const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
@@ -326,6 +328,8 @@ pub struct Context {
     cursor: Cell<Option<CursorKind>>,
     /// 本帧要求保活的文本宿主名（收起面板的内容暂时不画，但窗口别销毁）。
     keep_hosts: RefCell<Vec<String>>,
+    /// 下一帧的延迟重绘请求（例如光标闪烁）。
+    redraw_after: Cell<Option<Duration>>,
     painter: SharedPainter,
 }
 
@@ -463,6 +467,11 @@ impl Context {
     /// 清空本帧的文本宿主保活请求；根布局每帧开始时调用。
     pub(crate) fn clear_keep_text_hosts(&self) {
         self.keep_hosts.borrow_mut().clear();
+    }
+
+    /// 请求在 `delay` 后重绘一次；用于光标闪烁等低频刷新。
+    pub fn request_redraw_after(&self, delay: Duration) {
+        self.redraw_after.set(Some(delay));
     }
 
     /// Shift 是否按下；面板键盘移动 / 缩放用。
@@ -1195,6 +1204,7 @@ impl AppWindow {
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
             keep_hosts: RefCell::new(Vec::new()),
+            redraw_after: Cell::new(None),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1237,6 +1247,7 @@ impl AppWindow {
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.apply_cursor();
+        self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_text_edits(hwnd, &mut document, dpi);
         if let Some(name) = ctx.focus_text.take() {
             self.focus_edit(name);
@@ -1288,6 +1299,18 @@ impl AppWindow {
     }
 
     /// 让蒙版窗跟住内容区、可见性和层级；主窗口隐藏 / 最小化时一起收起。
+    /// 按延迟重绘请求启动 / 停止低频计时器。
+    fn schedule_caret_timer(&self, hwnd: HWND, delay: Option<Duration>) {
+        unsafe {
+            if let Some(delay) = delay {
+                let millis = delay.as_millis().clamp(16, u32::MAX as u128) as u32;
+                let _ = SetTimer(Some(hwnd), CARET_TIMER_ID, millis, None);
+            } else {
+                let _ = KillTimer(Some(hwnd), CARET_TIMER_ID);
+            }
+        }
+    }
+
     fn apply_cursor(&self) {
         let id = match self.cursor.unwrap_or_default() {
             CursorKind::Arrow => IDC_ARROW,
@@ -1393,6 +1416,7 @@ impl AppWindow {
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
             keep_hosts: RefCell::new(Vec::new()),
+            redraw_after: Cell::new(None),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1425,6 +1449,7 @@ impl AppWindow {
         self.cursor = ctx.cursor.get();
         self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.apply_cursor();
+        self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
     }
 
@@ -1892,6 +1917,10 @@ unsafe extern "system" fn wndproc(
                 window.advance_scroll_animation();
                 window.redraw(hwnd);
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == CARET_TIMER_ID => {
+            with_window(hwnd, |window| window.redraw(hwnd));
             LRESULT(0)
         }
         WM_SIZE => {
