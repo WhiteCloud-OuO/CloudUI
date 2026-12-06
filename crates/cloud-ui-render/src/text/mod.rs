@@ -29,6 +29,9 @@ pub struct TextPainter {
     /// 量过的宽度：同一段字 / 同一套样式在布局阶段会被量好几遍（一次出帧至少两遍），存下来省整形。
     widths: HashMap<WidthKey, TextSize>,
 
+    /// 整段 / 多行的整形结果；编辑框每帧都会用同一段文本重新排版。
+    shapes: HashMap<ShapeKey, ShapedText>,
+
     /// 复用的单行缓冲。
     buffer: Buffer,
 
@@ -57,6 +60,7 @@ impl TextPainter {
             tracking: HashMap::new(),
             gamma_tables: HashMap::new(),
             widths: HashMap::new(),
+            shapes: HashMap::new(),
             supports: HashMap::new(),
             ui_family,
         }
@@ -98,6 +102,7 @@ impl TextPainter {
         }
         if loaded {
             self.widths.clear();
+            self.shapes.clear();
             self.supports.clear();
         }
         loaded
@@ -325,6 +330,10 @@ impl TextPainter {
         wrap: bool,
         line_gap: f32,
     ) -> ShapedText {
+        let key = ShapeKey::new(text, style, max_width, wrap, line_gap);
+        if let Some(cached) = self.shapes.get(&key) {
+            return cached.clone();
+        }
         let attrs = match &style.family {
             Some(family) => Attrs::new().family(Family::Name(family)),
             None => Attrs::new().family(UI_FAMILY),
@@ -380,9 +389,21 @@ impl TextPainter {
                 glyphs,
             });
         }
-        ShapedText { lines }
+        let shaped = ShapedText { lines };
+        if text.len() <= SHAPE_CACHE_TEXT_LIMIT {
+            if self.shapes.len() >= SHAPE_CACHE_ENTRIES {
+                self.shapes.clear();
+            }
+            self.shapes.insert(key, shaped.clone());
+        }
+        shaped
     }
 }
+
+/// 一段文本最多缓存多少字节；再大就不进整形缓存，避免常驻内存过大。
+const SHAPE_CACHE_TEXT_LIMIT: usize = 64 * 1024;
+/// 整形缓存条数上限；满了整张清掉。
+const SHAPE_CACHE_ENTRIES: usize = 64;
 
 /// 按编辑框开关启用 / 关闭连字类 OpenType feature。
 fn font_features(ligatures: bool) -> FontFeatures {
@@ -435,6 +456,46 @@ impl WidthKey {
             family: style.family.clone(),
             size: style.size.to_bits(),
             line_height: style.line_height.to_bits(),
+            italic: style.italic,
+            weight: style.weight,
+            ligatures: style.ligatures,
+        }
+    }
+}
+
+/// 整形缓存的键：影响行分割 / 字形簇的全部参数。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ShapeKey {
+    text: String,
+    family: Option<String>,
+    size: u32,
+    points: u32,
+    line_height: u32,
+    width: Option<u32>,
+    wrap: bool,
+    line_gap: u32,
+    italic: bool,
+    weight: u16,
+    ligatures: bool,
+}
+
+impl ShapeKey {
+    fn new(
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        wrap: bool,
+        line_gap: f32,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            family: style.family.clone(),
+            size: style.size.to_bits(),
+            points: style.points.to_bits(),
+            line_height: style.line_height.to_bits(),
+            width: max_width.map(f32::to_bits),
+            wrap,
+            line_gap: line_gap.to_bits(),
             italic: style.italic,
             weight: style.weight,
             ligatures: style.ligatures,
