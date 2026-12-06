@@ -30,7 +30,7 @@
 //! [`AppLayout::validate_data`] 取得完整错误列表。`custom` 节点是画布 / 动态内容的例外：
 //! JSON 只留位置，Rust 侧用 [`AppLayout::register_custom`] 注册构建器。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -268,6 +268,8 @@ struct TextEditState {
     keep_selection_on_blur: bool,
     /// IMM32 组合串在正文里的字节范围（组合串当正文插入，避免压住后面的字）。
     preedit: Option<std::ops::Range<usize>>,
+    /// 上 / 下移动时保留的列位置；鼠标点击或横向移动后清空。
+    vertical_goal: Cell<Option<f32>>,
 }
 impl LayoutState {
     /// 取（或建）自绘编辑状态，并把 data 里的文本同步进编辑器。
@@ -294,6 +296,7 @@ impl LayoutState {
                 numeric,
                 keep_selection_on_blur: style.keep_selection_on_blur,
                 preedit: None,
+                vertical_goal: Cell::new(None),
             }
         });
         entry.style = style.clone();
@@ -343,6 +346,7 @@ impl LayoutState {
                 numeric: false,
                 keep_selection_on_blur: false,
                 preedit: None,
+                vertical_goal: Cell::new(None),
             });
         entry.editor = editor;
         entry.geometry = geometry;
@@ -1786,41 +1790,93 @@ impl AppLayout {
                 AppEvent::Text(text) => {
                     changed = editor.insert(text);
                 }
-                AppEvent::Key { vk, pressed: true } => match *vk {
-                    0x08 => changed = editor.backspace(),
-                    0x2E => changed = editor.delete(),
-                    0x0D if self.state.text_edits[&name].multiline => {
-                        changed = editor.insert("\n");
+                AppEvent::Key { vk, pressed: true } => {
+                    let vertical = matches!(*vk, 0x21 | 0x22 | 0x26 | 0x28);
+                    if !vertical {
+                        self.state.text_edits[&name].vertical_goal.set(None);
                     }
-                    0x25 => editor.move_horizontal(false, ctrl, shift),
-                    0x27 => editor.move_horizontal(true, ctrl, shift),
-                    0x24 => editor.move_home(shift),
-                    0x23 => editor.move_end(shift),
-                    0x41 if ctrl => editor.select_all(),
-                    0x43 if ctrl => {
-                        if let Some(text) = editor.copy().map(str::to_owned)
-                            && let Some(owner) = owner
-                        {
-                            crate::clipboard::set(owner, &text);
+                    match *vk {
+                        0x08 if ctrl => changed = editor.delete_word_left(),
+                        0x08 => changed = editor.backspace(),
+                        0x2E if ctrl => changed = editor.delete_word_right(),
+                        0x2E => changed = editor.delete(),
+                        0x0D if self.state.text_edits[&name].multiline => {
+                            changed = editor.insert("\n");
                         }
-                    }
-                    0x58 if ctrl => {
-                        if let Some(text) = editor.cut()
-                            && let Some(owner) = owner
-                        {
-                            crate::clipboard::set(owner, &text);
+                        0x25 => editor.move_horizontal(false, ctrl, shift),
+                        0x27 => editor.move_horizontal(true, ctrl, shift),
+                        0x24 if ctrl => editor.move_to(0, shift),
+                        0x23 if ctrl => {
+                            let len = editor.text().len();
+                            editor.move_to(len, shift);
                         }
-                        changed = true;
-                    }
-                    0x56 if ctrl => {
-                        if let Some(owner) = owner
-                            && let Some(text) = crate::clipboard::text(owner)
-                        {
-                            changed = editor.insert(&text);
+                        0x24 | 0x23 => {
+                            let state = &self.state.text_edits[&name];
+                            if let Some(layout) = state.geometry.layout.borrow().as_ref() {
+                                let cursor = if *vk == 0x24 {
+                                    layout.line_home_cursor(&editor, shift)
+                                } else {
+                                    layout.line_end_cursor(&editor, shift)
+                                };
+                                editor.set_cursor(cursor);
+                            } else if *vk == 0x24 {
+                                editor.move_to(0, shift);
+                            } else {
+                                let len = editor.text().len();
+                                editor.move_to(len, shift);
+                            }
                         }
+                        0x26 | 0x28 | 0x21 | 0x22 => {
+                            let state = &self.state.text_edits[&name];
+                            if let Some(layout) = state.geometry.layout.borrow().as_ref() {
+                                let goal = state.vertical_goal.get().unwrap_or(layout.caret.x);
+                                let line = layout.caret_line();
+                                let step = (*vk == 0x21 || *vk == 0x22).then(|| {
+                                    (state.geometry.content.get().height / layout.line_step())
+                                        .floor()
+                                        .max(1.0) as usize
+                                });
+                                let target = if *vk == 0x26 {
+                                    line.saturating_sub(1)
+                                } else if *vk == 0x28 {
+                                    (line + 1).min(layout.lines.len().saturating_sub(1))
+                                } else if *vk == 0x21 {
+                                    line.saturating_sub(step.unwrap_or(1))
+                                } else {
+                                    (line + step.unwrap_or(1))
+                                        .min(layout.lines.len().saturating_sub(1))
+                                };
+                                let cursor = layout.vertical_cursor(&editor, target, goal, shift);
+                                editor.set_cursor(cursor);
+                                state.vertical_goal.set(Some(goal));
+                            }
+                        }
+                        0x41 if ctrl => editor.select_all(),
+                        0x43 if ctrl => {
+                            if let Some(text) = editor.copy().map(str::to_owned)
+                                && let Some(owner) = owner
+                            {
+                                crate::clipboard::set(owner, &text);
+                            }
+                        }
+                        0x58 if ctrl => {
+                            if let Some(text) = editor.cut()
+                                && let Some(owner) = owner
+                            {
+                                crate::clipboard::set(owner, &text);
+                            }
+                            changed = true;
+                        }
+                        0x56 if ctrl => {
+                            if let Some(owner) = owner
+                                && let Some(text) = crate::clipboard::text(owner)
+                            {
+                                changed = editor.insert(&text);
+                            }
+                        }
+                        _ => consumed = false,
                     }
-                    _ => consumed = false,
-                },
+                }
                 AppEvent::ImePreedit(text) => {
                     // IMM32 交给我们的组合串：先删掉上一版组合串，再当正文插到光标处。
                     // 这样组合串会参与排版，后面的字不会和它重叠。
@@ -5977,6 +6033,75 @@ mod tests {
         layout.host_size = (400.0, 200.0);
         let _ = panel_view(&mut layout, &serde_json::json!({}));
         assert!(layout.state.text_edits.contains_key("pick/edit"));
+    }
+
+    #[test]
+    fn self_drawn_text_box_supports_vertical_and_line_keys() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_box", "name": "input", "text": "abc\ndef\nghi", "height": 100 }
+                ] }
+            }"#,
+        )
+        .expect("text box layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        layout.state.text_edits["input"]
+            .editor
+            .borrow_mut()
+            .set_cursor(cloud_ui_text::Cursor::at(0));
+        panel_view(&mut layout, &serde_json::json!({}));
+
+        let down = AppEvent::Key {
+            vk: 0x28,
+            pressed: true,
+        };
+        assert!(layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &down));
+        assert_eq!(
+            layout.state.text_edits["input"]
+                .editor
+                .borrow()
+                .cursor()
+                .caret,
+            4
+        );
+        panel_view(&mut layout, &serde_json::json!({}));
+
+        let end = AppEvent::Key {
+            vk: 0x23,
+            pressed: true,
+        };
+        assert!(layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &end));
+        assert_eq!(
+            layout.state.text_edits["input"]
+                .editor
+                .borrow()
+                .cursor()
+                .caret,
+            7
+        );
+
+        let ctrl_end = AppEvent::Key {
+            vk: 0x23,
+            pressed: true,
+        };
+        assert!(layout.handle_self_drawn_text(false, true, None, (0.0, 0.0), &ctrl_end));
+        assert_eq!(
+            layout.state.text_edits["input"]
+                .editor
+                .borrow()
+                .cursor()
+                .caret,
+            11
+        );
     }
 
     #[test]

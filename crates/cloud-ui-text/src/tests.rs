@@ -35,6 +35,23 @@ fn word_movement_and_selection() {
 }
 
 #[test]
+fn word_delete_removes_whole_words() {
+    let mut editor = Editor::new("one two three");
+    editor.set_cursor(Cursor::at(13));
+    assert!(editor.delete_word_left());
+    assert_eq!(editor.text(), "one two ");
+    editor.set_cursor(Cursor::at(4));
+    assert!(editor.delete_word_right());
+    assert_eq!(editor.text(), "one ");
+
+    // 有选区时按普通删除处理，不额外吞一个词。
+    let mut editor = Editor::new("alpha beta");
+    editor.set_cursor(Cursor::span(2, 4));
+    assert!(editor.delete_word_left());
+    assert_eq!(editor.text(), "ala beta");
+}
+
+#[test]
 fn external_text_clamps_the_cursor() {
     let mut editor = Editor::new("abcdef");
     editor.set_cursor(Cursor::at(5));

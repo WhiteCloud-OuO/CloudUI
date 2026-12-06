@@ -222,32 +222,80 @@ impl TextLayout {
 
     /// 把内容坐标 `(x, y)` 换成编辑器光标；超出编辑框时夹到首 / 尾。
     pub fn hit_test(&self, editor: &Editor, x: f32, y: f32) -> Cursor {
-        let line_height = self.caret.height.max(1.0);
         // 有行间距时，两行 y 之差就是实际行步长。
-        let step = self
-            .lines
+        let step = self.line_step();
+        let index = ((y / step).floor().max(0.0) as usize).min(self.lines.len() - 1);
+        self.cursor_at_line_x(editor, index, x, false)
+    }
+
+    /// 行步长（行高 + 行间距）；只有一行时按行高。
+    pub fn line_step(&self) -> f32 {
+        self.lines
             .get(1)
             .map(|line| line.y - self.lines[0].y)
             .filter(|step| *step > 0.0)
-            .unwrap_or(line_height);
-        let index = ((y / step).floor().max(0.0) as usize).min(self.lines.len() - 1);
+            .unwrap_or_else(|| self.caret.height.max(1.0))
+    }
+
+    /// 当前光标所在行。
+    pub fn caret_line(&self) -> usize {
+        self.caret.line.min(self.lines.len().saturating_sub(1))
+    }
+
+    /// 当前视觉行的行首 / 行尾（自动换行后的行，不只是 `\n`）。
+    pub fn line_home_cursor(&self, editor: &Editor, extend: bool) -> Cursor {
+        let index = self.caret_line();
+        let pos = original_position(editor, self.lines[index].start);
+        self.make_cursor(editor, pos, extend)
+    }
+
+    /// 当前视觉行的行尾。
+    pub fn line_end_cursor(&self, editor: &Editor, extend: bool) -> Cursor {
+        let index = self.caret_line();
+        let pos = original_position(editor, self.lines[index].end);
+        self.make_cursor(editor, pos, extend)
+    }
+
+    /// 上 / 下移到目标视觉行，`x` 是保留的列位置。
+    pub fn vertical_cursor(
+        &self,
+        editor: &Editor,
+        target_line: usize,
+        x: f32,
+        extend: bool,
+    ) -> Cursor {
+        self.cursor_at_line_x(editor, target_line, x, extend)
+    }
+
+    fn cursor_at_line_x(&self, editor: &Editor, index: usize, x: f32, extend: bool) -> Cursor {
+        let index = index.min(self.lines.len().saturating_sub(1));
         let row = &self.stops[index];
         let local = x.max(0.0);
         let mut previous_x = 0.0;
         let mut previous_pos = self.lines[index].start;
+        let mut pos = self.lines[index].end;
         for stop in row {
             if local <= stop.x {
-                let pos = if local - previous_x < stop.x - local {
+                pos = if local - previous_x < stop.x - local {
                     previous_pos
                 } else {
                     stop.pos
                 };
-                return Cursor::at(original_position(editor, pos));
+                break;
             }
             previous_x = stop.x;
             previous_pos = stop.pos;
         }
-        Cursor::at(original_position(editor, self.lines[index].end))
+        let pos = original_position(editor, pos);
+        self.make_cursor(editor, pos, extend)
+    }
+
+    fn make_cursor(&self, editor: &Editor, pos: usize, extend: bool) -> Cursor {
+        if extend {
+            Cursor::span(editor.cursor().anchor, pos)
+        } else {
+            Cursor::at(pos)
+        }
     }
 }
 
@@ -355,6 +403,28 @@ mod tests {
         assert_eq!(layout.caret.x, 30.0);
         assert_eq!(layout.caret.y, 20.0);
         assert_eq!(layout.content_height, 40.0);
+    }
+
+    #[test]
+    fn vertical_and_line_navigation_follow_wrapped_lines() {
+        let mut editor = Editor::new("abcdef");
+        editor.set_cursor(Cursor::at(4));
+        let text_layout = layout(&editor, style(35.0, true), measure);
+        // 第 0 行 0..3、第 1 行 3..6；列位置 10 点 = 一个字符。
+        let up = text_layout.vertical_cursor(&editor, 0, 10.0, false);
+        assert_eq!(up.caret, 1);
+        let down = text_layout.vertical_cursor(&editor, 1, 10.0, false);
+        assert_eq!(down.caret, 4);
+
+        assert_eq!(text_layout.line_home_cursor(&editor, false).caret, 3);
+        assert_eq!(text_layout.line_end_cursor(&editor, false).caret, 6);
+
+        // Shift 保留原锚点。
+        editor.set_cursor(Cursor::span(0, 4));
+        let text_layout = layout(&editor, style(35.0, true), measure);
+        let extended = text_layout.vertical_cursor(&editor, 0, 10.0, true);
+        assert_eq!(extended.anchor, 0);
+        assert_eq!(extended.caret, 1);
     }
 
     #[test]

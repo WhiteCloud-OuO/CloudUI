@@ -128,7 +128,11 @@ struct TextEditState {
 
 键盘路由：
 
-- `Backspace` / `Delete` / 方向键 / `Home` / `End` / `Ctrl+A/C/X/V`；
+- `Backspace` / `Delete`；`Ctrl+Backspace` / `Ctrl+Delete` 按词删除；
+- 左右移动；`Ctrl+←/→` 按词移动；
+- `↑/↓` 按视觉行移动并保留列位置，`PageUp/PageDown` 按可见高度翻页；
+- `Home/End` 到当前视觉行首 / 行尾，`Ctrl+Home/End` 到全文首 / 尾；
+- `Ctrl+A/C/X/V`；
 - `Text` 插入字符；
 - 单行 `Enter` 提交，多行插入换行；
 - 编辑框消费后不再交给普通控件；

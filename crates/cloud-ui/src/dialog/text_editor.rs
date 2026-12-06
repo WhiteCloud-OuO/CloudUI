@@ -17,8 +17,8 @@ use windows::Win32::UI::Input::Ime::{
     ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-    VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_UP,
+    GetFocus, GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
+    VK_RETURN, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDC_IBEAM, KillTimer, LoadCursorW, MSG, SetCursor, SetTimer, WM_CHAR, WM_IME_CHAR,
@@ -58,6 +58,8 @@ pub(super) struct TextEditor {
     numeric: bool,
     /// IMM32 组合串在正文里的字节范围。
     preedit: Option<Range<usize>>,
+    /// 上 / 下移动时保留的列位置。
+    vertical_goal: Option<f32>,
     /// IME 提交后短暂屏蔽 WM_CHAR。
     commit_until: Option<Instant>,
     /// 上一条按键是否被 TSF 吃掉：随后的 WM_CHAR 要屏蔽。
@@ -118,6 +120,7 @@ impl TextEditor {
             last_click: None,
             numeric,
             preedit: None,
+            vertical_goal: None,
             commit_until: None,
             ime_key_eaten: false,
             tsf,
@@ -335,6 +338,10 @@ impl TextEditor {
         }
         let ctrl = key_down(VK_CONTROL);
         let shift = key_down(VK_SHIFT);
+        let vertical = matches!(vk, 0x21 | 0x22 | 0x26 | 0x28);
+        if !vertical {
+            self.vertical_goal = None;
+        }
         let mut changed = false;
         let mut handled = false;
         {
@@ -342,11 +349,19 @@ impl TextEditor {
             match vk {
                 v if v == VK_BACK.0 as u32 => {
                     handled = true;
-                    changed = editor.backspace();
+                    changed = if ctrl {
+                        editor.delete_word_left()
+                    } else {
+                        editor.backspace()
+                    };
                 }
                 v if v == VK_DELETE.0 as u32 => {
                     handled = true;
-                    changed = editor.delete();
+                    changed = if ctrl {
+                        editor.delete_word_right()
+                    } else {
+                        editor.delete()
+                    };
                 }
                 v if v == VK_LEFT.0 as u32 => {
                     handled = true;
@@ -358,14 +373,46 @@ impl TextEditor {
                 }
                 v if v == VK_HOME.0 as u32 => {
                     handled = true;
-                    editor.move_home(shift);
+                    if ctrl {
+                        editor.move_to(0, shift);
+                    } else if let Some(layout) = self.geometry.layout.borrow().as_ref() {
+                        let cursor = layout.line_home_cursor(&editor, shift);
+                        editor.set_cursor(cursor);
+                    } else {
+                        editor.move_to(0, shift);
+                    }
                 }
                 v if v == VK_END.0 as u32 => {
                     handled = true;
-                    editor.move_end(shift);
+                    if ctrl {
+                        let len = editor.text().len();
+                        editor.move_to(len, shift);
+                    } else if let Some(layout) = self.geometry.layout.borrow().as_ref() {
+                        let cursor = layout.line_end_cursor(&editor, shift);
+                        editor.set_cursor(cursor);
+                    } else {
+                        let len = editor.text().len();
+                        editor.move_to(len, shift);
+                    }
                 }
-                v if v == VK_UP.0 as u32 || v == VK_DOWN.0 as u32 => {
+                v if matches!(v, 0x21 | 0x22 | 0x26 | 0x28) => {
                     handled = true;
+                    if let Some(layout) = self.geometry.layout.borrow().as_ref() {
+                        let goal = self.vertical_goal.unwrap_or(layout.caret.x);
+                        let line = layout.caret_line();
+                        let page = (self.geometry.content.get().height / layout.line_step())
+                            .floor()
+                            .max(1.0) as usize;
+                        let target = match v {
+                            0x26 => line.saturating_sub(1),
+                            0x28 => (line + 1).min(layout.lines.len().saturating_sub(1)),
+                            0x21 => line.saturating_sub(page),
+                            _ => (line + page).min(layout.lines.len().saturating_sub(1)),
+                        };
+                        let cursor = layout.vertical_cursor(&editor, target, goal, shift);
+                        editor.set_cursor(cursor);
+                        self.vertical_goal = Some(goal);
+                    }
                 }
                 v if v == VK_RETURN.0 as u32 && self.multiline => {
                     handled = true;
@@ -551,6 +598,7 @@ impl TextEditor {
     fn after_edit(&mut self) {
         self.caret_epoch = Instant::now();
         self.caret_visible = true;
+        self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         self.sync_tsf();
         self.rebuild();

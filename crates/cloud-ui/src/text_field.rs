@@ -40,6 +40,8 @@ pub struct TextEditField {
     preedit: Option<Range<usize>>,
     /// IME 提交后短暂屏蔽 `AppEvent::Text`。
     commit_until: Option<Instant>,
+    /// 上 / 下移动时保留的列位置。
+    vertical_goal: Option<f32>,
     /// 上一次对外报告过的文本，用于 `take_changed` 去重。
     last_text: String,
     changed: Option<String>,
@@ -64,6 +66,7 @@ impl TextEditField {
             commit_until: None,
             last_text: text,
             changed: None,
+            vertical_goal: None,
         }
     }
 
@@ -114,6 +117,7 @@ impl TextEditField {
         }
         self.focused = true;
         self.caret_epoch = Instant::now();
+        self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         if select_all {
             self.editor.borrow_mut().select_all();
@@ -324,14 +328,28 @@ impl TextEditField {
     fn on_key(&mut self, ctx: &Context, vk: u32) -> bool {
         let shift = ctx.shift_down();
         let ctrl = ctx.ctrl_down();
+        let vertical = matches!(vk, 0x21 | 0x22 | 0x26 | 0x28);
+        if !vertical {
+            self.vertical_goal = None;
+        }
         let mut changed = false;
         let handled = match vk {
             0x08 => {
-                changed = self.editor.borrow_mut().backspace();
+                let mut editor = self.editor.borrow_mut();
+                changed = if ctrl {
+                    editor.delete_word_left()
+                } else {
+                    editor.backspace()
+                };
                 true
             }
             0x2E => {
-                changed = self.editor.borrow_mut().delete();
+                let mut editor = self.editor.borrow_mut();
+                changed = if ctrl {
+                    editor.delete_word_right()
+                } else {
+                    editor.delete()
+                };
                 true
             }
             0x25 => {
@@ -343,11 +361,49 @@ impl TextEditField {
                 true
             }
             0x24 => {
-                self.editor.borrow_mut().move_home(shift);
+                let mut editor = self.editor.borrow_mut();
+                if ctrl {
+                    editor.move_to(0, shift);
+                } else if let Some(layout) = self.geometry.layout.borrow().as_ref() {
+                    let cursor = layout.line_home_cursor(&editor, shift);
+                    editor.set_cursor(cursor);
+                } else {
+                    editor.move_to(0, shift);
+                }
                 true
             }
             0x23 => {
-                self.editor.borrow_mut().move_end(shift);
+                let mut editor = self.editor.borrow_mut();
+                if ctrl {
+                    let len = editor.text().len();
+                    editor.move_to(len, shift);
+                } else if let Some(layout) = self.geometry.layout.borrow().as_ref() {
+                    let cursor = layout.line_end_cursor(&editor, shift);
+                    editor.set_cursor(cursor);
+                } else {
+                    let len = editor.text().len();
+                    editor.move_to(len, shift);
+                }
+                true
+            }
+            0x26 | 0x28 | 0x21 | 0x22 => {
+                let mut editor = self.editor.borrow_mut();
+                if let Some(layout) = self.geometry.layout.borrow().as_ref() {
+                    let goal = self.vertical_goal.unwrap_or(layout.caret.x);
+                    let line = layout.caret_line();
+                    let page = (self.geometry.content.get().height / layout.line_step())
+                        .floor()
+                        .max(1.0) as usize;
+                    let target = match vk {
+                        0x26 => line.saturating_sub(1),
+                        0x28 => (line + 1).min(layout.lines.len().saturating_sub(1)),
+                        0x21 => line.saturating_sub(page),
+                        _ => (line + page).min(layout.lines.len().saturating_sub(1)),
+                    };
+                    let cursor = layout.vertical_cursor(&editor, target, goal, shift);
+                    editor.set_cursor(cursor);
+                    self.vertical_goal = Some(goal);
+                }
                 true
             }
             0x0D if self.multiline => {
@@ -425,6 +481,7 @@ impl TextEditField {
         if self.style.numeric_mode {
             ctx.request_redraw();
         }
+        self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         self.sync_changed();
     }
@@ -446,6 +503,7 @@ impl TextEditField {
             .borrow_mut()
             .set_cursor(Cursor::span(anchor, caret.caret));
         self.caret_epoch = Instant::now();
+        self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         self.sync_changed();
     }
@@ -497,6 +555,7 @@ impl TextEditField {
 
     fn after_edit(&mut self) {
         self.caret_epoch = Instant::now();
+        self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         self.sync_changed();
     }

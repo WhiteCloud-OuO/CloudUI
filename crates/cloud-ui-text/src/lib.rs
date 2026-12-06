@@ -307,9 +307,40 @@ impl Editor {
         self.delete_selection()
     }
 
+    /// Ctrl+Backspace：删除选区或前一个词。
+    pub fn delete_word_left(&mut self) -> bool {
+        self.preedit = None;
+        if !self.cursor.has_selection() {
+            self.cursor.anchor = prev_word(&self.text, self.cursor.caret);
+        }
+        self.delete_selection()
+    }
+
+    /// Ctrl+Delete：删除选区或后一个词（连同词后的空格 / 制表符）。
+    pub fn delete_word_right(&mut self) -> bool {
+        self.preedit = None;
+        if !self.cursor.has_selection() {
+            let mut end = next_word(&self.text, self.cursor.caret);
+            while let Some(ch) = self.text[end..].chars().next() {
+                if ch == ' ' || ch == '\t' {
+                    end += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            self.cursor.anchor = end;
+        }
+        self.delete_selection()
+    }
+
     /// 全选。
     pub fn select_all(&mut self) {
         self.cursor = Cursor::all(&self.text);
+    }
+
+    /// 把光标移到字节位置；`extend` 保留 / 扩展选区。
+    pub fn move_to(&mut self, pos: usize, extend: bool) {
+        self.cursor.move_to(pos, extend);
     }
 
     /// 左右移动；`word` 按词，`extend` 保留选区。
