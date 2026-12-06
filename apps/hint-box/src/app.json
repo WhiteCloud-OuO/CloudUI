@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "window": {
+    "title": "hint 控件原型",
+    "size": [420, 340],
+    "minimum_width": 320,
+    "minimum_height": 260,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
+  },
+  "page": {
+    "scroll": false,
+    "layout": { "direction": "column", "gap": 12, "padding": 20 },
+    "children": [
+      { "type": "label", "text": "hint 原型", "style": "title" },
+      {
+        "type": "text_block",
+        "text": "16 × 16 圆形提示图标：圆形区域 + 圆形边框 + 字母 i 的点（圆形）与竖线（直线）。",
+        "auto_wrap": true
+      },
+      { "type": "spacer", "height": 8 },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12, "align": "center" },
+        "children": [
+          { "type": "custom", "name": "hint", "width": 16, "height": 16 },
+          { "type": "label", "text": "16 × 16（设计尺寸）", "style": "muted" }
+        ]
+      },
+      { "type": "spacer", "height": 8 },
+      { "type": "label", "text": "4× 放大预览", "style": "muted" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 16, "align": "center" },
+        "children": [
+          { "type": "custom", "name": "hint-zoom", "width": 64, "height": 64 },
+          { "type": "label", "text": "同一套绘制逻辑随尺寸等比缩放", "style": "muted" }
+        ]
+      }
+    ]
+  }
+}

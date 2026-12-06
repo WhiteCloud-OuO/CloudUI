@@ -13,6 +13,7 @@ members = [
     "apps/activepanel",
     "apps/text_edit-text_box",
     "apps/settings-demo",
+    "apps/hint-box",
 ]
 
 [workspace.package]
