@@ -888,7 +888,7 @@ impl Application for ComboList {
             style,
             state,
         );
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
 

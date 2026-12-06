@@ -43,6 +43,7 @@ pub(super) fn title(
         text: text.to_owned(),
         size,
         slot: font,
+        family: None,
         color: style.title_color,
         italic: false,
     }
@@ -133,6 +134,7 @@ pub(super) fn push_button(
         text: label.to_owned(),
         size: style.size,
         slot: font,
+        family: None,
         color: style.color,
         italic: false,
     });

@@ -760,6 +760,8 @@ pub enum Element {
         text: String,
         size: f32,
         slot: FontSlot,
+        /// 覆盖 `slot` 解析出的字族；`None` = 用槽位默认字族。
+        family: Option<String>,
         color: Color,
         italic: bool,
     },
@@ -1267,6 +1269,7 @@ impl std::fmt::Debug for Element {
                 slot,
                 color,
                 italic,
+                ..
             } => f
                 .debug_struct("Text")
                 .field("x", x)

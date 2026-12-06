@@ -33,6 +33,9 @@ pub struct TextStyle {
 
     /// 覆盖率 gamma，见 `Theme::text_gamma`。
     pub gamma: f32,
+
+    /// 是否启用标准 / 上下文连字（`liga` / `clig` / `calt`）。
+    pub ligatures: bool,
 }
 
 impl TextStyle {
@@ -49,7 +52,14 @@ impl TextStyle {
             italic: false,
             weight: 400,
             gamma,
+            ligatures: true,
         }
+    }
+
+    /// 是否启用连字。
+    pub(crate) fn with_ligatures(mut self, ligatures: bool) -> Self {
+        self.ligatures = ligatures;
+        self
     }
 
     /// 指定字族。

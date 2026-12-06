@@ -675,18 +675,24 @@ impl Renderer {
     }
 
     /// 整形一段文字（可多行），返回每行的字形簇；`max_width` / `wrap` 与编辑器布局一致。
+    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn shape_text(
         &self,
         text: &str,
         font: &FontSpec,
         family: Option<&String>,
+        ligatures: bool,
         max_width: Option<f32>,
         wrap: bool,
+        line_gap: f32,
     ) -> ShapedText {
-        let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0).with_family(family);
+        let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0)
+            .with_family(family)
+            .with_ligatures(ligatures);
         self.text
             .borrow_mut()
-            .shape_lines(text, &style, max_width, wrap)
+            .shape_lines(text, &style, max_width, wrap, line_gap)
     }
 
     /// 每个字形用到的字族名，验证回退链用。
@@ -1144,12 +1150,15 @@ fn draw_element(
             text,
             size,
             slot,
+            family,
             color,
             italic,
         } => {
             let font = FontSpec::with_size(*size).scaled(scale);
             let mut style = TextStyle::new(font, *size, *color, m.theme.text_gamma);
-            style.family = document::family_for(m.theme, *slot).cloned();
+            style.family = family
+                .clone()
+                .or_else(|| document::family_for(m.theme, *slot).cloned());
             style.italic = *italic;
             let width = render.text(text, &style, x_at(*x), y_at(*y)) / scale;
             Some(HitShape::Rect(HitRect::new(
@@ -2581,6 +2590,7 @@ mod tests {
                     text: "云朵输入法".to_owned(),
                     size: 12.0,
                     slot: FontSlot::Candidate,
+                    family: None,
                     color: Color::rgb(0, 0, 0),
                     italic: false,
                 },

@@ -281,6 +281,8 @@ impl Theme {
             caret_color: Some(self.text),
             size: 14.0,
             font: FontSlot::Candidate,
+            family: None,
+            ligatures: true,
             read_only: false,
             placeholder: String::new(),
             max_length: None,

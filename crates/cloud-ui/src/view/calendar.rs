@@ -831,7 +831,7 @@ impl Application for CalendarPopup {
         view.self_drawing_panel(self.name.clone(), style, move |panel| {
             draw_calendar(panel, &face);
         });
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
 

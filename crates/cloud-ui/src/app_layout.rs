@@ -578,6 +578,8 @@ enum Node {
         read_only: bool,
         integer_range: Option<(u32, u32)>,
         placeholder: String,
+        family: Option<String>,
+        ligatures: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
@@ -592,6 +594,8 @@ enum Node {
         auto_wrap: Option<BoolSpec>,
         read_only: bool,
         placeholder: String,
+        family: Option<String>,
+        ligatures: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
@@ -3077,6 +3081,8 @@ fn build_node(
             read_only,
             integer_range,
             placeholder,
+            family,
+            ligatures,
             max_length,
             keep_selection_on_blur,
             selection_background,
@@ -3091,6 +3097,8 @@ fn build_node(
             style.read_only = *read_only;
             style.integer_range = *integer_range;
             style.placeholder = placeholder.clone();
+            style.family = family.clone();
+            style.ligatures = *ligatures;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
@@ -3120,6 +3128,8 @@ fn build_node(
             auto_wrap,
             read_only,
             placeholder,
+            family,
+            ligatures,
             max_length,
             keep_selection_on_blur,
             selection_background,
@@ -3133,6 +3143,8 @@ fn build_node(
             }
             style.read_only = *read_only;
             style.placeholder = placeholder.clone();
+            style.family = family.clone();
+            style.ligatures = *ligatures;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
@@ -4080,6 +4092,8 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "read_only",
             "integer_range",
             "placeholder",
+            "font_family",
+            "ligatures",
             "max_length",
             "keep_selection_on_blur",
             "selection_background",
@@ -4095,6 +4109,8 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "auto_wrap",
             "read_only",
             "placeholder",
+            "font_family",
+            "ligatures",
             "max_length",
             "keep_selection_on_blur",
             "selection_background",
@@ -4217,6 +4233,8 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned(),
+                family: font_family_attr(object)?,
+                ligatures: bool_attr_or(object, "ligatures", true)?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
@@ -4252,6 +4270,8 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned(),
+                family: font_family_attr(object)?,
+                ligatures: bool_attr_or(object, "ligatures", true)?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
@@ -4975,12 +4995,32 @@ fn number(value: &Value, field: &str) -> Result<f32, LayoutError> {
 
 /// 可选布尔属性；缺省 `false`。
 fn bool_attr(object: &serde_json::Map<String, Value>, key: &str) -> Result<bool, LayoutError> {
+    bool_attr_or(object, key, false)
+}
+
+fn bool_attr_or(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    default: bool,
+) -> Result<bool, LayoutError> {
     match object.get(key) {
         Some(value) => value
             .as_bool()
             .ok_or_else(|| LayoutError::new(format!("{key} 必须是 true / false"))),
-        None => Ok(false),
+        None => Ok(default),
     }
+}
+
+fn font_family_attr(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Option<String>, LayoutError> {
+    let Some(value) = object.get("font_family") else {
+        return Ok(None);
+    };
+    let family = value
+        .as_str()
+        .ok_or_else(|| LayoutError::new("font_family 必须是字符串"))?;
+    Ok((!family.trim().is_empty()).then(|| family.to_owned()))
 }
 
 /// 可选颜色属性：`#AARRGGBB` 或 `#RRGGBB`。
@@ -6459,6 +6499,24 @@ mod tests {
             AppLayout::parse(old).is_err(),
             "numeric_mode 已并入 text_type"
         );
+    }
+
+    #[test]
+    fn text_edit_json_supports_font_family_and_ligatures() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "",
+                      "font_family": "Cascadia Code", "ligatures": false }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let state = &layout.state.text_edits["input"];
+        assert_eq!(state.style.family.as_deref(), Some("Cascadia Code"));
+        assert!(!state.style.ligatures);
     }
 
     #[test]

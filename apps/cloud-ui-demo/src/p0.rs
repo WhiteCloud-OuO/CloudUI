@@ -160,7 +160,7 @@ impl Application for P0Demo {
         }
         self.layout
             .build(&mut view, &theme, &data, ctx.is_maximized());
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
 

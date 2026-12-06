@@ -122,6 +122,8 @@ run_native(options, App { layout, ... })?;
 |---|---|---|
 | `text_type` | `0` | 仅 `text_edit`：`0` 纯文本（接受任何文字，不接受 emoji）/ `1` 数值（数字、最左侧负号、最多一个小数点）/ `2` 密码（ASCII 字母数字与半角标点，显示为 `*`，禁止复制剪切粘贴）/ `3` 富文本（纯文本 + emoji）；数值与密码关闭输入法 |
 | `integer_range` | — | 仅 `text_edit`：`[min, max]`，只允许 0-9 整数并限制上限；优先于 `text_type` |
+| `font_family` | — | 编辑框字族名；缺省跟随 `FontSlot` / 主题 |
+| `ligatures` | `true` | 是否启用 `liga` / `clig` / `calt`；关闭后按逐 grapheme 整形，不产生连字 |
 | `read_only` | `false` | 只读：可聚焦、选择、复制、移动光标，不能修改正文 |
 | `placeholder` | 空 | 正文与组合串都为空时显示的提示文字 |
 | `max_length` | 不限 | 按 grapheme 计算的最大长度 |

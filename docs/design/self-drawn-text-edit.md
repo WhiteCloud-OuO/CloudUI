@@ -4,7 +4,7 @@
 `drop_down_button` / `combo_box` 的输入区，以及独立窗口用的 [`TextEditField`] 都已改为自绘；
 支持点击 / 拖动定位光标、双击选词 / 三击全选、拖选越界自动滚动、撤销 / 重做、右键编辑菜单、
 基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、placeholder / 密码 / 最大长度、
-只读与 0–9 整数范围、Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、
+只读与 0–9 整数范围、连字 / 字形簇布局、Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、
 `LayoutEvent::TextChanged` / `TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
 
 windowless RichEdit 宿主（旧 `text_edit` 模块）已删除；UI 线程只保留 TSF 线程管理器
@@ -275,6 +275,20 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 `placeholder` 在正文和组合串都为空时画一段浅色提示；`max_length` 按 grapheme 截断输入与粘贴。
 JSON `text_edit` 支持 `text_type`、`read_only`、`integer_range`、`placeholder`、`max_length`；
 `text_box` 支持 `read_only`、`placeholder`、`max_length`，文本类型固定为富文本（接受 emoji）。
+
+## 7.1 连字与字形簇
+
+字体可以把相邻字符整形为一个字形簇（`fi`、`->`、`ffi` 等）。编辑框布局不再按
+grapheme 累加宽度，而是使用渲染层返回的字形簇：
+
+- `cloud_ui_text::ShapedGlyph { start, end, x, width }`：一个簇对应的原始字节范围与行内位置；
+- `ShapedLine` / `ShapedText`：一行 / 一段文本的整形结果；
+- `TextLayout` 的 `stops` 在簇内按 grapheme 均分，光标可以落在簇内部；`clusters`
+  记录簇边界，选区绘制只在簇边界切分，避免把连字字形切成两半。
+
+`TextEditStyle.family` 可以覆盖槽位字族；`TextEditStyle.ligatures`（缺省 `true`）控制是否启用
+`liga` / `clig` / `calt`。关闭时显式禁用这些 feature，退回逐 grapheme 整形。
+JSON `text_edit` / `text_box` 对应 `font_family` 与 `ligatures` 属性。
 
 对话框里的多行输入可以拖动竖向 / 横向滚动条（滚轮仍可用），拖动后同样停止光标跟随。
 

@@ -9,9 +9,24 @@ use crate::painter::Painter;
 ///
 /// `measure` 用于普通控件；`shape` 给编辑框，返回字形簇（含连字 / 上下文替换）。
 pub trait TextShaper {
-    fn measure(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32);
+    fn measure(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+    ) -> (f32, f32);
 
-    fn shape(&mut self, text: &str, slot: FontSlot, size: f32, style: &LayoutStyle) -> ShapedText;
+    #[allow(clippy::too_many_arguments)]
+    fn shape(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        style: &LayoutStyle,
+    ) -> ShapedText;
 }
 
 /// 只有测量能力时的兼容实现：逐 grapheme 生成字形簇，不产生连字。
@@ -29,11 +44,25 @@ impl<F> TextShaper for MeasureShaper<F>
 where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
-    fn measure(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
+    fn measure(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        _family: Option<&str>,
+    ) -> (f32, f32) {
         (self.measure)(text, slot, size)
     }
 
-    fn shape(&mut self, text: &str, slot: FontSlot, size: f32, style: &LayoutStyle) -> ShapedText {
+    fn shape(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        _family: Option<&str>,
+        _ligatures: bool,
+        style: &LayoutStyle,
+    ) -> ShapedText {
         let mut measure = |text: &str| (self.measure)(text, slot, size).0;
         grapheme_shape(text, style, &mut measure)
     }
@@ -45,12 +74,26 @@ pub struct PainterShaper<'a> {
 }
 
 impl TextShaper for PainterShaper<'_> {
-    fn measure(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
-        self.painter.measure_text(text, slot, size)
+    fn measure(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+    ) -> (f32, f32) {
+        self.painter.measure_text_family(text, slot, size, family)
     }
 
-    fn shape(&mut self, text: &str, slot: FontSlot, size: f32, style: &LayoutStyle) -> ShapedText {
+    fn shape(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        style: &LayoutStyle,
+    ) -> ShapedText {
         self.painter
-            .shape_text(text, slot, size, Some(style.width), style.wrap)
+            .shape_text(text, slot, size, family, ligatures, style)
     }
 }

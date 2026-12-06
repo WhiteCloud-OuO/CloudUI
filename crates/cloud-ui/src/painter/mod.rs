@@ -253,24 +253,45 @@ impl Painter {
 
     /// 量一段文字（点）：给独立应用 / view 布局用。
     pub fn measure_text(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
-        let (family, _) = self.text_font(slot);
+        self.measure_text_family(text, slot, size, None)
+    }
+
+    /// 带字族覆盖的测量；`family = None` 时用槽位默认字族。
+    pub fn measure_text_family(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+    ) -> (f32, f32) {
+        let (slot_family, _) = self.text_font(slot);
+        let family = family.map(str::to_owned).or(slot_family);
         let font = FontSpec::with_size(size);
         self.renderer.measure_font(text, &font, family.as_ref())
     }
 
-    /// 整形一段文字（可多行），返回每行的字形簇；`max_width` / `wrap` 与布局一致。
+    /// 整形一段文字（可多行），返回每行的字形簇；宽 / 换行 / 行距与 `layout` 一致。
     pub fn shape_text(
         &mut self,
         text: &str,
         slot: FontSlot,
         size: f32,
-        max_width: Option<f32>,
-        wrap: bool,
+        family: Option<&str>,
+        ligatures: bool,
+        layout: &cloud_ui_text::LayoutStyle,
     ) -> cloud_ui_text::ShapedText {
-        let (family, _) = self.text_font(slot);
-        let font = FontSpec::with_size(size);
-        self.renderer
-            .shape_text(text, &font, family.as_ref(), max_width, wrap)
+        let (slot_family, _) = self.text_font(slot);
+        let family = family.map(str::to_owned).or(slot_family);
+        let font = FontSpec::new(size, layout.line_height);
+        self.renderer.shape_text(
+            text,
+            &font,
+            family.as_ref(),
+            ligatures,
+            Some(layout.width),
+            layout.wrap,
+            layout.line_gap,
+        )
     }
 
     /// 按字族名加载系统字体（例如字体预览）；已加载或不可用时返回 `false`。

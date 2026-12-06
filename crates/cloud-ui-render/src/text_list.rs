@@ -378,6 +378,7 @@ fn row_elements(style: &TextListStyle, text: &str, color: Color) -> Vec<Element>
         text: text.to_owned(),
         size: style.size,
         slot: style.font,
+        family: None,
         color,
         italic: false,
     }]

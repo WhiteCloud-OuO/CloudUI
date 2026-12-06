@@ -686,7 +686,7 @@ impl Application for ColorPopup {
             },
         );
 
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
 

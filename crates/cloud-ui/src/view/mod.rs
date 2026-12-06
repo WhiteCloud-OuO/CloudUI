@@ -1909,7 +1909,7 @@ impl View {
                 draw,
                 self.pointer,
                 self.scale,
-                &mut |text, slot, size| shaper.measure(text, slot, size),
+                &mut |text, slot, size| shaper.measure(text, slot, size, None),
             ),
             Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
             Some(Widget::TextBlock { text, style }) => {
@@ -1924,7 +1924,7 @@ impl View {
                 name,
                 text,
                 style,
-                &mut |text, slot, size| shaper.measure(text, slot, size),
+                &mut |text, slot, size| shaper.measure(text, slot, size, None),
             ),
             Some(Widget::RadioButton {
                 name,
@@ -2028,7 +2028,7 @@ impl View {
                     },
                     pointer,
                     state.clone(),
-                    &mut |text, slot, size| shaper.measure(text, slot, size),
+                    &mut |text, slot, size| shaper.measure(text, slot, size, None),
                 );
                 if let Some(Element::ListBox(list)) = target.elements.last() {
                     push_scroll_targets(
@@ -2062,7 +2062,7 @@ impl View {
                     drawn,
                     clip,
                     self.pointer,
-                    &mut |text, slot, size| shaper.measure(text, slot, size),
+                    &mut |text, slot, size| shaper.measure(text, slot, size, None),
                 );
                 if let Some(Element::ListBox(list)) = target.elements.last() {
                     let area = (
@@ -2277,7 +2277,7 @@ impl Measure for MeasureAdapter<'_> {
         };
         match widget {
             Widget::Label { text, style } => {
-                let (width, height) = self.shaper.measure(text, style.slot, style.size);
+                let (width, height) = self.shaper.measure(text, style.slot, style.size, None);
                 Size::new(
                     width.min(constraints.max_width),
                     height.min(constraints.max_height),
@@ -2285,7 +2285,7 @@ impl Measure for MeasureAdapter<'_> {
             }
             Widget::TextBlock { text, style } => {
                 if !style.auto_text_wrapping && style.max_lines == 0 {
-                    let (width, height) = self.shaper.measure(text, style.slot, style.size);
+                    let (width, height) = self.shaper.measure(text, style.slot, style.size, None);
                     return Size::new(
                         width.min(constraints.max_width),
                         height.min(constraints.max_height),
@@ -2301,9 +2301,9 @@ impl Measure for MeasureAdapter<'_> {
                 } else {
                     f32::INFINITY
                 };
-                let (_, line_height) = self.shaper.measure("国", style.slot, style.size);
+                let (_, line_height) = self.shaper.measure("国", style.slot, style.size, None);
                 let mut measure_line =
-                    |line: &str| self.shaper.measure(line, style.slot, style.size).0;
+                    |line: &str| self.shaper.measure(line, style.slot, style.size, None).0;
                 let lines = cloud_ui_render::wrap_text_limited(
                     text,
                     wrap_width,
@@ -2318,7 +2318,7 @@ impl Measure for MeasureAdapter<'_> {
                     wrap_width
                 } else {
                     let mut measure_line =
-                        |line: &str| self.shaper.measure(line, style.slot, style.size).0;
+                        |line: &str| self.shaper.measure(line, style.slot, style.size, None).0;
                     lines
                         .iter()
                         .map(|line| measure_line(line))
@@ -2330,7 +2330,7 @@ impl Measure for MeasureAdapter<'_> {
                 )
             }
             Widget::Button { text, style, .. } => {
-                let (width, height) = self.shaper.measure(text, style.slot, style.size);
+                let (width, height) = self.shaper.measure(text, style.slot, style.size, None);
                 Size::new(
                     (width + style.padding_x * 2.0).min(constraints.max_width),
                     style.height.min(constraints.max_height).max(height),
@@ -2375,7 +2375,7 @@ impl Measure for MeasureAdapter<'_> {
                 *sort,
                 style,
                 constraints,
-                &mut |text, slot, size| self.shaper.measure(text, slot, size),
+                &mut |text, slot, size| self.shaper.measure(text, slot, size, None),
             ),
             Widget::SelfDrawnTextEdit {
                 style, multiline, ..
@@ -2503,6 +2503,7 @@ fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelS
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
+        family: None,
         color: style.color,
         italic: false,
     });
@@ -2553,6 +2554,7 @@ fn add_button<F>(
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
+        family: None,
         color: style.color,
         italic: false,
     });
@@ -3022,6 +3024,8 @@ fn add_drop_down_button(
         caret_color: None,
         size: style.size,
         font: FontSlot::Candidate,
+        family: None,
+        ligatures: true,
         read_only: false,
         placeholder: String::new(),
         max_length: None,
@@ -3061,13 +3065,14 @@ fn add_drop_down_button(
         ));
     } else {
         let label = ellipsize(&style.text, text_width, style.size, shaper);
-        let (_, text_height) = shaper.measure(&label, FontSlot::Candidate, style.size);
+        let (_, text_height) = shaper.measure(&label, FontSlot::Candidate, style.size, None);
         elements.push(Element::Text {
             x: text_left,
             y: y + (edit_height - text_height).max(0.0) * 0.5,
             text: label,
             size: style.size,
             slot: FontSlot::Candidate,
+            family: None,
             color: style.text_color,
             italic: false,
         });
@@ -3121,8 +3126,9 @@ fn add_drop_down_button(
 
 /// 按可用宽度截断文本，末尾补省略号。
 fn ellipsize(text: &str, max_width: f32, size: f32, shaper: &mut dyn TextShaper) -> String {
-    let width =
-        |text: &str, shaper: &mut dyn TextShaper| shaper.measure(text, FontSlot::Candidate, size).0;
+    let width = |text: &str, shaper: &mut dyn TextShaper| {
+        shaper.measure(text, FontSlot::Candidate, size, None).0
+    };
     if width(text, shaper) <= max_width {
         return text.to_owned();
     }

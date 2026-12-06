@@ -398,25 +398,39 @@ impl Context {
 
     /// 量一段文字（点）：`View::build` 的布局用。
     pub fn measure_text(&self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
+        self.measure_text_family(text, slot, size, None)
+    }
+
+    /// 带字族覆盖的测量；`family = None` 时用槽位默认字族。
+    pub fn measure_text_family(
+        &self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+    ) -> (f32, f32) {
         self.painter
             .borrow_mut()
             .as_mut()
-            .map(|painter| painter.measure_text(text, slot, size))
+            .map(|painter| painter.measure_text_family(text, slot, size, family))
             .unwrap_or((0.0, 0.0))
     }
 
     /// 整形一段文字（供编辑框使用）；没有渲染器时返回空结果。
+    #[allow(clippy::too_many_arguments)]
     pub fn shape_text(
         &self,
         text: &str,
         slot: FontSlot,
         size: f32,
+        family: Option<&str>,
+        ligatures: bool,
         style: &cloud_ui_text::LayoutStyle,
     ) -> cloud_ui_text::ShapedText {
         self.painter
             .borrow_mut()
             .as_mut()
-            .map(|painter| painter.shape_text(text, slot, size, Some(style.width), style.wrap))
+            .map(|painter| painter.shape_text(text, slot, size, family, ligatures, style))
             .unwrap_or_default()
     }
 
@@ -2668,17 +2682,26 @@ fn blit(hdc: HDC, pixmap: &Pixmap, width: i32, height: i32) {
 }
 
 impl crate::view::TextShaper for &Context {
-    fn measure(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
-        (*self).measure_text(text, slot, size)
+    fn measure(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+    ) -> (f32, f32) {
+        (*self).measure_text_family(text, slot, size, family)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn shape(
         &mut self,
         text: &str,
         slot: FontSlot,
         size: f32,
+        family: Option<&str>,
+        ligatures: bool,
         style: &cloud_ui_text::LayoutStyle,
     ) -> cloud_ui_text::ShapedText {
-        (*self).shape_text(text, slot, size, style)
+        (*self).shape_text(text, slot, size, family, ligatures, style)
     }
 }

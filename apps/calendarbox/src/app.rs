@@ -125,7 +125,7 @@ impl Application for App {
             self.ready = true;
             ctx.request_redraw();
         }
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
 

@@ -227,6 +227,7 @@ impl<'a> SelfDrawingPanelContext<'a> {
             text: text.into(),
             size: style.size,
             slot: style.slot,
+            family: None,
             color: style.color,
             italic: false,
         });

@@ -7,7 +7,10 @@ use std::collections::HashMap;
 
 use cloud_ui_text::{ShapedGlyph, ShapedLine, ShapedText};
 use cosmic_text::fontdb::{Family, ID, Query, Stretch, Style, Weight};
-use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Wrap};
+use cosmic_text::{
+    Attrs, Buffer, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, SwashCache,
+    SwashContent, Wrap,
+};
 
 use crate::canvas::Canvas;
 use crate::fonts::{FontLibrary, Trak, UI_FAMILY};
@@ -253,7 +256,9 @@ impl TextPainter {
         } else {
             attrs
         };
-        let attrs = attrs.color(style.color.to_cosmic());
+        let attrs = attrs
+            .color(style.color.to_cosmic())
+            .font_features(font_features(style.ligatures));
         self.buffer
             .set_metrics(Metrics::new(style.size, style.line_height));
         self.buffer.set_wrap(Wrap::None);
@@ -271,6 +276,7 @@ impl TextPainter {
         style: &TextStyle,
         max_width: Option<f32>,
         wrap: bool,
+        line_gap: f32,
     ) -> ShapedText {
         let attrs = match &style.family {
             Some(family) => Attrs::new().family(Family::Name(family)),
@@ -278,7 +284,8 @@ impl TextPainter {
         };
         let attrs = attrs
             .weight(Weight(style.weight))
-            .color(style.color.to_cosmic());
+            .color(style.color.to_cosmic())
+            .font_features(font_features(style.ligatures));
         let attrs = if style.italic {
             attrs.style(Style::Italic)
         } else {
@@ -295,7 +302,7 @@ impl TextPainter {
         // cosmic-text 的字形偏移是「原始逻辑行内」的偏移，这里换算到整段文本。
         let line_starts = line_starts(text);
         let mut lines = Vec::new();
-        for run in self.buffer.layout_runs() {
+        for (visual, run) in self.buffer.layout_runs().enumerate() {
             let base = line_starts.get(run.line_i).copied().unwrap_or(0);
             let mut glyphs = Vec::with_capacity(run.glyphs.len());
             let mut tracked = 0.0;
@@ -319,13 +326,34 @@ impl TextPainter {
             lines.push(ShapedLine {
                 start,
                 end,
-                y: run.line_top,
+                y: run.line_top + line_gap * visual as f32,
                 width,
                 glyphs,
             });
         }
         ShapedText { lines }
     }
+}
+
+/// 按编辑框开关启用 / 关闭连字类 OpenType feature。
+fn font_features(ligatures: bool) -> FontFeatures {
+    let mut features = FontFeatures::new();
+    let tags = [
+        FeatureTag::STANDARD_LIGATURES,
+        FeatureTag::CONTEXTUAL_LIGATURES,
+        FeatureTag::CONTEXTUAL_ALTERNATES,
+    ];
+    if ligatures {
+        for tag in tags {
+            features.enable(tag);
+        }
+    } else {
+        for tag in tags {
+            features.disable(tag);
+        }
+        features.disable(FeatureTag::DISCRETIONARY_LIGATURES);
+    }
+    features
 }
 
 /// 每段逻辑行在整段文本里的字节起点（按 `\n` 分行）。
@@ -348,6 +376,7 @@ struct WidthKey {
     line_height: u32,
     italic: bool,
     weight: u16,
+    ligatures: bool,
 }
 
 impl WidthKey {
@@ -359,6 +388,7 @@ impl WidthKey {
             line_height: style.line_height.to_bits(),
             italic: style.italic,
             weight: style.weight,
+            ligatures: style.ligatures,
         }
     }
 }
@@ -407,11 +437,27 @@ mod shaped_tests {
         };
         let mut painter = TextPainter::new(library);
         let style = TextStyle::new(FontSpec::with_size(20.0), 20.0, Color::rgb(0, 0, 0), 1.0);
-        let shaped = painter.shape_lines("ab\ncd", &style, None, false);
+        let shaped = painter.shape_lines("ab\ncd", &style, None, false, 0.0);
         assert_eq!(shaped.lines.len(), 2);
         assert_eq!(shaped.lines[0].start, 0);
         assert_eq!(shaped.lines[0].end, 2);
         assert_eq!(shaped.lines[1].start, 3);
         assert_eq!(shaped.lines[1].end, 5);
     }
+}
+
+#[test]
+fn ligature_features_toggle() {
+    let on = font_features(true);
+    let off = font_features(false);
+    assert!(
+        on.features
+            .iter()
+            .any(|f| f.tag == FeatureTag::STANDARD_LIGATURES && f.value == 1)
+    );
+    assert!(
+        off.features
+            .iter()
+            .any(|f| f.tag == FeatureTag::STANDARD_LIGATURES && f.value == 0)
+    );
 }

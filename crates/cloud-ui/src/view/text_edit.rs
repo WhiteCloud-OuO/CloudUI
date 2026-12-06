@@ -141,6 +141,10 @@ pub struct TextEditStyle {
 
     pub size: f32,
     pub font: FontSlot,
+    /// 覆盖 `font` 槽位解析出的字族；`None` = 跟随主题 / 槽位。
+    pub family: Option<String>,
+    /// 是否启用标准 / 上下文连字（`liga` / `clig` / `calt`）；缺省开启。
+    pub ligatures: bool,
     pub read_only: bool,
 
     /// 空文本时显示的提示文字；空串 = 不显示。
@@ -184,6 +188,8 @@ impl Default for TextEditStyle {
             caret_color: None,
             size: 14.0,
             font: FontSlot::Candidate,
+            family: None,
+            ligatures: true,
             read_only: false,
             placeholder: String::new(),
             max_length: None,
@@ -209,7 +215,7 @@ impl TextEditStyle {
 
 /// 单行编辑框的正文行高（点）：取实际字体的行高。
 fn single_line_height(style: &TextEditStyle, shaper: &mut dyn TextShaper) -> f32 {
-    let (_, font_height) = shaper.measure("国", style.font, style.size);
+    let (_, font_height) = shaper.measure("国", style.font, style.size, style.family.as_deref());
     font_height.max(style.size.max(1.0))
 }
 
@@ -403,7 +409,16 @@ fn add_self_drawn_impl(
             line_height,
             line_gap,
         },
-        |text, layout_style| shaper.shape(text, style.font, style.size, layout_style),
+        |text, layout_style| {
+            shaper.shape(
+                text,
+                style.font,
+                style.size,
+                style.family.as_deref(),
+                style.ligatures,
+                layout_style,
+            )
+        },
     );
     // 横向溢出（关闭自动换行时）先给底部滚动条让出一条；再判断竖向溢出。
     let mut scrollable_h = false;
@@ -424,7 +439,16 @@ fn add_self_drawn_impl(
                 line_height,
                 line_gap,
             },
-            |text, layout_style| shaper.shape(text, style.font, style.size, layout_style),
+            |text, layout_style| {
+                shaper.shape(
+                    text,
+                    style.font,
+                    style.size,
+                    style.family.as_deref(),
+                    style.ligatures,
+                    layout_style,
+                )
+            },
         );
     }
     let viewport_height = content.height;
@@ -493,6 +517,7 @@ fn add_self_drawn_impl(
             text: style.placeholder.clone(),
             size: style.size,
             slot: style.font,
+            family: style.family.clone(),
             color: Color::rgba(text_color.r, text_color.g, text_color.b, 128),
             italic: false,
         });
@@ -550,6 +575,7 @@ fn add_self_drawn_impl(
                 text: display[from..to].to_owned(),
                 size: style.size,
                 slot: style.font,
+                family: style.family.clone(),
                 color: if selected { selection_text } else { text_color },
                 italic: false,
             });
@@ -558,13 +584,21 @@ fn add_self_drawn_impl(
     let mut caret_x = layout.caret.x;
     if let Some(preedit) = editor.preedit() {
         let y = top_inner + layout.caret.y - scroll;
-        let width = shaper.measure(&preedit.text, style.font, style.size).0;
+        let width = shaper
+            .measure(
+                &preedit.text,
+                style.font,
+                style.size,
+                style.family.as_deref(),
+            )
+            .0;
         children.push(Element::Text {
             x: caret_x - scroll_x,
             y,
             text: preedit.text.clone(),
             size: style.size,
             slot: style.font,
+            family: style.family.clone(),
             color: text_color,
             italic: false,
         });
@@ -804,7 +838,7 @@ mod tests {
     struct LigatureShaper;
 
     impl TextShaper for LigatureShaper {
-        fn measure(&mut self, text: &str, _: FontSlot, size: f32) -> (f32, f32) {
+        fn measure(&mut self, text: &str, _: FontSlot, size: f32, _: Option<&str>) -> (f32, f32) {
             (text.chars().count() as f32 * size * 0.5, size * 1.25)
         }
 
@@ -813,6 +847,8 @@ mod tests {
             text: &str,
             _: FontSlot,
             _: f32,
+            _: Option<&str>,
+            _: bool,
             _: &LayoutStyle,
         ) -> cloud_ui_text::ShapedText {
             cloud_ui_text::ShapedText {

@@ -361,6 +361,7 @@ where
         text: item.title.clone(),
         size: style.size,
         slot: style.font,
+        family: None,
         color: text,
         italic: false,
     });
@@ -372,6 +373,7 @@ where
             text: detail.clone(),
             size: style.muted_size,
             slot: style.font,
+            family: None,
             color: muted,
             italic: false,
         });

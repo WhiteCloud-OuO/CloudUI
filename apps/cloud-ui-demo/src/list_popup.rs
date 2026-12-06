@@ -100,6 +100,6 @@ impl Application for ListPopup {
             style.show_border = false;
             ui.text_list("popup", &items, "", false, style, self.state.clone());
         });
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
