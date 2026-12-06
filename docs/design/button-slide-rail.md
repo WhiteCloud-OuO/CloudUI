@@ -1,21 +1,20 @@
 # 按钮滑轨 `button_slide_rail`
 
-用于一组互斥的文字选项，例如设置程序的左侧导航。外观是「胶囊轨道 + 选中滑块」，
-但交互是**单击切换**，不是拖动。
+用于一组互斥的文字选项，例如设置程序顶部的页面导航。外观是「胶囊轨道 + 选中滑块」，
+交互是**单击切换**，不是拖动。
 
-当前只在 Rust `View` 侧提供，还没有 `AppLayout` JSON 节点。
+只支持横向排列。
 
 ## 1. 结构
 
-从上到下 / 从后到前：
+从后到前：
 
 1. 外层圆角矩形边框：`border` + `border_width`；
 2. 内部圆角填充：`background`；
-3. 每个文本项目：`list[i]`，居中绘制；
-4. 选中项滑块：`thumb`，按项目矩形内缩 `thumb_inset` 绘制；
-5. 选中项文字再绘制一次：`selected_text_color`，保证滑块不透明时文字仍可读。
+3. 选中项圆角滑块：`thumb`，按项目矩形内缩 `thumb_inset`；
+4. 每个文本项目：`list[i]`，居中绘制。
 
-项目和滑块都使用圆角矩形；轨道圆角由 `radius` 控制，内部项目圆角随边框 / 内边距收缩。
+滑块先画、文字后画，保证选中文字始终可见。
 
 ## 2. 样式字段
 
@@ -25,10 +24,8 @@
 |---|---|
 | `list: Vec<String>` | 文本项目；顺序就是点击下标 |
 | `selected: usize` | 当前选中项；越界夹到最后一项 |
-| `vertical: bool` | `true` 纵向（左侧导航），`false` 横向 |
-| `width` | 纵向总宽；横向时由项目数自动计算 |
-| `height` | 横向总高；纵向时由项目数自动计算 |
-| `item_size` | 主轴方向每项尺寸：纵向是高度，横向是宽度 |
+| `width` | 控件总宽；JSON 里通常写 `"100%"` |
+| `height` | 控件总高 |
 | `padding` | 轨道内边距 |
 | `gap` | 项目间距 |
 | `radius` | 外框圆角 |
@@ -38,46 +35,47 @@
 | `text_size` | 文字字号 |
 | `text_color` / `selected_text_color` | 普通 / 选中文字色 |
 
-`ButtonSlideRailStyle::total_size()`：
+项目宽度 = `(控件宽度 - padding × 2 - gap × (n-1)) / n`。
 
-- 纵向：宽 = `width`，高 = `item_size × list.len() + gap × (n-1) + padding × 2`；
-- 横向：高 = `height`，宽按同一公式计算。
+`Theme::button_slide_rail()` 提供颜色 / 字号 / 圆角默认值。
 
-`Theme::button_slide_rail()` 提供颜色 / 字号 / 圆角默认值，页面只需要填 `list`、`selected`、
-`width` / `height` 和 `item_size`。
+## 3. JSON 节点
 
-## 3. 交互与事件
+```json
+{
+  "type": "button_slide_rail",
+  "name": "settings-nav",
+  "list": ["输入", "候选", "词库", "短语", "翻译", "主题", "脚本", "调试"],
+  "selected": 0,
+  "width": "100%",
+  "height": 44
+}
+```
+
+- `name` 必填；
+- `list` 必填，非空字符串数组；
+- `selected` 可选，缺省 0；
+- `width` / `height` 使用通用尺寸字段，通常宽度写 `"100%"`。
+
+## 4. 交互与事件
 
 - 每个项目登记一个区域：`{name}.button_slide_rail.{index}`；
 - 区域 handler：`button_slide_rail_index = "{name}\u{1f}{index}"`；
-- 窗口壳在鼠标按下时派发：
+- `AppLayout` 收到 `RegionClicked` 后更新选中状态并派发：
+
+```rust
+LayoutEvent::ButtonSlideRailChanged { name, index }
+```
+
+- 直接使用 `View` 的应用会收到窗口壳派发的：
 
 ```rust
 AppEvent::ButtonSlideRailChanged { name, index }
 ```
 
 - 拖动不改变选中项；
-- 选中状态由应用保存，每帧写回 `style.selected`；
+- 选中状态由应用 / `AppLayout` 保存，每帧写回 `style.selected`；
 - 当前不做悬停高亮、键盘焦点、禁用态、图标。
-
-## 4. 示例
-
-```rust
-let mut rail = theme.button_slide_rail();
-rail.list = vec!["输入".to_owned(), "候选".to_owned(), "词库".to_owned()];
-rail.selected = self.page;
-rail.width = 196.0;
-rail.item_size = 40.0;
-ui.button_slide_rail("settings-nav", rail);
-```
-
-事件：
-
-```rust
-AppEvent::ButtonSlideRailChanged { name, index } if name == "settings-nav" => {
-    self.page = index;
-}
-```
 
 ## 5. 后续完善
 
@@ -86,5 +84,4 @@ AppEvent::ButtonSlideRailChanged { name, index } if name == "settings-nav" => {
 - 禁用项与禁用颜色；
 - 图标 + 文字项目；
 - 键盘方向键 / Tab 焦点；
-- 横向分段控件模式与文字省略；
-- 需要时增加 `AppLayout` JSON 节点。
+- 文字省略与超窄窗口处理。

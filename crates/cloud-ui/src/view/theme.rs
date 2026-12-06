@@ -195,10 +195,8 @@ impl Theme {
         ButtonSlideRailStyle {
             list: Vec::new(),
             selected: 0,
-            vertical: true,
             width: 220.0,
             height: 40.0,
-            item_size: 42.0,
             padding: 4.0,
             gap: 2.0,
             radius: self.radius.min(14.0),

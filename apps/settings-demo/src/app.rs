@@ -1,9 +1,6 @@
-//! 设置壳：左侧 `button_slide_rail` 导航，右侧当前页占位。
+//! 设置壳：布局在 `app.json`，这里只维护当前页面和 Esc 关闭。
 
-use cloud_ui::{
-    Align, AppEvent, Application, Axis, Context, Edges, Justify, PanelStyle, StackStyle,
-    TextBlockStyle, Theme, TitleBarButtons, View,
-};
+use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
 use cloud_ui_render::Document;
 
 const PAGES: [(&str, &str); 8] = [
@@ -18,135 +15,51 @@ const PAGES: [(&str, &str); 8] = [
 ];
 
 pub(crate) struct SettingsDemo {
+    layout: AppLayout,
     page: usize,
 }
 
 impl SettingsDemo {
-    pub(crate) fn new() -> Self {
-        Self { page: 0 }
+    pub(crate) fn new(layout: AppLayout) -> Self {
+        Self { layout, page: 0 }
+    }
+
+    fn data(&self) -> serde_json::Value {
+        let (title, description) = PAGES[self.page.min(PAGES.len() - 1)];
+        serde_json::json!({
+            "page_title": title,
+            "page_desc": description,
+        })
     }
 }
 
 impl Application for SettingsDemo {
     fn update(&mut self, ctx: &mut Context) {
-        for event in ctx.events() {
-            match event {
-                AppEvent::ButtonSlideRailChanged { name, index } if name == "settings-nav" => {
-                    self.page = (*index).min(PAGES.len() - 1);
-                }
-                AppEvent::Key { vk, pressed: true } if *vk == 0x1B => ctx.close(),
-                _ => {}
+        if ctx
+            .events()
+            .iter()
+            .any(|event| matches!(event, AppEvent::Key { vk, pressed: true } if *vk == 0x1B))
+        {
+            ctx.close();
+            return;
+        }
+        for event in self.layout.update(ctx) {
+            if let LayoutEvent::ButtonSlideRailChanged { name, index } = event
+                && name == "settings-nav"
+            {
+                self.page = index.min(PAGES.len() - 1);
             }
         }
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
         let theme = Theme::light();
+        let data = self.data();
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
-        view.background_rounded(theme.background, 12.0);
-        view.title_bar(
-            "CloudIME 设置 · Cloud UI 原型",
-            theme.title_bar(),
-            ctx.is_maximized(),
-            TitleBarButtons::default(),
-        );
-
-        let body = view.flex(
-            Axis::Row,
-            false,
-            Justify::Start,
-            Align::Stretch,
-            StackStyle::padded(0.0, 0.0),
-            |ui| {
-                let sidebar = ui.panel(
-                    PanelStyle {
-                        background: theme.surface_alt,
-                        radius: 0.0,
-                        padding: Edges {
-                            top: 18.0,
-                            right: 14.0,
-                            bottom: 14.0,
-                            left: 14.0,
-                        },
-                    },
-                    |ui| {
-                        ui.label("设置", theme.title());
-                        ui.spacer(0.0, 10.0);
-                        let mut rail = theme.button_slide_rail();
-                        rail.list = PAGES.iter().map(|(name, _)| (*name).to_owned()).collect();
-                        rail.selected = self.page;
-                        rail.width = 196.0;
-                        rail.item_size = 40.0;
-                        ui.button_slide_rail("settings-nav", rail);
-                        ui.spacer(0.0, 10.0);
-                        ui.text_block(
-                            "button_slide_rail 原型：单击文本项目切换页面。",
-                            TextBlockStyle {
-                                size: theme.muted_size,
-                                color: theme.muted,
-                                auto_text_wrapping: true,
-                                ..TextBlockStyle::default()
-                            },
-                        );
-                        ui.flex_spacer();
-                        ui.label("Cloud UI · settings-demo", theme.muted());
-                    },
-                );
-                ui.set_width(sidebar, 240.0);
-
-                let content = ui.panel(
-                    PanelStyle {
-                        background: theme.background,
-                        radius: 0.0,
-                        padding: Edges::all(28.0),
-                    },
-                    |ui| {
-                        let (title, description) = PAGES[self.page];
-                        ui.label(title, theme.title());
-                        ui.spacer(0.0, 6.0);
-                        ui.label(
-                            format!("当前选中：{title}（索引 {}）", self.page),
-                            theme.muted(),
-                        );
-                        ui.spacer(0.0, 18.0);
-                        ui.text_block(
-                            description,
-                            TextBlockStyle {
-                                size: theme.font_size,
-                                color: theme.text,
-                                auto_text_wrapping: true,
-                                ..TextBlockStyle::default()
-                            },
-                        );
-                        ui.spacer(0.0, 18.0);
-                        ui.panel(
-                            PanelStyle {
-                                background: theme.surface,
-                                radius: theme.radius,
-                                padding: Edges::all(16.0),
-                            },
-                            |ui| {
-                                ui.label("页面内容待迁移", theme.label());
-                                ui.spacer(0.0, 6.0);
-                                ui.text_block(
-                                    "词库、翻译、调试、短语、候选、输入、主题、脚本页面的表单与状态会在后续阶段逐步接入。",
-                                    TextBlockStyle {
-                                        size: theme.font_size,
-                                        color: theme.muted,
-                                        auto_text_wrapping: true,
-                                        ..TextBlockStyle::default()
-                                    },
-                                );
-                            },
-                        );
-                    },
-                );
-                ui.set_grow(content, 1.0);
-            },
-        );
-        view.set_grow(body, 1.0);
+        self.layout
+            .build(&mut view, &theme, &data, ctx.is_maximized());
         view.build_with_shaper(ctx)
     }
 }

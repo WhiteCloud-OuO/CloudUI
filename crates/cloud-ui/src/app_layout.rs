@@ -173,6 +173,9 @@ pub enum LayoutEvent {
     /// `list_box` 选中行变化。
     ListSelected { name: String, index: usize },
 
+    /// `button_slide_rail` 选中项变化。
+    ButtonSlideRailChanged { name: String, index: usize },
+
     /// `combo_box` 选中项变化。
     ComboChanged { name: String, index: usize },
 
@@ -220,6 +223,8 @@ struct LayoutState {
     pages: HashMap<String, ScrollablePageState>,
     combos: HashMap<String, ComboBox>,
     calendars: HashMap<String, CalendarBox>,
+    /// 按钮滑轨的选中项：控件名 → 下标。
+    rails: HashMap<String, usize>,
     /// 列表行的 `RegionClicked` 名字 → (列表名, 行下标)。
     actions: HashMap<String, (String, usize)>,
     /// ActivePanel 子页面实例与几何状态。
@@ -865,6 +870,11 @@ enum Node {
         value: NumberSpec,
         enabled: bool,
     },
+    ButtonSlideRail {
+        name: String,
+        list: Vec<String>,
+        selected: usize,
+    },
     DropDownButton {
         name: String,
         text: String,
@@ -1263,6 +1273,7 @@ fn prefix_node(node: &mut ParsedNode, prefix: &str) {
         | Node::CheckBox { name: value, .. }
         | Node::Switch { name: value, .. }
         | Node::NumericSlideRail { name: value, .. }
+        | Node::ButtonSlideRail { name: value, .. }
         | Node::DropDownButton { name: value, .. }
         | Node::Custom { name: value }
         | Node::ListBox { name: value, .. }
@@ -1812,6 +1823,7 @@ impl AppLayout {
             calendars,
             actions,
             lists,
+            rails,
             events,
             ..
         } = &mut self.state;
@@ -1830,6 +1842,16 @@ impl AppLayout {
             if list.selected != Some(index) {
                 list.selected = Some(index);
                 events.push(LayoutEvent::ListSelected { name, index });
+            }
+        }
+
+        if let AppEvent::RegionClicked(action) = event
+            && let Some((name, index)) = rail_action(action, rails)
+        {
+            let selected = rails.entry(name.clone()).or_insert(index);
+            if *selected != index {
+                *selected = index;
+                events.push(LayoutEvent::ButtonSlideRailChanged { name, index });
             }
         }
 
@@ -3645,6 +3667,22 @@ fn build_node(
             style.enabled = *enabled;
             view.numeric_slide_rail(name, style)
         }
+        Node::ButtonSlideRail {
+            name,
+            list,
+            selected,
+        } => {
+            let selected = state
+                .rails
+                .get(name)
+                .copied()
+                .unwrap_or(*selected)
+                .min(list.len().saturating_sub(1));
+            let mut style = theme.button_slide_rail();
+            style.list = list.clone();
+            style.selected = selected;
+            view.button_slide_rail(name, style)
+        }
         Node::DropDownButton {
             name,
             text,
@@ -3899,6 +3937,18 @@ fn label_style(theme: &Theme, style: TextStyle) -> LabelStyle {
 
 fn list_action(name: &str, index: usize) -> String {
     format!("{name}#{index}")
+}
+
+/// 从 `{name}.button_slide_rail.{index}` 解析按钮滑轨点击；同名前缀取最长的控件名。
+fn rail_action(action: &str, rails: &HashMap<String, usize>) -> Option<(String, usize)> {
+    rails
+        .keys()
+        .filter_map(|name| {
+            let prefix = format!("{name}.button_slide_rail.");
+            let index = action.strip_prefix(&prefix)?.parse::<usize>().ok()?;
+            Some((name.clone(), index))
+        })
+        .max_by_key(|(name, _)| name.len())
 }
 
 fn contains(rect: Rect, x: f32, y: f32) -> bool {
@@ -4197,6 +4247,16 @@ fn collect_state(node: &ParsedNode, state: &mut LayoutState) {
                 state.actions.insert(action, (name.clone(), index));
             }
         }
+        Node::ButtonSlideRail {
+            name,
+            list,
+            selected,
+        } => {
+            state
+                .rails
+                .entry(name.clone())
+                .or_insert((*selected).min(list.len().saturating_sub(1)));
+        }
         Node::Stack { children, .. }
         | Node::Panel { children, .. }
         | Node::ScrollablePage { children, .. } => {
@@ -4353,6 +4413,7 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
             }
         }
         Node::CalendarBox { .. } => {}
+        Node::ButtonSlideRail { .. } => {}
         Node::Table(table) => {
             for (index, cell) in table.header.iter().enumerate() {
                 collect_text_bindings(&cell.text, format!("table.header[{index}]"), bindings);
@@ -4387,6 +4448,7 @@ fn validate_unique_names(node: &ParsedNode) -> Result<(), LayoutError> {
             | Node::ScrollablePage { name, .. }
             | Node::ComboBox { name, .. }
             | Node::CalendarBox { name, .. }
+            | Node::ButtonSlideRail { name, .. }
             | Node::ActivePanel(ActivePanelSpec { name, .. })
             | Node::Custom { name } => Some(name),
             _ => None,
@@ -4617,6 +4679,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "numeric_slide_rail" | "slide_rail" => Some(&[
             "type", "name", "width", "minimum", "maximum", "value", "enabled",
         ]),
+        "button_slide_rail" => Some(&["type", "name", "list", "selected"]),
         "drop_down_button" | "dropdown_button" => {
             Some(&["type", "name", "text", "width", "editable", "expanded"])
         }
@@ -4749,6 +4812,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "check_box" | "checkbox" => parse_check_box(object),
         "switch" => parse_switch(object),
         "numeric_slide_rail" | "slide_rail" => parse_slide_rail(object),
+        "button_slide_rail" => parse_button_slide_rail(object),
         "drop_down_button" | "dropdown_button" => parse_drop_down_button(object),
         "flex_spacer" => Ok(Node::FlexSpacer),
         "custom" => {
@@ -5304,6 +5368,30 @@ fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, Lay
         maximum,
         value,
         enabled,
+    })
+}
+
+fn parse_button_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let list = object
+        .get("list")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LayoutError::new("button_slide_rail 缺 list 数组"))?;
+    if list.is_empty() {
+        return Err(LayoutError::new("button_slide_rail.list 不能为空"));
+    }
+    let mut items = Vec::with_capacity(list.len());
+    for (index, value) in list.iter().enumerate() {
+        let text = value.as_str().ok_or_else(|| {
+            LayoutError::new(format!("button_slide_rail.list[{index}] 必须是字符串"))
+        })?;
+        items.push(text.to_owned());
+    }
+    let selected = optional_index(object, "selected")?.unwrap_or(0);
+    Ok(Node::ButtonSlideRail {
+        name,
+        list: items,
+        selected,
     })
 }
 
@@ -6449,6 +6537,44 @@ mod tests {
         let document = build_document(&mut layout, 400.0, 200.0);
         let (_, y) = text_position(&document.elements, "tail").expect("tail 标签");
         assert!(y > 500.0, "尾部标签应排在超高内容之后，实际 y={y}");
+    }
+
+    #[test]
+    fn button_slide_rail_json_parses_and_maps_regions() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "children": [{
+                        "type": "button_slide_rail",
+                        "name": "nav",
+                        "list": ["甲", "乙", "丙"],
+                        "selected": 1,
+                        "width": "100%",
+                        "height": 40
+                    }]
+                }
+            }"#,
+        )
+        .expect("按钮滑轨布局");
+        assert_eq!(layout.state.rails["nav"], 1);
+        assert_eq!(
+            rail_action("nav.button_slide_rail.2", &layout.state.rails),
+            Some(("nav".to_owned(), 2))
+        );
+        let document = build_document(&mut layout, 400.0, 300.0);
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "nav.button_slide_rail.0")
+        );
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "nav.button_slide_rail.2")
+        );
     }
 
     #[test]

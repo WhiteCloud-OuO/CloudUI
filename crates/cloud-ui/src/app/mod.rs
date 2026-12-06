@@ -2068,6 +2068,11 @@ unsafe extern "system" fn wndproc(
                             );
                             window.pressed_region = None;
                         } else if let Some((name, index)) = button_slide_rail {
+                            // AppLayout 靠区域名更新内部选中项；直接使用 View 的应用
+                            // 也可以只监听结构化事件。
+                            if let Some(region) = &hit {
+                                window.push(hwnd, AppEvent::RegionClicked(region.clone()));
+                            }
                             window.push(hwnd, AppEvent::ButtonSlideRailChanged { name, index });
                             window.pressed_region = None;
                         } else {

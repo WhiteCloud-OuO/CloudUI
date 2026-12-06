@@ -17,17 +17,11 @@ pub struct ButtonSlideRailStyle {
     /// 当前选中项；越界时夹到最后一项。
     pub selected: usize,
 
-    /// `true` = 纵向（左侧导航）；`false` = 横向。
-    pub vertical: bool,
-
-    /// 纵向总宽；横向由项目尺寸自动计算。
+    /// 控件总宽；AppLayout 里通常用 `"width": "100%"` 覆盖。
     pub width: f32,
 
-    /// 横向总高；纵向由项目尺寸自动计算。
+    /// 控件总高。
     pub height: f32,
-
-    /// 主轴方向每个项目的尺寸（纵向是高度，横向是宽度）。
-    pub item_size: f32,
 
     /// 外框与项目之间的留白。
     pub padding: f32,
@@ -68,10 +62,8 @@ impl Default for ButtonSlideRailStyle {
         Self {
             list: Vec::new(),
             selected: 0,
-            vertical: true,
             width: 220.0,
             height: 40.0,
-            item_size: 42.0,
             padding: 4.0,
             gap: 2.0,
             radius: 12.0,
@@ -87,32 +79,16 @@ impl Default for ButtonSlideRailStyle {
     }
 }
 
-impl ButtonSlideRailStyle {
-    /// 按项目数和朝向计算控件外框尺寸。
-    pub fn total_size(&self) -> (f32, f32) {
-        let count = self.list.len().max(1) as f32;
-        let main = self.item_size * count + self.gap * (count - 1.0) + self.padding * 2.0;
-        if self.vertical {
-            (self.width.max(1.0), main.max(1.0))
-        } else {
-            (main.max(1.0), self.height.max(1.0))
-        }
-    }
-}
-
 impl View {
     /// 一组可点击的文字项目；选中项由调用方每帧写入 `style.selected`。
     pub fn button_slide_rail(
         &mut self,
         name: impl Into<String>,
-        mut style: ButtonSlideRailStyle,
+        style: ButtonSlideRailStyle,
     ) -> NodeId {
-        let (width, height) = style.total_size();
-        style.width = width;
-        style.height = height;
         let mut node = Node::new(NodeKind::Control);
-        node.width = SizeSpec::Fixed(width);
-        node.height = SizeSpec::Fixed(height);
+        node.width = SizeSpec::Fixed(style.width.max(1.0));
+        node.height = SizeSpec::Fixed(style.height.max(1.0));
         self.push(
             node,
             super::Widget::ButtonSlideRail {
@@ -177,45 +153,21 @@ pub(super) fn add(
     let content_height = (height - inset * 2.0).max(0.0);
     let gap = style.gap.max(0.0);
     let total_gap = gap * (count.saturating_sub(1)) as f32;
-    let item_main = if style.vertical {
-        (content_height - total_gap) / count as f32
-    } else {
-        (content_width - total_gap) / count as f32
-    }
-    .max(1.0);
-    let item_radius = inner_radius.min(item_main / 2.0).max(0.0);
+    let item_width = ((content_width - total_gap) / count as f32).max(1.0);
+    let item_radius = inner_radius
+        .min(item_width.min(content_height) / 2.0)
+        .max(0.0);
     let mut items = Vec::with_capacity(count);
     for (index, text) in style.list.iter().enumerate() {
-        let item = if style.vertical {
-            Rect::new(
-                content_x,
-                content_y + index as f32 * (item_main + gap),
-                content_width,
-                item_main,
-            )
-        } else {
-            Rect::new(
-                content_x + index as f32 * (item_main + gap),
-                content_y,
-                item_main,
-                content_height,
-            )
-        };
+        let item = Rect::new(
+            content_x + index as f32 * (item_width + gap),
+            content_y,
+            item_width,
+            content_height,
+        );
         let (text_width, text_height) = measure(text, FontSlot::Candidate, style.text_size);
         let text_x = item.x + (item.width - text_width) / 2.0;
         let text_y = item.y + (item.height - text_height) / 2.0;
-        elements.push(Element::Text {
-            x: text_x,
-            y: text_y,
-            text: text.clone(),
-            size: style.text_size,
-            slot: FontSlot::Candidate,
-            family: None,
-            ligatures: false,
-            color: style.text_color,
-            italic: false,
-        });
-
         let shape = HitShape::RoundRect {
             x: item.x,
             y: item.y,
@@ -235,50 +187,44 @@ pub(super) fn add(
         items.push((item, text_x, text_y, text));
     }
 
-    // 滑块画在文字之上；选中文字随后再画一次，保证实心滑块下仍可读。
+    // 滑块先画，文字后画，保证文字始终可见。
     let selected = style.selected.min(count - 1);
-    let (item, text_x, text_y, text) = &items[selected];
-    let inset = style
+    let item = items[selected].0;
+    let thumb_inset = style
         .thumb_inset
         .max(0.0)
         .min(item.width.min(item.height) / 2.0);
     elements.push(Element::Rect {
-        x: item.x + inset,
-        y: item.y + inset,
-        width: (item.width - inset * 2.0).max(0.0),
-        height: (item.height - inset * 2.0).max(0.0),
-        radius: (item_radius - inset).max(0.0),
+        x: item.x + thumb_inset,
+        y: item.y + thumb_inset,
+        width: (item.width - thumb_inset * 2.0).max(0.0),
+        height: (item.height - thumb_inset * 2.0).max(0.0),
+        radius: (item_radius - thumb_inset).max(0.0),
         color: style.thumb,
     });
-    elements.push(Element::Text {
-        x: *text_x,
-        y: *text_y,
-        text: (*text).clone(),
-        size: style.text_size,
-        slot: FontSlot::Candidate,
-        family: None,
-        ligatures: false,
-        color: style.selected_text_color,
-        italic: false,
-    });
+
+    for (index, (_, text_x, text_y, text)) in items.iter().enumerate() {
+        elements.push(Element::Text {
+            x: *text_x,
+            y: *text_y,
+            text: (*text).clone(),
+            size: style.text_size,
+            slot: FontSlot::Candidate,
+            family: None,
+            ligatures: false,
+            color: if index == selected {
+                style.selected_text_color
+            } else {
+                style.text_color
+            },
+            italic: false,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn total_size_follows_item_count() {
-        let style = ButtonSlideRailStyle {
-            list: vec!["甲".to_owned(), "乙".to_owned(), "丙".to_owned()],
-            item_size: 40.0,
-            gap: 4.0,
-            padding: 4.0,
-            width: 200.0,
-            ..ButtonSlideRailStyle::default()
-        };
-        assert_eq!(style.total_size(), (200.0, 136.0));
-    }
 
     #[test]
     fn every_item_gets_a_region_with_its_index() {
