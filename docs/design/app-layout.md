@@ -115,6 +115,15 @@ run_native(options, App { layout, ... })?;
 | `text_button` / `button` | `name`、`text` | `name` 是 `AppEvent::RegionClicked` 收到的区域名 |
 | `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`numeric_mode` 打开数字输入模式 |
 | `text_box` | `name` | 多行编辑框；`height` 缺省 80，`auto_wrap` 可绑定 |
+
+`text_edit` / `text_box` 还支持这些外观 / 行为属性：
+
+| 属性 | 缺省 | 说明 |
+|---|---|---|
+| `keep_selection_on_blur` | `false` | 取消焦点时是否保留选中文本；`false` 时取消选中、只留光标 |
+| `selection_background` | 主题高亮色 | 选中文本的背景色，`#AARRGGBB` 或 `#RRGGBB` |
+| `selection_color` | 白色 | 选中文本的字色，`#AARRGGBB` 或 `#RRGGBB` |
+| `opacity` | `1.0` | 整个编辑框（边框 / 背景 / 文字 / 光标）的不透明度，`0.0` - `1.0` |
 | `radio_button` | `name` | 单选按钮；`group` / `index` 分组，`value` 是 bool 或 bool 绑定 |
 | `check_box` | `name` | 复选框；`value` 是 bool 或 bool 绑定 |
 | `switch` | `name` | 开关；`value` 是 bool 或 bool 绑定 |

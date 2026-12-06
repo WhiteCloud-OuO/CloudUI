@@ -93,6 +93,12 @@ pub struct TextEditStyle {
 
     /// 自动换行；多行编辑框设为 `false` 时内容超宽会出现底部水平滚动条。
     pub auto_line_wrap: bool,
+
+    /// 失去焦点时是否保留选中的文本；`false`（默认）= 取消选中，只留光标。
+    pub keep_selection_on_blur: bool,
+
+    /// 整个编辑框（边框 / 背景 / 文字 / 光标）的不透明度；`255` = 不透明。
+    pub opacity: u8,
 }
 
 impl Default for TextEditStyle {
@@ -113,6 +119,8 @@ impl Default for TextEditStyle {
             numeric_mode: false,
             integer_range: None,
             auto_line_wrap: true,
+            keep_selection_on_blur: false,
+            opacity: 255,
         }
     }
 }
@@ -156,33 +164,19 @@ pub(crate) fn add_self_drawn<F>(
     let border = style.border.unwrap_or(Color::rgb(62, 62, 72));
     let fill = style.fill.unwrap_or(Color::rgb(24, 24, 30));
     let text_color = style.text_color.unwrap_or(Color::rgb(230, 230, 235));
-    let selection = style
+    let selection_background = style
         .selection_background
         .unwrap_or(Color::rgba(80, 120, 220, 140));
+    let selection_text = style.selection_color.unwrap_or(Color::rgb(255, 255, 255));
     let caret_color = style.caret_color.unwrap_or(text_color);
     let width = style.border_width.max(0.0).min(local.width * 0.5);
+    // 四边统一 `width`：之前左右各多 2 点，看起来比上下粗。
     let inner = cloud_ui_core::Rect::new(
-        local.x + width + 2.0,
+        local.x + width,
         local.y + width,
-        (local.width - width * 2.0 - 4.0).max(1.0),
+        (local.width - width * 2.0).max(1.0),
         (local.height - width * 2.0).max(1.0),
     );
-    elements.push(Element::Rect {
-        x: local.x,
-        y: local.y,
-        width: local.width,
-        height: local.height,
-        radius: style.radius,
-        color: border,
-    });
-    elements.push(Element::Rect {
-        x: inner.x,
-        y: inner.y,
-        width: inner.width,
-        height: inner.height,
-        radius: (style.radius - width).max(0.0),
-        color: fill,
-    });
 
     let editor = editor.borrow();
     let display = editor.display_text();
@@ -209,38 +203,67 @@ pub(crate) fn add_self_drawn<F>(
     } else {
         inner.y + ((inner.height - line_height) * 0.5).max(0.0)
     };
+    // 面板内部坐标相对 `local` 左上角。
+    let origin_x = inner.x - local.x;
+    let origin_y = inner.y - local.y;
+    let top_inner = top - inner.y;
+    let selection = editor.cursor().selection();
     let mut children = Vec::new();
     for rect in &layout.selection {
         children.push(Element::Rect {
-            x: rect.x,
-            y: top - inner.y + rect.y,
+            x: origin_x + rect.x,
+            y: origin_y + top_inner + rect.y,
             width: rect.width,
             height: rect.height,
             radius: 0.0,
-            color: selection,
+            color: selection_background,
         });
     }
-    for line in &layout.lines {
-        let text = display[line.start..line.end].to_owned();
+    for (index, line) in layout.lines.iter().enumerate() {
+        let text = &display[line.start..line.end];
         if text.is_empty() {
             continue;
         }
-        children.push(Element::Text {
-            x: 0.0,
-            y: top - inner.y + line.y,
-            text,
-            size: style.size,
-            slot: style.font,
-            color: text_color,
-            italic: false,
-        });
+        // 选区内的文字用独立的选中色，其余用正文色。
+        let selected_start = selection.start.max(line.start).min(line.end);
+        let selected_end = selection.end.max(selected_start).min(line.end);
+        let mut cuts = vec![line.start];
+        if selected_start > line.start {
+            cuts.push(selected_start);
+        }
+        if selected_end > selected_start {
+            cuts.push(selected_end);
+        }
+        if line.end > *cuts.last().unwrap_or(&line.start) {
+            cuts.push(line.end);
+        }
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            if from >= to {
+                continue;
+            }
+            let x = layout.stops[index]
+                .iter()
+                .find(|stop| stop.pos == from)
+                .map_or(0.0, |stop| stop.x);
+            let selected = from >= selected_start && from < selected_end;
+            children.push(Element::Text {
+                x: origin_x + x,
+                y: origin_y + top_inner + line.y,
+                text: display[from..to].to_owned(),
+                size: style.size,
+                slot: style.font,
+                color: if selected { selection_text } else { text_color },
+                italic: false,
+            });
+        }
     }
     let mut caret_x = layout.caret.x;
     if let Some(preedit) = editor.preedit() {
-        let y = top - inner.y + layout.caret.y;
+        let y = origin_y + top_inner + layout.caret.y;
         let width = measure(&preedit.text, style.font, style.size).0;
         children.push(Element::Text {
-            x: caret_x,
+            x: origin_x + caret_x,
             y,
             text: preedit.text.clone(),
             size: style.size,
@@ -249,8 +272,8 @@ pub(crate) fn add_self_drawn<F>(
             italic: false,
         });
         children.push(Element::Line {
-            from: (caret_x, y + layout.caret.height - 1.5),
-            to: (caret_x + width, y + layout.caret.height - 1.5),
+            from: (origin_x + caret_x, y + layout.caret.height - 1.5),
+            to: (origin_x + caret_x + width, y + layout.caret.height - 1.5),
             thickness: 1.0,
             color: text_color,
         });
@@ -258,23 +281,42 @@ pub(crate) fn add_self_drawn<F>(
     }
     if focused && caret_visible {
         children.push(Element::Rect {
-            x: caret_x,
-            y: top - inner.y + layout.caret.y,
+            x: origin_x + caret_x,
+            y: origin_y + top_inner + layout.caret.y,
             width: 1.5,
             height: layout.caret.height,
             radius: 0.0,
             color: caret_color,
         });
     }
-    elements.push(Element::SelfDrawingPanel(
-        cloud_ui_render::SelfDrawingPanel {
-            x: inner.x,
-            y: inner.y,
+    // 整个编辑框画到一块离屏画布（双缓冲），再按 `opacity` 合成回窗口。
+    let draw = vec![
+        Element::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: local.width,
+            height: local.height,
+            radius: style.radius,
+            color: border,
+        },
+        Element::Rect {
+            x: origin_x,
+            y: origin_y,
             width: inner.width,
             height: inner.height,
+            radius: (style.radius - width).max(0.0),
+            color: fill,
+        },
+    ];
+    elements.push(Element::SelfDrawingPanel(
+        cloud_ui_render::SelfDrawingPanel {
+            x: local.x,
+            y: local.y,
+            width: local.width,
+            height: local.height,
             clip: true,
-            opacity: 255,
-            draw: Vec::new(),
+            opacity: style.opacity,
+            draw,
             children,
             regions: Vec::new(),
         },
@@ -457,6 +499,128 @@ mod tests {
             })
             .expect("text edit");
         assert!(edit.numeric_mode);
+    }
+
+    #[test]
+    fn self_drawn_border_has_the_same_thickness_on_every_side() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let editor = Rc::new(RefCell::new(Editor::new("hi")));
+        let geometry = Rc::new(TextGeometry::default());
+        let style = TextEditStyle {
+            border_width: 1.0,
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            geometry,
+            style,
+            false,
+            false,
+            false,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("自绘编辑框面板");
+        let fill = panel
+            .draw
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Rect { x, y, width, .. } if *y > 0.0 => {
+                    Some((*x, *width))
+                }
+                _ => None,
+            })
+            .expect("内部填充矩形");
+        assert!((fill.0 - 1.0).abs() < f32::EPSILON, "左边框 1 点");
+        assert!(
+            (fill.1 - (panel.width - 2.0)).abs() < f32::EPSILON,
+            "右边框也是 1 点"
+        );
+    }
+
+    #[test]
+    fn self_drawn_opacity_reaches_the_offscreen_panel() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let editor = Rc::new(RefCell::new(Editor::new("hi")));
+        let geometry = Rc::new(TextGeometry::default());
+        let style = TextEditStyle {
+            opacity: 128,
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            geometry,
+            style,
+            false,
+            false,
+            false,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("自绘编辑框面板");
+        assert_eq!(panel.opacity, 128);
+        assert!(panel.clip, "编辑框走离屏画布（双缓冲）");
+    }
+
+    #[test]
+    fn selected_text_uses_the_selection_text_color() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let editor = Rc::new(RefCell::new(Editor::new("abc")));
+        editor
+            .borrow_mut()
+            .set_cursor(cloud_ui_text::Cursor::span(1, 2));
+        let geometry = Rc::new(TextGeometry::default());
+        let style = TextEditStyle {
+            text_color: Some(Color::rgb(10, 20, 30)),
+            selection_color: Some(Color::rgb(200, 210, 220)),
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            geometry,
+            style,
+            true,
+            true,
+            false,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("自绘编辑框面板");
+        let color_of = |text: &str| {
+            panel.children.iter().find_map(|element| match element {
+                cloud_ui_render::Element::Text {
+                    text: value, color, ..
+                } if value == text => Some(*color),
+                _ => None,
+            })
+        };
+        assert_eq!(color_of("a"), Some(Color::rgb(10, 20, 30)));
+        assert_eq!(color_of("b"), Some(Color::rgb(200, 210, 220)));
+        assert_eq!(color_of("c"), Some(Color::rgb(10, 20, 30)));
     }
 
     #[test]

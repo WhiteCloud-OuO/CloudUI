@@ -50,6 +50,7 @@ use crate::view::{
     LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER, ScrollablePageState,
     StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, View,
 };
+use cloud_ui_render::Color;
 
 /// 布局文件最大字节数。
 const MAX_LAYOUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -273,6 +274,8 @@ struct TextEditState {
     multiline: bool,
     last_external: String,
     numeric: bool,
+    /// 失去焦点时保留选中文本（来自 `TextEditStyle`）。
+    keep_selection_on_blur: bool,
     /// IMM32 组合串在正文里的字节范围（组合串当正文插入，避免压住后面的字）。
     preedit: Option<std::ops::Range<usize>>,
 }
@@ -300,11 +303,13 @@ impl LayoutState {
                 multiline,
                 last_external: text.to_owned(),
                 numeric,
+                keep_selection_on_blur: style.keep_selection_on_blur,
                 preedit: None,
             }
         });
         entry.style = style.clone();
         entry.multiline = multiline;
+        entry.keep_selection_on_blur = style.keep_selection_on_blur;
         if entry.numeric != numeric {
             entry.numeric = numeric;
             entry.preedit = None;
@@ -508,12 +513,20 @@ enum Node {
         name: String,
         text: String,
         numeric_mode: bool,
+        keep_selection_on_blur: bool,
+        selection_background: Option<Color>,
+        selection_color: Option<Color>,
+        opacity: u8,
     },
     TextBox {
         name: String,
         text: String,
         height: f32,
         auto_wrap: Option<BoolSpec>,
+        keep_selection_on_blur: bool,
+        selection_background: Option<Color>,
+        selection_color: Option<Color>,
+        opacity: u8,
     },
     RadioButton {
         name: String,
@@ -1272,6 +1285,25 @@ impl AppLayout {
                 .any(|panel| panel.layout.has_text_focus())
     }
 
+    /// 指针是否落在某个自绘编辑框里（含子页面）。
+    #[cfg(feature = "self-drawn-text")]
+    fn has_text_edit_at(&self, point: (f32, f32)) -> bool {
+        if self
+            .state
+            .text_edits
+            .values()
+            .any(|state| contains(state.geometry.rect.get(), point.0, point.1))
+        {
+            return true;
+        }
+        self.state.panels.values().any(|panel| {
+            panel.visible
+                && !panel.collapsed
+                && contains(panel.rect, point.0, point.1)
+                && panel.layout.has_text_edit_at(point)
+        })
+    }
+
     /// 把获得焦点的编辑框文本与选区同步给 TSF 文本存储。
     #[cfg(feature = "self-drawn-text")]
     pub(crate) fn sync_text_store(&self) {
@@ -1429,6 +1461,14 @@ impl AppLayout {
             );
             panel.layout.handle_at(ctx, event, child_offset, false);
         }
+        #[cfg(feature = "self-drawn-text")]
+        if set_cursor
+            && let AppEvent::MouseMoved { x, y } = event
+            && self.has_text_edit_at((*x, *y))
+        {
+            // 指针在编辑框内部时统一用 I 型光标；子页面再往后处理也只影响根布局这一次。
+            ctx.set_cursor(Some(CursorKind::IBeam));
+        }
 
         let LayoutState {
             combos,
@@ -1500,6 +1540,7 @@ impl AppLayout {
             .map(|(name, _)| name.clone());
         let Some(name) = found else {
             if let Some(previous) = self.state.focused_text.take() {
+                self.collapse_selection_on_blur(&previous);
                 self.state.caret_epoch = None;
                 self.state.events.push(LayoutEvent::TextFocusChanged {
                     name: previous,
@@ -1567,12 +1608,29 @@ impl AppLayout {
         })
     }
 
+    /// 失去焦点时按属性决定是否清掉选中文本；光标位置保留。
+    #[cfg(feature = "self-drawn-text")]
+    fn collapse_selection_on_blur(&mut self, name: &str) {
+        let Some(state) = self.state.text_edits.get(name) else {
+            return;
+        };
+        if state.keep_selection_on_blur {
+            return;
+        }
+        let mut editor = state.editor.borrow_mut();
+        if editor.cursor().has_selection() {
+            let caret = editor.cursor().caret;
+            editor.set_cursor(cloud_ui_text::Cursor::at(caret));
+        }
+    }
+
     #[cfg(feature = "self-drawn-text")]
     fn focus_text(&mut self, name: &str) {
         if self.state.focused_text.as_deref() == Some(name) {
             return;
         }
         if let Some(previous) = self.state.focused_text.replace(name.to_owned()) {
+            self.collapse_selection_on_blur(&previous);
             self.state.events.push(LayoutEvent::TextFocusChanged {
                 name: previous,
                 focused: false,
@@ -1633,6 +1691,7 @@ impl AppLayout {
             if self.state.text_edits.contains_key(name) {
                 if self.state.focused_text.as_deref() != Some(name.as_str()) {
                     if let Some(previous) = self.state.focused_text.replace(name.clone()) {
+                        self.collapse_selection_on_blur(&previous);
                         self.state.events.push(LayoutEvent::TextFocusChanged {
                             name: previous,
                             focused: false,
@@ -1644,6 +1703,7 @@ impl AppLayout {
                     });
                 }
             } else if let Some(previous) = self.state.focused_text.take() {
+                self.collapse_selection_on_blur(&previous);
                 self.state.caret_epoch = None;
                 self.state.events.push(LayoutEvent::TextFocusChanged {
                     name: previous,
@@ -1652,6 +1712,11 @@ impl AppLayout {
             }
             self.sync_text_store();
             return false;
+        }
+        if let AppEvent::Focused(false) = event
+            && let Some(name) = self.state.focused_text.clone()
+        {
+            self.collapse_selection_on_blur(&name);
         }
 
         let Some(name) = self.state.focused_text.clone() else {
@@ -2683,11 +2748,19 @@ fn build_node(
             name,
             text,
             numeric_mode,
+            keep_selection_on_blur,
+            selection_background,
+            selection_color,
+            opacity,
         } => {
-            let style = TextEditStyle {
+            let mut style = TextEditStyle {
                 numeric_mode: *numeric_mode,
                 ..theme.text_edit()
             };
+            style.keep_selection_on_blur = *keep_selection_on_blur;
+            style.selection_background = *selection_background;
+            style.selection_color = *selection_color;
+            style.opacity = *opacity;
             #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
@@ -2713,11 +2786,19 @@ fn build_node(
             text,
             height,
             auto_wrap,
+            keep_selection_on_blur,
+            selection_background,
+            selection_color,
+            opacity,
         } => {
             let mut style = theme.text_box(*height);
             if let Some(auto_wrap) = auto_wrap {
                 style.auto_line_wrap = auto_wrap.resolve(data);
             }
+            style.keep_selection_on_blur = *keep_selection_on_blur;
+            style.selection_background = *selection_background;
+            style.selection_color = *selection_color;
+            style.opacity = *opacity;
             #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
@@ -3631,8 +3712,27 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "ellipsis",
         ]),
         "text_button" | "button" => Some(&["type", "name", "text"]),
-        "text_edit" => Some(&["type", "name", "text", "numeric_mode"]),
-        "text_box" => Some(&["type", "name", "text", "height", "auto_wrap"]),
+        "text_edit" => Some(&[
+            "type",
+            "name",
+            "text",
+            "numeric_mode",
+            "keep_selection_on_blur",
+            "selection_background",
+            "selection_color",
+            "opacity",
+        ]),
+        "text_box" => Some(&[
+            "type",
+            "name",
+            "text",
+            "height",
+            "auto_wrap",
+            "keep_selection_on_blur",
+            "selection_background",
+            "selection_color",
+            "opacity",
+        ]),
         "list_box" => Some(&["type", "name", "height", "items", "selected"]),
         "scrollable_page" => Some(&[
             "type",
@@ -3745,6 +3845,10 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 name,
                 text,
                 numeric_mode,
+                keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
+                selection_background: color_attr(object, "selection_background")?,
+                selection_color: color_attr(object, "selection_color")?,
+                opacity: opacity_attr(object)?,
             })
         }
         "text_box" => {
@@ -3768,6 +3872,10 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 text,
                 height,
                 auto_wrap,
+                keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
+                selection_background: color_attr(object, "selection_background")?,
+                selection_color: color_attr(object, "selection_color")?,
+                opacity: opacity_attr(object)?,
             })
         }
         "text_block" => {
@@ -4481,6 +4589,61 @@ fn number(value: &Value, field: &str) -> Result<f32, LayoutError> {
         .map(|value| value as f32)
         .filter(|value| value.is_finite())
         .ok_or_else(|| LayoutError::new(format!("{field} 必须是数字")))
+}
+
+/// 可选布尔属性；缺省 `false`。
+fn bool_attr(object: &serde_json::Map<String, Value>, key: &str) -> Result<bool, LayoutError> {
+    match object.get(key) {
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| LayoutError::new(format!("{key} 必须是 true / false"))),
+        None => Ok(false),
+    }
+}
+
+/// 可选颜色属性：`#AARRGGBB` 或 `#RRGGBB`。
+fn color_attr(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<Color>, LayoutError> {
+    let Some(value) = object.get(key) else {
+        return Ok(None);
+    };
+    let text = value
+        .as_str()
+        .ok_or_else(|| LayoutError::new(format!("{key} 必须是颜色字符串")))?;
+    parse_color(text)
+        .map(Some)
+        .ok_or_else(|| LayoutError::new(format!("{key} 颜色写法不对：要 #AARRGGBB 或 #RRGGBB")))
+}
+
+/// 可选不透明度（0.0 - 1.0，缺省 1.0）。
+fn opacity_attr(object: &serde_json::Map<String, Value>) -> Result<u8, LayoutError> {
+    let Some(value) = object.get("opacity") else {
+        return Ok(255);
+    };
+    let opacity = number(value, "opacity")?;
+    Ok((opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// 解析 `#AARRGGBB` / `#RRGGBB`（`#` 可省）。
+fn parse_color(text: &str) -> Option<Color> {
+    let hex = text.trim().trim_start_matches('#');
+    let digits = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        8 => Some(Color::rgba(
+            (digits >> 16) as u8,
+            (digits >> 8) as u8,
+            digits as u8,
+            (digits >> 24) as u8,
+        )),
+        6 => Some(Color::rgb(
+            (digits >> 16) as u8,
+            (digits >> 8) as u8,
+            digits as u8,
+        )),
+        _ => None,
+    }
 }
 
 /// 把 `{{path.to.value}}` 换成数据里的值；缺失字段按空串处理并记警告。
@@ -5918,6 +6081,94 @@ mod tests {
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.text(), "云你好朵");
         assert_eq!(editor.cursor().caret, 9, "偏移按字节解释，不能再当 UTF-16");
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn blur_clears_selection_by_default() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abc" },
+                    { "type": "text_button", "name": "other", "text": "x" }
+                ] }
+            }"#,
+        )
+        .expect("layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        layout.state.text_edits["input"]
+            .editor
+            .borrow_mut()
+            .select_all();
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("other".to_owned()),
+        );
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert!(!editor.cursor().has_selection(), "缺省取消选中");
+        assert_eq!(editor.cursor().caret, 3, "光标位置保留");
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn blur_keeps_selection_when_requested_and_parses_style_attributes() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abc",
+                      "keep_selection_on_blur": true,
+                      "selection_background": "#11223344",
+                      "selection_color": "#FFEEDDCC",
+                      "opacity": 0.5 },
+                    { "type": "text_button", "name": "other", "text": "x" }
+                ] }
+            }"##,
+        )
+        .expect("layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        layout.state.text_edits["input"]
+            .editor
+            .borrow_mut()
+            .select_all();
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("other".to_owned()),
+        );
+        let state = &layout.state.text_edits["input"];
+        assert!(state.editor.borrow().cursor().has_selection(), "保留选中");
+        assert!(state.keep_selection_on_blur);
+        assert_eq!(
+            state.style.selection_background,
+            Some(Color::rgba(0x22, 0x33, 0x44, 0x11)),
+            "#AARRGGBB"
+        );
+        assert_eq!(
+            state.style.selection_color,
+            Some(Color::rgb(0xEE, 0xDD, 0xCC))
+        );
+        assert_eq!(state.style.opacity, 128);
     }
 
     #[cfg(feature = "self-drawn-text")]

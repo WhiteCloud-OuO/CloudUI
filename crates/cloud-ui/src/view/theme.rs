@@ -284,6 +284,8 @@ impl Theme {
             numeric_mode: false,
             integer_range: None,
             auto_line_wrap: true,
+            keep_selection_on_blur: false,
+            opacity: 255,
         }
     }
 

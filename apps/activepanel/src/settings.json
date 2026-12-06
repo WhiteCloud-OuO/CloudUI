@@ -24,13 +24,18 @@
       {
         "type": "text_edit",
         "name": "note",
-        "text": "{{note}}"
+        "text": "{{note}}",
+        "keep_selection_on_blur": true,
+        "selection_background": "#CC3B82F6",
+        "selection_color": "#FFFFFFFF"
       },
       {
         "type": "text_box",
         "name": "detail",
         "text": "多行文本：第一行\n第二行，用来验证自动换行和 Enter。",
-        "height": 70
+        "height": 70,
+        "selection_background": "#CC22C55E",
+        "selection_color": "#FF052E16"
       },
       {
         "type": "list_box",

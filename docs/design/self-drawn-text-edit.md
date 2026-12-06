@@ -216,17 +216,23 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 
 ## 7. 渲染
 
-编辑框区域按顺序输出：
+整个编辑框（边框、背景、选区、文字、preedit、光标）都放进一个
+`Element::SelfDrawingPanel { clip: true, opacity }`：
 
-1. 背景 / 边框（沿用 `TextEditStyle`）；
-2. 选区矩形；
-3. 文本行（按滚动偏移平移，clip 到编辑框）；
-4. preedit 文本 + 下划线；
-5. 光标矩形；
-6. placeholder。
+- 渲染器先画到一块**离屏画布**（双缓冲），再按 `opacity` 合成回窗口；
+  编辑框每帧的重绘只在离屏层里发生，不会直接改窗口位图；
+- 边框四边统一 `border_width`（左右不再额外多 2 点）；
+- 选区背景用 `selection_background`，选区内的文字用独立的 `selection_color`，
+  选区外的文字仍用 `text_color`；
+- `opacity` 对整个编辑框生效（`0.0` - `1.0`，JSON 属性名也�� `opacity`）。
 
-后续可加 `Element::InputText` 把一段编辑状态交给渲染器，减少 View 每帧拼元素；
-第一版可以继续用现有 `Element::Text` / `Rect`。
+鼠标指针进入编辑框时窗口壳切换成 I 型光标（`CursorKind::IBeam`），离开恢复。
+
+焦点相关：`keep_selection_on_blur` 缺省 `false`，失去焦点（点到别处 / 窗口失活）时
+取消选中、保留光标；设为 `true` 时保留选中文本。
+
+`AppLayout` 每帧把编辑框画成 `Element` 列表，后续可加 `Element::InputText` 把一段编辑状态
+交给渲染器，减少拼元素的成本。
 
 光标闪烁由窗口壳定时器驱动，只在焦点编辑框上请求重绘。
 

@@ -3019,6 +3019,8 @@ fn add_drop_down_button<F>(
         numeric_mode: false,
         integer_range: None,
         auto_line_wrap: false,
+        keep_selection_on_blur: false,
+        opacity: 255,
     };
     // TextEdit 的文本区是元素内部左右各留 height/2 的矩形；标签也与它左对齐。
     let text_left = edit_left + edit_height * 0.5;
