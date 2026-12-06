@@ -398,6 +398,7 @@ fn channel_edit_style(theme: &Theme) -> TextEditStyle {
     let mut style = theme.text_edit();
     style.integer_range = Some((0, 255));
     style.numeric_mode = true;
+    style.keep_selection_on_blur = false;
     style
 }
 
