@@ -238,6 +238,10 @@ mod tests {
                 ("settings.json", include_str!("settings.json")),
                 ("advanced.json", include_str!("advanced.json")),
                 ("notes.json", include_str!("notes.json")),
+                (
+                    "pages/options-row.json",
+                    include_str!("pages/options-row.json"),
+                ),
             ],
         )
         .expect("app.json")

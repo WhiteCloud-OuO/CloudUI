@@ -48,7 +48,8 @@
         "name": "options",
         "height": 96,
         "selected": 0,
-        "items": ["选项一", "选项二", "选项三"]
+        "items": ["选项一", "选项二", "选项三"],
+        "subpage": "pages/options-row.json"
       },
       {
         "type": "stem",

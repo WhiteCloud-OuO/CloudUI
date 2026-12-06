@@ -52,6 +52,7 @@ pub use calendar::{
     format_year_zh,
 };
 pub use combo::{ComboBox, ComboBoxStyle};
+pub(crate) use list_box::PrebuiltRow;
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
 pub use self_drawing_panel::{
@@ -981,6 +982,8 @@ enum Widget {
         items: Vec<ListItem>,
         style: ListBoxStyle,
         state: ListBoxState,
+        /// `list_box.subpage` 行模板预排版结果；`None` = 普通文本行。
+        prebuilt: Option<Vec<list_box::PrebuiltRow>>,
     },
     TextList {
         name: String,
@@ -1045,6 +1048,9 @@ pub struct View {
 
     /// 本次构建里按 group 收集的单选按钮：`(index, value, node)`。
     radio_groups: HashMap<String, Vec<(u64, bool, NodeId)>>,
+
+    /// 上一次 `build_with_shaper` 的布局结果；子页面 / 行模板按节点取尺寸用。
+    last_layout: Option<LayoutResult>,
 }
 
 /// 一次 emit 的目标容器。
@@ -1095,6 +1101,7 @@ impl View {
             panel_count: 0,
             overlay_origin: (0.0, 0.0),
             radio_groups: HashMap::new(),
+            last_layout: None,
         }
     }
 
@@ -1791,6 +1798,11 @@ impl View {
     }
 
     /// 用带整形能力的 shaper 生成 Document；需要连字 / 字形簇时走这里。
+    /// 上一次 `build` 后某个节点的布局矩形（点）。
+    pub fn node_rect(&self, id: NodeId) -> Option<Rect> {
+        self.last_layout.as_ref()?.rect(id)
+    }
+
     pub fn build_with_shaper<S: TextShaper>(&mut self, mut shaper: S) -> Document {
         self.pages.clear();
         let constraints = Constraints {
@@ -1808,6 +1820,7 @@ impl View {
             };
             layout(&self.tree, constraints, &mut adapter)
         };
+        self.last_layout = Some(result.clone());
 
         let mut document = Document::empty(self.width, self.height);
         if let Some((color, radius)) = self.background {
@@ -2105,6 +2118,7 @@ impl View {
                 items,
                 style,
                 state,
+                prebuilt,
             }) => {
                 let box_drawn = (drawn.0 + local.x, drawn.1 + local.y);
                 let pointer = self
@@ -2120,6 +2134,7 @@ impl View {
                         name,
                         items,
                         style: *style,
+                        prebuilt: prebuilt.as_deref(),
                     },
                     pointer,
                     state.clone(),

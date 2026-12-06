@@ -162,10 +162,19 @@ pub struct ListBoxState {
     pub h_scroll: ScrollHandle,
 }
 
+/// 预先排版好的行内容：`list_box.subpage` 行模板用。
+#[derive(Debug, Clone)]
+pub(crate) struct PrebuiltRow {
+    pub elements: Vec<Element>,
+    pub height: f32,
+    pub action: Option<String>,
+}
+
 pub(super) struct ListBoxInput<'a> {
     pub name: &'a str,
     pub items: &'a [ListItem],
     pub style: ListBoxStyle,
+    pub prebuilt: Option<&'a [PrebuiltRow]>,
 }
 
 /// 量宽：列表盒横向铺满父容器，高度固定。
@@ -199,68 +208,104 @@ pub(super) fn build<F>(
     let gap = style.content_gap.max(0.0);
     let viewport = (rect.height - (edge + gap) * 2.0).max(0.0);
     let stride = style.row_height.max(1.0) + style.gap.max(0.0);
-    let content_height = input.items.len() as f32 * stride;
+    let row_count = input.prebuilt.map_or(input.items.len(), |rows| rows.len());
+    let content_height = match input.prebuilt {
+        Some(rows) => {
+            let heights: f32 = rows.iter().map(|row| row.height).sum();
+            heights + style.gap.max(0.0) * rows.len().saturating_sub(1) as f32
+        }
+        None => row_count as f32 * stride,
+    };
     let scrollbar = content_height > viewport + 0.01;
     let available = (rect.width - (edge + gap) * 2.0 - if scrollbar { 12.0 } else { 0.0 }).max(1.0);
 
     // 行内容超宽时给底部水平滚动条：宽度按标题 + 右侧说明 + 左右留白量一遍。
     let mut content_width: f32 = 0.0;
-    for item in input.items {
-        let (title_width, _) = measure(&item.title, style.font, style.size);
-        let detail_width = item.detail.as_deref().map_or(0.0, |detail| {
-            measure(detail, style.font, style.muted_size).0
-        });
-        let width = style.padding_x * 2.0
-            + title_width
-            + if detail_width > 0.0 {
-                16.0 + detail_width
-            } else {
-                0.0
-            };
-        content_width = content_width.max(width);
+    if input.prebuilt.is_none() {
+        for item in input.items {
+            let (title_width, _) = measure(&item.title, style.font, style.size);
+            let detail_width = item.detail.as_deref().map_or(0.0, |detail| {
+                measure(detail, style.font, style.muted_size).0
+            });
+            let width = style.padding_x * 2.0
+                + title_width
+                + if detail_width > 0.0 {
+                    16.0 + detail_width
+                } else {
+                    0.0
+                };
+            content_width = content_width.max(width);
+        }
     }
     let row_width = available.max(content_width);
 
-    let selected = state.selected.filter(|index| *index < input.items.len());
+    let selected = state.selected.filter(|index| *index < row_count);
     let scroll_offset = state.scroll.get();
 
-    let mut rows = Vec::with_capacity(input.items.len());
-    for (index, item) in input.items.iter().enumerate() {
-        let normal = row_elements(&style, item, row_width, style.text, style.muted, measure);
-        let selected_elements = if selected == Some(index) {
-            row_elements(
-                &style,
-                item,
-                row_width,
-                style.selection_text,
-                style.selection_text,
-                measure,
-            )
-        } else {
-            Vec::new()
-        };
-        let hovered_elements =
-            row_elements(&style, item, row_width, style.text, style.muted, measure);
-        rows.push(ListBoxRow {
-            index,
-            top: index as f32 * stride,
-            height: style.row_height,
-            width: row_width,
-            key: None,
-            elements: normal,
-            selected_elements,
-            hovered_elements,
-            hits: Vec::new(),
-            background: None,
-            selected_background: Some(RowBackground {
-                color: style.selection,
-                radius: style.row_radius,
-            }),
-            hovered_background: Some(RowBackground {
-                color: style.hover,
-                radius: style.row_radius,
-            }),
-        });
+    let mut rows = Vec::with_capacity(row_count);
+    if let Some(prebuilt) = input.prebuilt {
+        let mut top = 0.0_f32;
+        for (index, row) in prebuilt.iter().enumerate() {
+            rows.push(ListBoxRow {
+                index,
+                top,
+                height: row.height.max(1.0),
+                width: row_width,
+                key: None,
+                elements: row.elements.clone(),
+                selected_elements: Vec::new(),
+                hovered_elements: row.elements.clone(),
+                hits: Vec::new(),
+                background: None,
+                selected_background: Some(RowBackground {
+                    color: style.selection,
+                    radius: style.row_radius,
+                }),
+                hovered_background: Some(RowBackground {
+                    color: style.hover,
+                    radius: style.row_radius,
+                }),
+            });
+            top += row.height.max(1.0) + style.gap.max(0.0);
+        }
+    } else {
+        for (index, item) in input.items.iter().enumerate() {
+            let normal = row_elements(&style, item, row_width, style.text, style.muted, measure);
+            let selected_elements = if selected == Some(index) {
+                row_elements(
+                    &style,
+                    item,
+                    row_width,
+                    style.selection_text,
+                    style.selection_text,
+                    measure,
+                )
+            } else {
+                Vec::new()
+            };
+            let hovered_elements =
+                row_elements(&style, item, row_width, style.text, style.muted, measure);
+            rows.push(ListBoxRow {
+                index,
+                top: index as f32 * stride,
+                height: style.row_height,
+                width: row_width,
+                key: None,
+                elements: normal,
+                selected_elements,
+                hovered_elements,
+                hits: Vec::new(),
+                background: None,
+                selected_background: Some(RowBackground {
+                    color: style.selection,
+                    radius: style.row_radius,
+                }),
+                hovered_background: Some(RowBackground {
+                    color: style.hover,
+                    radius: style.row_radius,
+                }),
+            });
+        }
     }
 
     let mut list = ListBox {
@@ -277,7 +322,7 @@ pub(super) fn build<F>(
         auto_item_gap_averaging: style.auto_item_gap_averaging,
         align: ListBoxAlign::Left,
         rows,
-        row_count: input.items.len(),
+        row_count,
         scroll_offset,
         content_width,
         h_scroll_offset: state.h_scroll.get(),
@@ -307,11 +352,16 @@ pub(super) fn build<F>(
     }
 
     for row in &list.rows {
-        let Some(action) = input
-            .items
-            .get(row.index)
-            .and_then(|item| item.action.as_deref())
-        else {
+        let action = input.prebuilt.map_or_else(
+            || {
+                input
+                    .items
+                    .get(row.index)
+                    .and_then(|item| item.action.as_deref())
+            },
+            |rows| rows.get(row.index).and_then(|row| row.action.as_deref()),
+        );
+        let Some(action) = action else {
             continue;
         };
         let Some(view_top) = list.row_view_top(row) else {
@@ -406,6 +456,30 @@ impl View {
                 items: items.to_vec(),
                 style,
                 state,
+                prebuilt: None,
+            },
+        )
+    }
+
+    /// 与 [`View::list_box`] 相同，但行内容已经由行模板预排版好。
+    pub(crate) fn list_box_rows(
+        &mut self,
+        name: impl Into<String>,
+        style: ListBoxStyle,
+        state: ListBoxState,
+        rows: Vec<PrebuiltRow>,
+    ) -> cloud_ui_core::NodeId {
+        let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::ListBox);
+        node.width = cloud_ui_core::SizeSpec::Auto;
+        node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
+        self.push(
+            node,
+            super::Widget::ListBox {
+                name: name.into(),
+                items: Vec::new(),
+                style,
+                state,
+                prebuilt: Some(rows),
             },
         )
     }

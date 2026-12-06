@@ -304,7 +304,8 @@ data 里取；`text` 字段同理。
   "items": [
     "纯文字行",
     { "title": "带说明的行", "detail": "右侧说明", "action": "row-detail" }
-  ]
+  ],
+  "subpage": "pages/recent-row.json"
 }
 ```
 
@@ -312,13 +313,16 @@ data 里取；`text` 字段同理。
 |---|---|---|
 | `name` | 必填 | 控件名，同时是滚动目标名 |
 | `height` | 160 | 视口高度（点） |
-| `items` | 必填 | 字符串或 `{ title, detail?, action? }` |
+| `items` | 必填 | 字符串或 `{ title, detail?, action? }`；也是行模板的每行数据 |
 | `selected` | 无 | 初始选中行 |
+| `subpage` | 无 | 行模板文件；每行按模板排版，行高自动 |
 
 - `action` 不写时，行动作自动是 `列表名#行下标`（如 `recent#0`），点击后会更新选中行并抛
   `LayoutEvent::ListSelected`；写了 `action` 时仍会更新选中行，同时应用也会收到该
   `AppEvent::RegionClicked(action)`。
 - 行标题 / 说明支持 `{{...}}`；选中行与滚动偏移由 `AppLayout` 跨帧保存。
+- 写 `subpage` 时，行模板里可以写 `{{title}}` / `{{detail}}` / `{{action}}` / `{{index}}`
+  以及全局 data；行高由模板内容自动撑开，选中 / 悬停背景和整行点击仍由 `list_box` 处理。
 
 ### 3.4 可滚动页面 `scrollable_page`
 
@@ -349,8 +353,9 @@ data 里取；`text` 字段同理。
 **强制规则**：`scrollable_page` / `list_box` 这类页面容器**不允许写 `children`**；页面内容必须放到独立 JSON 文件里，用 `subpage` 绑定。
 
 - `scrollable_page.subpage` 指向该页面的内容布局；子页面根节点自动占满容器宽度；
-- `list_box` 不允许 `children`；文本行仍由 `items` 描述，行模板的 `subpage` 会随通用
-  `SubpageContainer` 一起接入（当前尚未实现，不能写）；
+- `list_box.subpage` 指向**一行**的模板文件，按 `items` 重复；每行数据在全局 data 上额外带
+  `title` / `detail` / `action` / `index`；行高按模板内容自动计算，选中 / 悬停背景与整行点击
+  `action` 仍由 `list_box` 负责（模板内部控件的交互暂不接入）；
 - `AppLayout::load` 会按文件相对路径递归加载 `subpage`；`include_str!` 内嵌的 demo 用
   `AppLayout::parse_with_sources` 提供 `subpage` 路径到文本的映射；
 - 同一节点同时写 `children` 和 `subpage` 会直接报错。

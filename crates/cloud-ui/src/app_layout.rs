@@ -47,11 +47,11 @@ use crate::app::{AppEvent, Context, CursorKind, MouseButton, WindowOptions};
 use crate::view::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox,
     CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, GridStyle, HEADER_HEIGHT,
-    LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER, ScrollablePageState,
-    ScrollablePageStyle, StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme,
-    TitleBarButtons, View,
+    LabelStyle, ListBoxState, ListItem, PrebuiltRow, RESIZE_BORDER, RESIZE_CORNER,
+    ScrollablePageState, ScrollablePageStyle, StackStyle, TableStyle, TextBlockStyle,
+    TextEditStyle, Theme, TitleBarButtons, View,
 };
-use cloud_ui_render::Color;
+use cloud_ui_render::{Color, FontSlot};
 use cloud_ui_text::TextType;
 
 /// 布局文件最大字节数。
@@ -918,6 +918,10 @@ enum Node {
         height: f32,
         items: Vec<ListItemSpec>,
         selected: Option<usize>,
+        /// 行模板子页面文件；与普通文本行二选一。
+        subpage: Option<String>,
+        /// 展开后的行模板根节点。
+        row_template: Option<Box<ParsedNode>>,
     },
     ScrollablePage {
         name: String,
@@ -1243,6 +1247,9 @@ fn contains_subpage(node: &ParsedNode) -> bool {
         Node::ScrollablePage {
             subpage: Some(_),
             ..
+        } | Node::ListBox {
+            subpage: Some(_),
+            ..
         }
     ) {
         return true;
@@ -1273,6 +1280,19 @@ fn expand_subpages(
             *children = vec![page];
             *subpage = None;
             bindings.append(&mut sub_bindings);
+        }
+        Node::ListBox {
+            subpage,
+            row_template,
+            ..
+        } if subpage.is_some() => {
+            let src = subpage.as_deref().unwrap().to_owned();
+            let (text, next_root) = read_child_layout(root, &src)?;
+            let (_window, mut page, _scroll, _sub_bindings) = parse_parts(&text)?;
+            expand_subpages(&mut page, &next_root, &mut Vec::new(), depth + 1)?;
+            page.attrs.width = Some(Dimension::Percent(1.0));
+            *row_template = Some(Box::new(page));
+            *subpage = None;
         }
         Node::Stack { children, .. }
         | Node::Panel { children, .. }
@@ -3451,9 +3471,23 @@ impl AppLayout {
     /// 把 JSON 界面展开到这一帧的 [`View`]。
     ///
     /// `data` 是 `{{...}}` 数据绑定的来源；`maximized` 只影响根背景圆角与标题栏按钮。
-    /// `list_box`、`scrollable_page`、ComboBox、CalendarBox 的跨帧状态保存在 `AppLayout` 里。
-    /// 绑定校验失败时 debug 构建会断言，release 只记录 `tracing::error!`。
+    /// 这个入口用一个近似字宽测量模板行；需要精确测量时用 [`Self::build_with_measure`]。
     pub fn build(&mut self, view: &mut View, theme: &Theme, data: &Value, maximized: bool) {
+        let mut measure = |text: &str, _slot: FontSlot, size: f32| {
+            (text.chars().count() as f32 * size * 0.6, size * 1.25)
+        };
+        self.build_with_measure(view, theme, data, maximized, &mut measure);
+    }
+
+    /// 同 [`Self::build`]，但使用应用提供的文字测量；`list_box.subpage` 行模板按它排版。
+    pub fn build_with_measure(
+        &mut self,
+        view: &mut View,
+        theme: &Theme,
+        data: &Value,
+        maximized: bool,
+        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
+    ) {
         self.state.theme = Some(*theme);
         if let Err(errors) = self.validate_data(data) {
             for error in &errors {
@@ -3533,6 +3567,7 @@ impl AppLayout {
                     &custom,
                     host_width,
                     None,
+                    measure,
                 );
             });
         } else {
@@ -3545,6 +3580,7 @@ impl AppLayout {
                 &custom,
                 host_width,
                 None,
+                measure,
             );
         }
 
@@ -3554,7 +3590,16 @@ impl AppLayout {
         let order = self.state.panel_order.clone();
         let panels = &mut self.state.panels;
         view.overlay_layer(|ui| {
-            Self::build_panels(ui, theme, data, &custom, &order, panels, (0.0, 0.0));
+            Self::build_panels(
+                ui,
+                theme,
+                data,
+                &custom,
+                &order,
+                panels,
+                (0.0, 0.0),
+                measure,
+            );
         });
     }
 
@@ -3568,6 +3613,7 @@ impl AppLayout {
         order: &[String],
         panels: &mut HashMap<String, ActivePanelState>,
         origin: (f32, f32),
+        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
     ) {
         let previous = view.set_overlay_origin(origin);
         for name in order {
@@ -3606,7 +3652,7 @@ impl AppLayout {
                         origin.0 + rect.x,
                         origin.1 + rect.y + HEADER_HEIGHT - scroll_offset,
                     );
-                    layout.build_page(content, theme, data, custom, child_origin);
+                    layout.build_page(content, theme, data, custom, child_origin, measure);
                 },
             );
         }
@@ -3620,6 +3666,7 @@ impl AppLayout {
         data: &Value,
         custom: &HashMap<String, CustomBuilder>,
         origin: (f32, f32),
+        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
     ) {
         self.state.text_order.clear();
         build_node(
@@ -3631,6 +3678,7 @@ impl AppLayout {
             custom,
             self.host_size.0,
             None,
+            measure,
         );
         if self.state.panels.is_empty() {
             return;
@@ -3638,7 +3686,7 @@ impl AppLayout {
         let order = self.state.panel_order.clone();
         let panels = &mut self.state.panels;
         view.local_overlay_layer(|ui| {
-            Self::build_panels(ui, theme, data, custom, &order, panels, origin);
+            Self::build_panels(ui, theme, data, custom, &order, panels, origin, measure);
         });
     }
 }
@@ -3667,6 +3715,7 @@ fn build_node(
     custom: &HashMap<String, CustomBuilder>,
     host_width: f32,
     default_min_width: Option<f32>,
+    measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
 ) -> NodeId {
     if let Node::ScrollablePage { visible, .. } = &node.node
         && !visible.resolve(data)
@@ -3688,7 +3737,9 @@ fn build_node(
             };
             let add = |ui: &mut View| {
                 for child in children {
-                    build_node(ui, theme, data, child, state, custom, host_width, child_min);
+                    build_node(
+                        ui, theme, data, child, state, custom, host_width, child_min, measure,
+                    );
                 }
             };
             match layout.kind {
@@ -3726,7 +3777,9 @@ fn build_node(
             }
             view.panel(style, |ui| {
                 for child in children {
-                    build_node(ui, theme, data, child, state, custom, host_width, None);
+                    build_node(
+                        ui, theme, data, child, state, custom, host_width, None, measure,
+                    );
                 }
             })
         }
@@ -3999,25 +4052,65 @@ fn build_node(
             name,
             height,
             items,
+            row_template,
             ..
         } => {
-            let items: Vec<ListItem> = items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    let action = item
-                        .action
-                        .clone()
-                        .unwrap_or_else(|| list_action(name, index));
-                    let mut built = ListItem::new(resolve(&item.title, data)).action(action);
-                    if let Some(detail) = &item.detail {
-                        built = built.detail(resolve(detail, data));
-                    }
-                    built
-                })
-                .collect();
+            let style = theme.list_box(*height);
             let list_state = state.lists.entry(name.clone()).or_default().clone();
-            view.list_box(name, &items, theme.list_box(*height), list_state)
+            if let Some(template) = row_template {
+                let inset = (style.border_width.max(0.0) + style.content_gap.max(0.0)) * 2.0;
+                let row_width = (host_width - inset - 12.0).max(1.0);
+                let mut rows = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    let row_data = list_row_data(data, name, item, index);
+                    let mut row_view = View::new(row_width, 4096.0);
+                    row_view.set_dpi((view.scale() * 96.0).round() as u32);
+                    let mut row_state = LayoutState::default();
+                    let template_id = build_node(
+                        &mut row_view,
+                        theme,
+                        &row_data,
+                        template,
+                        &mut row_state,
+                        custom,
+                        row_width,
+                        None,
+                        measure,
+                    );
+                    let document = row_view.build(|text, slot, size| measure(text, slot, size));
+                    let row_height = row_view
+                        .node_rect(template_id)
+                        .map_or(32.0, |rect| rect.height.max(1.0));
+                    let action = Some(
+                        item.action
+                            .clone()
+                            .unwrap_or_else(|| list_action(name, index)),
+                    );
+                    rows.push(PrebuiltRow {
+                        elements: document.elements,
+                        height: row_height,
+                        action,
+                    });
+                }
+                view.list_box_rows(name.clone(), style, list_state, rows)
+            } else {
+                let items: Vec<ListItem> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let action = item
+                            .action
+                            .clone()
+                            .unwrap_or_else(|| list_action(name, index));
+                        let mut built = ListItem::new(resolve(&item.title, data)).action(action);
+                        if let Some(detail) = &item.detail {
+                            built = built.detail(resolve(detail, data));
+                        }
+                        built
+                    })
+                    .collect();
+                view.list_box(name, &items, style, list_state)
+            }
         }
         Node::ScrollablePage {
             name,
@@ -4049,7 +4142,9 @@ fn build_node(
             let page_state = state.pages.entry(name.clone()).or_default().clone();
             view.scrollable_page(name, style, page_state, |ui| {
                 for child in children {
-                    build_node(ui, theme, data, child, state, custom, host_width, None);
+                    build_node(
+                        ui, theme, data, child, state, custom, host_width, None, measure,
+                    );
                 }
             })
         }
@@ -4201,6 +4296,36 @@ fn label_style(theme: &Theme, style: TextStyle) -> LabelStyle {
 
 fn list_action(name: &str, index: usize) -> String {
     format!("{name}#{index}")
+}
+
+/// 行模板的每行数据：全局 data + 该行的 title / detail / action / index。
+fn list_row_data(data: &Value, name: &str, item: &ListItemSpec, index: usize) -> Value {
+    let mut object = match data {
+        Value::Object(object) => object.clone(),
+        _ => serde_json::Map::new(),
+    };
+    object.insert(
+        "title".to_owned(),
+        Value::String(resolve(&item.title, data)),
+    );
+    object.insert(
+        "detail".to_owned(),
+        Value::String(
+            item.detail
+                .as_deref()
+                .map_or_else(String::new, |detail| resolve(detail, data)),
+        ),
+    );
+    object.insert(
+        "action".to_owned(),
+        Value::String(
+            item.action
+                .clone()
+                .unwrap_or_else(|| list_action(name, index)),
+        ),
+    );
+    object.insert("index".to_owned(), Value::from(index));
+    Value::Object(object)
 }
 
 /// 从 `{name}.button_slide_rail.{index}` 解析按钮滑轨点击；同名前缀取最长的控件名。
@@ -4943,7 +5068,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "opacity",
             "line_spacing",
         ]),
-        "list_box" => Some(&["type", "name", "height", "items", "selected"]),
+        "list_box" => Some(&["type", "name", "height", "items", "selected", "subpage"]),
         "scrollable_page" => Some(&[
             "type",
             "name",
@@ -5249,11 +5374,22 @@ fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layou
         }
     }
     let selected = optional_index(object, "selected")?;
+    let subpage = object
+        .get("subpage")
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| LayoutError::new("list_box.subpage 必须是文件路径字符串"))
+        })
+        .transpose()?;
     Ok(Node::ListBox {
         name,
         height,
         items: parsed,
         selected,
+        subpage,
+        row_template: None,
     })
 }
 
@@ -9445,6 +9581,75 @@ mod tests {
         )
         .expect_err("children 与 subpage 同时出现");
         assert!(error.to_string().contains("不能同时"));
+    }
+
+    #[test]
+    fn list_box_subpage_row_template_builds_rows() {
+        let mut layout = AppLayout::parse_with_sources(
+            r#"{
+                "page": { "scroll": false, "children": [
+                    {
+                        "type": "list_box",
+                        "name": "list",
+                        "height": 120,
+                        "items": [
+                            { "title": "甲", "detail": "A" },
+                            { "title": "乙", "detail": "B" }
+                        ],
+                        "subpage": "row.json"
+                    }
+                ] }
+            }"#,
+            &[(
+                "row.json",
+                r#"{
+                    "page": {
+                        "layout": { "direction": "row", "gap": 8, "padding": 4 },
+                        "children": [
+                            { "type": "label", "text": "{{title}}" },
+                            { "type": "flex_spacer" },
+                            { "type": "label", "text": "{{detail}}" }
+                        ]
+                    }
+                }"#,
+            )],
+        )
+        .expect("list_box 行模板");
+        let document = build_document(&mut layout, 400.0, 300.0);
+        let list = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::ListBox(list) => Some(list),
+                _ => None,
+            })
+            .expect("列表盒元素");
+        let row_text = |needle: &str| {
+            list.rows.iter().any(|row| {
+                row.elements.iter().any(|element| {
+                    matches!(
+                        element,
+                        cloud_ui_render::Element::Text { text, .. } if text == needle
+                    )
+                })
+            })
+        };
+        assert!(row_text("甲"));
+        assert!(row_text("乙"));
+        assert!(row_text("A"));
+        assert!(row_text("B"));
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "list#0")
+        );
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "list#1")
+        );
     }
 
     #[test]
