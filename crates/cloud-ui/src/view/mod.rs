@@ -27,6 +27,7 @@ use cloud_ui_render::{
     Color, Document, Element, FontSlot, HitRect, HitShape, ListBox, PathCommand, Region,
     ScrollAxis, ScrollHandle, ScrollTarget, WindowGlyph,
 };
+use cloud_ui_text::TextType;
 
 mod active_panel;
 mod calendar;
@@ -3013,9 +3014,8 @@ fn add_drop_down_button<F>(
         font: FontSlot::Candidate,
         read_only: false,
         placeholder: String::new(),
-        password: false,
         max_length: None,
-        numeric_mode: false,
+        text_type: TextType::PureText,
         integer_range: None,
         auto_line_wrap: false,
         line_spacing: 6,

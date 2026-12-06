@@ -52,7 +52,7 @@ pub struct TextEditField {
 }
 
 impl TextEditField {
-    /// 建一块单行输入；`style.numeric_mode` 决定数字校验与关闭输入法。
+    /// 建一块单行输入；`style.text_type` 决定字符集校验与是否关闭输入法。
     pub fn new(name: impl Into<String>, text: impl Into<String>, style: TextEditStyle) -> Self {
         Self::with_multiline(name, text, style, false)
     }
@@ -74,9 +74,8 @@ impl TextEditField {
     ) -> Self {
         let text = text.into();
         let editor = Editor::new(text.as_str())
-            .numeric(style.numeric_mode)
+            .text_type(style.text_type)
             .integer_range(style.integer_range)
-            .password(style.password)
             .max_length(style.max_length)
             .read_only(style.read_only);
         Self {
@@ -187,12 +186,13 @@ impl TextEditField {
         )
     }
 
-    /// 数字 / 整数范围 / 只读 / 密码都不接输入法。
+    /// 数值 / 密码 / 整数范围 / 只读都不接输入法。
     fn ime_disabled(&self) -> bool {
-        self.style.numeric_mode
-            || self.style.integer_range.is_some()
-            || self.style.read_only
-            || self.style.password
+        self.style.read_only
+            || self
+                .style
+                .text_type
+                .needs_ime_off(self.style.integer_range.is_some())
     }
 
     /// 每帧同步输入法光标位置与数字模式的输入法开关。
@@ -509,7 +509,7 @@ impl TextEditField {
             }
             0x2D if shift => {
                 if let Some(text) = clipboard::text(ctx.hwnd()) {
-                    changed = self.editor.borrow_mut().insert(&text);
+                    changed = self.editor.borrow_mut().paste(&text);
                 }
                 true
             }
@@ -532,7 +532,7 @@ impl TextEditField {
             }
             0x56 if ctrl => {
                 if let Some(text) = clipboard::text(ctx.hwnd()) {
-                    changed = self.editor.borrow_mut().insert(&text);
+                    changed = self.editor.borrow_mut().paste(&text);
                 }
                 true
             }
@@ -722,15 +722,16 @@ impl TextEditField {
     }
 
     fn show_context_menu(&mut self, ctx: &Context) {
-        let (can_undo, can_redo, can_cut) = {
+        let (can_undo, can_redo, can_cut, can_paste) = {
             let editor = self.editor.borrow();
+            let password = editor.is_password();
             (
                 editor.can_undo(),
                 editor.can_redo(),
-                editor.cursor().has_selection(),
+                !password && editor.cursor().has_selection(),
+                !password && clipboard::text(ctx.hwnd()).is_some(),
             )
         };
-        let can_paste = clipboard::text(ctx.hwnd()).is_some();
         let Some(action) = crate::text_menu::show(
             ctx.hwnd(),
             crate::text_menu::TextMenuState {
@@ -761,7 +762,7 @@ impl TextEditField {
                     false
                 }
                 crate::text_menu::TextMenuAction::Paste => {
-                    clipboard::text(ctx.hwnd()).is_some_and(|text| editor.insert(&text))
+                    clipboard::text(ctx.hwnd()).is_some_and(|text| editor.paste(&text))
                 }
                 crate::text_menu::TextMenuAction::SelectAll => {
                     editor.select_all();

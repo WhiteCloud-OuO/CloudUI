@@ -51,6 +51,7 @@ use crate::view::{
     StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, View,
 };
 use cloud_ui_render::Color;
+use cloud_ui_text::TextType;
 
 /// 布局文件最大字节数。
 const MAX_LAYOUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -266,8 +267,8 @@ struct TextEditState {
     style: TextEditStyle,
     multiline: bool,
     last_external: String,
-    numeric: bool,
-    /// 数字 / 整数范围 / 只读：关闭输入法。
+    text_type: TextType,
+    /// 数值 / 密码 / 整数范围 / 只读：关闭输入法。
     ime_off: bool,
     /// 失去焦点时保留选中文本（来自 `TextEditStyle`）。
     keep_selection_on_blur: bool,
@@ -282,7 +283,6 @@ impl LayoutState {
         &mut self,
         name: &str,
         text: &str,
-        numeric: bool,
         style: &TextEditStyle,
         multiline: bool,
     ) -> (
@@ -290,11 +290,12 @@ impl LayoutState {
         std::rc::Rc<crate::view::text_edit::TextGeometry>,
     ) {
         let focused = self.focused_text.as_deref() == Some(name);
+        let ime_off =
+            style.read_only || style.text_type.needs_ime_off(style.integer_range.is_some());
         let entry = self.text_edits.entry(name.to_owned()).or_insert_with(|| {
             let editor = cloud_ui_text::Editor::new(text)
-                .numeric(numeric)
+                .text_type(style.text_type)
                 .integer_range(style.integer_range)
-                .password(style.password)
                 .max_length(style.max_length)
                 .read_only(style.read_only);
             TextEditState {
@@ -303,11 +304,8 @@ impl LayoutState {
                 style: style.clone(),
                 multiline,
                 last_external: text.to_owned(),
-                numeric,
-                ime_off: numeric
-                    || style.integer_range.is_some()
-                    || style.read_only
-                    || style.password,
+                text_type: style.text_type,
+                ime_off,
                 keep_selection_on_blur: style.keep_selection_on_blur,
                 preedit: None,
                 vertical_goal: Cell::new(None),
@@ -315,23 +313,21 @@ impl LayoutState {
         });
         entry.style = style.clone();
         entry.multiline = multiline;
-        entry.ime_off =
-            numeric || style.integer_range.is_some() || style.read_only || style.password;
+        entry.ime_off = ime_off;
         entry.keep_selection_on_blur = style.keep_selection_on_blur;
         {
             let mut editor = entry.editor.borrow_mut();
             editor.set_read_only(style.read_only);
             editor.set_integer_range(style.integer_range);
-            editor.set_password(style.password);
+            editor.set_text_type(style.text_type);
             editor.set_max_length(style.max_length);
         }
-        if entry.numeric != numeric {
-            entry.numeric = numeric;
+        if entry.text_type != style.text_type {
+            entry.text_type = style.text_type;
             entry.preedit = None;
             let mut fresh = cloud_ui_text::Editor::new(entry.last_external.as_str())
-                .numeric(numeric)
+                .text_type(style.text_type)
                 .integer_range(style.integer_range)
-                .password(style.password)
                 .max_length(style.max_length)
                 .read_only(style.read_only);
             fresh.set_text(text);
@@ -370,8 +366,9 @@ impl LayoutState {
                 style: style.clone(),
                 multiline: false,
                 last_external: String::new(),
-                numeric: false,
-                ime_off: style.integer_range.is_some() || style.read_only || style.password,
+                text_type: style.text_type,
+                ime_off: style.read_only
+                    || style.text_type.needs_ime_off(style.integer_range.is_some()),
                 keep_selection_on_blur: false,
                 preedit: None,
                 vertical_goal: Cell::new(None),
@@ -381,13 +378,14 @@ impl LayoutState {
         entry.style = style.clone();
         entry.multiline = false;
         entry.keep_selection_on_blur = false;
-        entry.numeric = false;
-        entry.ime_off = style.integer_range.is_some() || style.read_only || style.password;
+        entry.text_type = style.text_type;
+        entry.ime_off =
+            style.read_only || style.text_type.needs_ime_off(style.integer_range.is_some());
         {
             let mut editor = entry.editor.borrow_mut();
             editor.set_read_only(style.read_only);
             editor.set_integer_range(style.integer_range);
-            editor.set_password(style.password);
+            editor.set_text_type(style.text_type);
             editor.set_max_length(style.max_length);
         }
     }
@@ -576,11 +574,10 @@ enum Node {
     TextEdit {
         name: String,
         text: String,
-        numeric_mode: bool,
+        text_type: TextType,
         read_only: bool,
         integer_range: Option<(u32, u32)>,
         placeholder: String,
-        password: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
@@ -595,7 +592,6 @@ enum Node {
         auto_wrap: Option<BoolSpec>,
         read_only: bool,
         placeholder: String,
-        password: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
@@ -1651,15 +1647,16 @@ impl AppLayout {
             }
         }
         let editor = std::rc::Rc::clone(&self.state.text_edits[&name].editor);
-        let (can_undo, can_redo, can_cut) = {
+        let (can_undo, can_redo, can_cut, can_paste) = {
             let editor = editor.borrow();
+            let password = editor.is_password();
             (
                 editor.can_undo(),
                 editor.can_redo(),
-                editor.cursor().has_selection(),
+                !password && editor.cursor().has_selection(),
+                !password && crate::clipboard::text(owner).is_some(),
             )
         };
-        let can_paste = crate::clipboard::text(owner).is_some();
         let Some(action) = crate::text_menu::show(
             owner,
             crate::text_menu::TextMenuState {
@@ -1691,7 +1688,7 @@ impl AppLayout {
                     false
                 }
                 crate::text_menu::TextMenuAction::Paste => {
-                    crate::clipboard::text(owner).is_some_and(|text| editor.insert(&text))
+                    crate::clipboard::text(owner).is_some_and(|text| editor.paste(&text))
                 }
                 crate::text_menu::TextMenuAction::SelectAll => {
                     editor.select_all();
@@ -2078,7 +2075,7 @@ impl AppLayout {
                             if let Some(owner) = owner
                                 && let Some(text) = crate::clipboard::text(owner)
                             {
-                                changed = editor.insert(&text);
+                                changed = editor.paste(&text);
                             }
                         }
                         0x41 if ctrl => editor.select_all(),
@@ -2101,7 +2098,7 @@ impl AppLayout {
                             if let Some(owner) = owner
                                 && let Some(text) = crate::clipboard::text(owner)
                             {
-                                changed = editor.insert(&text);
+                                changed = editor.paste(&text);
                             }
                         }
                         0x5A if ctrl && shift => changed = editor.redo(),
@@ -3076,11 +3073,10 @@ fn build_node(
         Node::TextEdit {
             name,
             text,
-            numeric_mode,
+            text_type,
             read_only,
             integer_range,
             placeholder,
-            password,
             max_length,
             keep_selection_on_blur,
             selection_background,
@@ -3089,13 +3085,12 @@ fn build_node(
             line_spacing,
         } => {
             let mut style = TextEditStyle {
-                numeric_mode: *numeric_mode,
+                text_type: *text_type,
                 ..theme.text_edit()
             };
             style.read_only = *read_only;
             style.integer_range = *integer_range;
             style.placeholder = placeholder.clone();
-            style.password = *password;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
@@ -3104,8 +3099,7 @@ fn build_node(
             style.line_spacing = *line_spacing;
             {
                 let text = resolve(text, data);
-                let (editor, geometry) =
-                    state.text_editor(name, &text, style.numeric_mode, &style, false);
+                let (editor, geometry) = state.text_editor(name, &text, &style, false);
                 let focused = state.focused_text.as_deref() == Some(name.as_str());
                 let caret_visible = state.caret_visible(name);
                 view.self_drawn_text_edit(
@@ -3126,7 +3120,6 @@ fn build_node(
             auto_wrap,
             read_only,
             placeholder,
-            password,
             max_length,
             keep_selection_on_blur,
             selection_background,
@@ -3140,7 +3133,6 @@ fn build_node(
             }
             style.read_only = *read_only;
             style.placeholder = placeholder.clone();
-            style.password = *password;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
@@ -3149,7 +3141,7 @@ fn build_node(
             style.line_spacing = *line_spacing;
             {
                 let text = resolve(text, data);
-                let (editor, geometry) = state.text_editor(name, &text, false, &style, true);
+                let (editor, geometry) = state.text_editor(name, &text, &style, true);
                 let focused = state.focused_text.as_deref() == Some(name.as_str());
                 let caret_visible = state.caret_visible(name);
                 view.self_drawn_text_edit(
@@ -3241,7 +3233,7 @@ fn build_node(
                     ..TextEditStyle::default()
                 };
                 let (editor, geometry) =
-                    state.text_editor(&edit_name, &style.text, false, &edit_style, false);
+                    state.text_editor(&edit_name, &style.text, &edit_style, false);
                 view.drop_down_button_edit(
                     name.clone(),
                     style,
@@ -4084,11 +4076,10 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "type",
             "name",
             "text",
-            "numeric_mode",
+            "text_type",
             "read_only",
             "integer_range",
             "placeholder",
-            "password",
             "max_length",
             "keep_selection_on_blur",
             "selection_background",
@@ -4104,7 +4095,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "auto_wrap",
             "read_only",
             "placeholder",
-            "password",
             "max_length",
             "keep_selection_on_blur",
             "selection_background",
@@ -4216,14 +4206,10 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned();
-            let numeric_mode = object
-                .get("numeric_mode")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             Ok(Node::TextEdit {
                 name,
                 text,
-                numeric_mode,
+                text_type: text_type_attr(object)?,
                 read_only: bool_attr(object, "read_only")?,
                 integer_range: integer_range_attr(object)?,
                 placeholder: object
@@ -4231,7 +4217,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned(),
-                password: bool_attr(object, "password")?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
@@ -4267,7 +4252,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned(),
-                password: bool_attr(object, "password")?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
@@ -5045,6 +5029,18 @@ fn max_length_attr(object: &serde_json::Map<String, Value>) -> Result<Option<usi
     Ok((value > 0).then_some(value as usize))
 }
 
+fn text_type_attr(object: &serde_json::Map<String, Value>) -> Result<TextType, LayoutError> {
+    let Some(value) = object.get("text_type") else {
+        return Ok(TextType::PureText);
+    };
+    let index = value
+        .as_u64()
+        .and_then(|value| u8::try_from(value).ok())
+        .and_then(TextType::from_index)
+        .ok_or_else(|| LayoutError::new("text_type 必须是 0(纯文本)/1(数值)/2(密码)/3(富文本)"))?;
+    Ok(index)
+}
+
 fn integer_range_attr(
     object: &serde_json::Map<String, Value>,
 ) -> Result<Option<(u32, u32)>, LayoutError> {
@@ -5224,7 +5220,7 @@ mod tests {
                             ]
                         },
                         { "type": "text_block", "text": "自动换行测试", "max_lines": 2 },
-                        { "type": "text_edit", "name": "num", "text": "42", "numeric_mode": true }
+                        { "type": "text_edit", "name": "num", "text": "42", "text_type": 1 }
                     ]
                 }
             }"##,
@@ -6416,13 +6412,45 @@ mod tests {
     }
 
     #[test]
+    fn text_edit_text_type_parses_and_validates() {
+        let cases = [
+            (0, TextType::PureText),
+            (1, TextType::NumericText),
+            (2, TextType::PasswordText),
+            (3, TextType::RichText),
+        ];
+        for (index, expected) in cases {
+            let json = format!(
+                r#"{{ "page": {{ "children": [ {{ "type": "text_edit", "name": "input", "text": "", "text_type": {index} }} ] }} }}"#
+            );
+            let mut layout = AppLayout::parse(&json).expect("text_type");
+            layout.host_size = (400.0, 200.0);
+            panel_view(&mut layout, &serde_json::json!({}));
+            assert_eq!(layout.state.text_edits["input"].style.text_type, expected);
+        }
+
+        let bad = r#"{ "page": { "children": [
+            { "type": "text_edit", "name": "input", "text": "", "text_type": 4 }
+        ] } }"#;
+        assert!(AppLayout::parse(bad).is_err(), "text_type 只接受 0-3");
+
+        let old = r#"{ "page": { "children": [
+            { "type": "text_edit", "name": "input", "text": "", "numeric_mode": true }
+        ] } }"#;
+        assert!(
+            AppLayout::parse(old).is_err(),
+            "numeric_mode 已并入 text_type"
+        );
+    }
+
+    #[test]
     fn text_edit_json_attrs_reach_style_and_editor() {
         let mut layout = AppLayout::parse(
             r#"{
                 "page": { "children": [
                     { "type": "text_edit", "name": "input", "text": "",
                       "read_only": true, "integer_range": [0, 255],
-                      "placeholder": "输入", "password": true, "max_length": 6 }
+                      "placeholder": "输入", "text_type": 2, "max_length": 6 }
                 ] }
             }"#,
         )
@@ -6432,7 +6460,7 @@ mod tests {
         let state = &layout.state.text_edits["input"];
         assert!(state.style.read_only);
         assert_eq!(state.style.integer_range, Some((0, 255)));
-        assert!(state.style.password);
+        assert_eq!(state.style.text_type, TextType::PasswordText);
         assert_eq!(state.style.max_length, Some(6));
         assert_eq!(state.style.placeholder, "输入");
         assert!(state.editor.borrow().is_password());
@@ -6682,7 +6710,7 @@ mod tests {
         let mut layout = AppLayout::parse(
             r#"{
                 "page": { "children": [
-                    { "type": "text_edit", "name": "count", "text": "1", "numeric_mode": true },
+                    { "type": "text_edit", "name": "count", "text": "1", "text_type": 1 },
                     { "type": "text_edit", "name": "text", "text": "a" }
                 ] }
             }"#,
@@ -6697,7 +6725,10 @@ mod tests {
             (0.0, 0.0),
             &AppEvent::RegionClicked("count".to_owned()),
         );
-        assert!(layout.state.text_edits["count"].numeric);
+        assert_eq!(
+            layout.state.text_edits["count"].text_type,
+            TextType::NumericText
+        );
         assert!(
             layout.text_caret_area().is_none(),
             "数字模式不上报 IME 光标"

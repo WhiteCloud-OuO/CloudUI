@@ -36,7 +36,7 @@ pub(crate) struct App {
     status: String,
     /// 子页面编辑框的内容，回填进共享 data。
     note: String,
-    /// 数字编辑框（numeric_mode）的内容。
+    /// 数字编辑框（`text_type = 1`）的内容。
     count: String,
     /// 面板层级 / 几何持久化文件；`None` 表示不落盘（测试 / 无状态运行）。
     save_path: Option<PathBuf>,

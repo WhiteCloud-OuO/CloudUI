@@ -99,7 +99,7 @@ cargo run --release -p cloud-ui-demo
 `src/demo.json`、P0 窗口在 `src/p0.json`、子窗口在 `src/child.json`，对应后端是同名 `.rs`，
 `main.rs` 只做入口与托盘选项。后端按控件拆成独立的事件处理函数，`src/macros.rs` 是示例级宏，
 不是库 API。示例使用本地宏减少路由样板，宏不是 `cloud-ui` 公共 API，可按同样结构自行实现。
-主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、numeric_mode、
+主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、text_type 数值输入、
 CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
 `apps/quickfontbox` 是 QuickFontBox 复合控件 demo：主页面在 `app.json`，后端在 `app.rs`，

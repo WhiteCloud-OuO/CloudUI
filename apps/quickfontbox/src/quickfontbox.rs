@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use cloud_ui::{
     AppEvent, Application, Context, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
-    TextEditField, TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
+    TextEditField, TextEditStyle, TextListState, TextType, Theme, View, WindowId, WindowOptions,
 };
 use cloud_ui_render::Document;
 use cloud_ui_render::system_fonts;
@@ -560,7 +560,7 @@ fn size_edit_style(theme: &Theme) -> TextEditStyle {
         size: label.size,
         font: label.slot,
         text_color: Some(label.color),
-        numeric_mode: true,
+        text_type: TextType::NumericText,
         ..theme.text_edit()
     }
 }

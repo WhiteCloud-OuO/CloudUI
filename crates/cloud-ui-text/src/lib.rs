@@ -12,8 +12,8 @@ pub mod layout;
 
 pub use layout::{Caret, LayoutRect, LayoutStyle, Line, TextLayout, layout};
 
-/// 密码模式每个 grapheme 显示的字符。
-pub const MASK: &str = "•";
+/// 密码模式每个 grapheme 显示的字符（半角星号）。
+pub const MASK: &str = "*";
 
 /// 光标在双向文字交界处画在哪一侧。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -152,6 +152,95 @@ pub fn numeric_valid(text: &str) -> bool {
     true
 }
 
+/// 密码文本的合法字符：ASCII 字母 / 数字 / 半角标点。
+///
+/// 中文、空格、全角标点、emoji 等都会被拒绝。
+fn password_valid(text: &str) -> bool {
+    text.chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch.is_ascii_punctuation())
+}
+
+/// 是否包含 emoji（含变体选择符、ZWJ、肤色、区域旗帜等）。
+///
+/// 没有引入 emoji 数据表，这里按 Unicode 表情块做保守判断；
+/// 普通中文、拉丁字母与半角标点不受影响。
+fn contains_emoji(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x1F000..=0x1FAFF   // 表情、象形符号、旗帜、肤色
+                | 0x2600..=0x27BF // 杂项符号 / 装饰符号
+                | 0x2B00..=0x2BFF // 杂项符号与箭头
+                | 0xFE00..=0xFE0F // 变体选择符
+                | 0x200D           // 零宽连接符
+                | 0x20E3           // 组合用按键帽
+                | 0xE0020..=0xE007F // 标签字符
+        )
+    })
+}
+
+/// 单行编辑框的文本类型。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TextType {
+    /// 0：纯文本，接受任何文字但不含 emoji。
+    #[default]
+    PureText,
+    /// 1：数值，只允许数字、最左侧负号与最多一个小数点。
+    NumericText,
+    /// 2：密码，只允许 ASCII 字母 / 数字 / 半角标点，显示为 `*`，禁止复制剪切粘贴。
+    PasswordText,
+    /// 3：富文本，纯文本再加上 emoji。
+    RichText,
+}
+
+impl TextType {
+    /// JSON / FFI 用的序号。
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::PureText => 0,
+            Self::NumericText => 1,
+            Self::PasswordText => 2,
+            Self::RichText => 3,
+        }
+    }
+
+    /// 从序号还原；超出 `0..=3` 返回 `None`。
+    pub const fn from_index(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::PureText),
+            1 => Some(Self::NumericText),
+            2 => Some(Self::PasswordText),
+            3 => Some(Self::RichText),
+            _ => None,
+        }
+    }
+
+    /// 是否数值模式。
+    pub const fn is_numeric(self) -> bool {
+        matches!(self, Self::NumericText)
+    }
+
+    /// 是否密码模式。
+    pub const fn is_password(self) -> bool {
+        matches!(self, Self::PasswordText)
+    }
+
+    /// 是否关闭输入法（数值 / 密码 / 整数范围都不走 IME）。
+    pub const fn needs_ime_off(self, integer_range: bool) -> bool {
+        self.is_numeric() || self.is_password() || integer_range
+    }
+
+    /// 一段整文本是否符合该类型。
+    fn accepts(self, text: &str) -> bool {
+        match self {
+            Self::PureText => !contains_emoji(text),
+            Self::NumericText => numeric_valid(text),
+            Self::PasswordText => password_valid(text),
+            Self::RichText => true,
+        }
+    }
+}
+
 /// 撤销栈里的一份正文与光标快照。
 #[derive(Debug, Clone)]
 struct Snapshot {
@@ -177,10 +266,9 @@ pub struct Editor {
     cursor: Cursor,
     preedit: Option<Preedit>,
     revision: u64,
-    numeric: bool,
+    text_type: TextType,
     integer_range: Option<(u32, u32)>,
     read_only: bool,
-    password: bool,
     max_length: Option<usize>,
     /// 每次撤销回退到的「编辑前」快照。
     history: Vec<Snapshot>,
@@ -199,10 +287,9 @@ impl Editor {
             cursor,
             preedit: None,
             revision: 0,
-            numeric: false,
+            text_type: TextType::default(),
             integer_range: None,
             read_only: false,
-            password: false,
             max_length: None,
             history: Vec::new(),
             redo: Vec::new(),
@@ -215,19 +302,7 @@ impl Editor {
     /// 输入过程中只限制上限，`min` 在外部赋值 / 提交时校验。
     pub fn integer_range(mut self, range: Option<(u32, u32)>) -> Self {
         self.integer_range = range;
-        if let Some((min, max)) = range {
-            let text = self.text.trim();
-            let valid = integer_text_valid(text, max)
-                && (text.is_empty() || text.parse::<u32>().is_ok_and(|value| value >= min));
-            if !valid {
-                self.text.clear();
-                self.cursor = Cursor::at(0);
-            } else if self.text != text {
-                self.text = text.to_owned();
-                self.cursor = self.cursor.clamp(&self.text);
-            }
-            self.numeric = false;
-        }
+        self.validate_initial();
         self
     }
 
@@ -253,20 +328,10 @@ impl Editor {
         self.integer_range = range;
     }
 
-    /// 只有数字能输入（允许最左侧负号与最多一个小数点）。
-    pub fn numeric(mut self, numeric: bool) -> Self {
-        self.numeric = numeric;
-        if numeric && !numeric_valid(&self.text) {
-            // 初始文本不是合法数字时清空，避免显示非法内容。
-            self.text.clear();
-            self.cursor = Cursor::at(0);
-        }
-        self
-    }
-
-    /// 显示成圆点。
-    pub fn password(mut self, password: bool) -> Self {
-        self.password = password;
+    /// 设置文本类型；初始文本不符合类型时清空，避免显示非法内容。
+    pub fn text_type(mut self, text_type: TextType) -> Self {
+        self.text_type = text_type;
+        self.validate_initial();
         self
     }
 
@@ -276,14 +341,40 @@ impl Editor {
         self
     }
 
-    /// 运行时切换密码显示。
-    pub fn set_password(&mut self, password: bool) {
-        self.password = password;
+    /// 运行时切换文本类型；已有文本不回溯校验。
+    pub fn set_text_type(&mut self, text_type: TextType) {
+        if self.text_type != text_type {
+            self.text_type = text_type;
+            self.preedit = None;
+        }
     }
 
     /// 运行时切换最大长度；已有文本不截断。
     pub fn set_max_length(&mut self, max_length: Option<usize>) {
         self.max_length = max_length;
+    }
+
+    /// 初始文本按当前类型校验；数值 / 整数先 trim。
+    fn validate_initial(&mut self) {
+        let numeric = self.integer_range.is_some() || self.text_type.is_numeric();
+        let text = if numeric {
+            self.text.trim()
+        } else {
+            self.text.as_str()
+        };
+        let valid = if let Some((min, max)) = self.integer_range {
+            integer_text_valid(text, max)
+                && (text.is_empty() || text.parse::<u32>().is_ok_and(|value| value >= min))
+        } else {
+            self.text_type.accepts(text)
+        };
+        if !valid {
+            self.text.clear();
+            self.cursor = Cursor::at(0);
+        } else if self.text != text {
+            self.text = text.to_owned();
+            self.cursor = self.cursor.clamp(&self.text);
+        }
     }
 
     /// 正文。
@@ -319,17 +410,17 @@ impl Editor {
 
     /// 是否密码模式。
     pub fn is_password(&self) -> bool {
-        self.password
+        self.text_type.is_password()
     }
 
     /// 是否数字输入模式。
     pub fn is_numeric(&self) -> bool {
-        self.numeric
+        self.text_type.is_numeric()
     }
 
-    /// 显示用文本：密码模式每个 grapheme 换成一个圆点。
+    /// 显示用文本：密码模式每个 grapheme 换成一个半角星号。
     pub fn display_text(&self) -> Cow<'_, str> {
-        if self.password {
+        if self.text_type.is_password() {
             Cow::Owned(MASK.repeat(self.text.graphemes(true).count()))
         } else {
             Cow::Borrowed(&self.text)
@@ -338,26 +429,19 @@ impl Editor {
 
     /// 外部 data 改了文本：保留光标位置并夹到新文本里。
     ///
-    /// 数字模式先 trim 再按整段校验；不合法时保持原文本。
+    /// 数值 / 整数范围先 trim 再按整段校验；其他类型按字符集校验。不合法时保持原文本。
     pub fn set_text(&mut self, text: &str) -> bool {
-        let text = if let Some((min, max)) = self.integer_range {
-            let trimmed = text.trim();
-            if !integer_text_valid(trimmed, max) {
-                return false;
-            }
-            if !trimmed.is_empty() && !trimmed.parse::<u32>().is_ok_and(|value| value >= min) {
-                return false;
-            }
-            trimmed
-        } else if self.numeric {
-            let trimmed = text.trim();
-            if !numeric_valid(trimmed) {
-                return false;
-            }
-            trimmed
+        let numeric = self.integer_range.is_some() || self.text_type.is_numeric();
+        let text = if numeric { text.trim() } else { text };
+        let valid = if let Some((min, max)) = self.integer_range {
+            integer_text_valid(text, max)
+                && (text.is_empty() || text.parse::<u32>().is_ok_and(|value| value >= min))
         } else {
-            text
+            self.text_type.accepts(text)
         };
+        if !valid {
+            return false;
+        }
         if self.text == text {
             self.cursor = self.cursor.clamp(text);
             return false;
@@ -380,27 +464,22 @@ impl Editor {
             return false;
         }
         let range = self.cursor.selection();
-        if let Some((_, max)) = self.integer_range {
+        if !input.is_empty() {
+            // 按「替换后的整段文本」判断，数字模式因此允许 `-` / 一个小数点的中间态。
             let mut candidate =
                 String::with_capacity(self.text.len().saturating_sub(range.len()) + input.len());
             candidate.push_str(&self.text[..range.start]);
             candidate.push_str(input);
             candidate.push_str(&self.text[range.end..]);
-            if !integer_text_valid(&candidate, max) {
+            let accepted = if let Some((_, max)) = self.integer_range {
+                integer_text_valid(&candidate, max)
+            } else {
+                self.text_type.accepts(&candidate)
+            };
+            if !accepted {
                 return false;
             }
-        } else if self.numeric {
-            // 数字模式按「替换后的整段文本」判断，允许 `-` / 一个小数点的中间态。
-            let mut candidate =
-                String::with_capacity(self.text.len().saturating_sub(range.len()) + input.len());
-            candidate.push_str(&self.text[..range.start]);
-            candidate.push_str(input);
-            candidate.push_str(&self.text[range.end..]);
-            if !numeric_valid(&candidate) {
-                return false;
-            }
-        }
-        if input.is_empty() {
+        } else {
             return false;
         }
         let selected = self.text[range.clone()].graphemes(true).count();
@@ -530,14 +609,17 @@ impl Editor {
         (!range.is_empty()).then(|| &self.text[range])
     }
 
-    /// 复制选区。
+    /// 复制选区；密码文本禁止复制。
     pub fn copy(&self) -> Option<&str> {
+        if self.text_type.is_password() {
+            return None;
+        }
         self.selected_text()
     }
 
-    /// 剪切选区。
+    /// 剪切选区；密码文本禁止剪切。
     pub fn cut(&mut self) -> Option<String> {
-        if self.read_only {
+        if self.read_only || self.text_type.is_password() {
             return None;
         }
         let range = self.cursor.selection();
@@ -554,8 +636,11 @@ impl Editor {
         Some(cut)
     }
 
-    /// 粘贴文本，等同一次插入。
+    /// 粘贴文本；密码文本禁止粘贴到框里。
     pub fn paste(&mut self, text: &str) -> bool {
+        if self.text_type.is_password() {
+            return false;
+        }
         self.insert(text)
     }
 
@@ -608,7 +693,8 @@ impl Editor {
             return;
         }
         let text = text.into();
-        if text.is_empty() {
+        if text.is_empty() || !self.text_type.accepts(&text) {
+            // 密码 / 纯文本不接受含非法字符的组合串，避免组合期间显示中文或 emoji。
             self.preedit = None;
             return;
         }

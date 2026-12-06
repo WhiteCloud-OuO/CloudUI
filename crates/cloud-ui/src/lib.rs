@@ -69,6 +69,7 @@ pub use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Insets, Justify, LayoutKind, LayoutResult, Node,
     NodeId, NodeKind, PageTree, Point, Position, Rect, Size, SizeSpec,
 };
+pub use cloud_ui_text::TextType;
 pub use cloud_ui_types::{
     BarTheme, CandidateTheme, ItemNumberStyle, LayoutMode, ThemeColor, ThemeError, ThemeFile,
     TipTheme,

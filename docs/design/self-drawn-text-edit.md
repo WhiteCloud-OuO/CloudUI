@@ -252,20 +252,27 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 焦点相关：`keep_selection_on_blur` 缺省 `false`，失去焦点（点到别处 / 窗口失活）时
 取消选中、保留光标；设为 `true` 时保留选中文本。
 
-数字模式（`numeric_mode`）与旧的 RichEdit 编辑框一致：只允许数字、最左侧负号与最多一个
-小数点，按「替换后的整段文本」校验（`.5`、`1.2.3`、字母都会被拒绝）；同时不向窗口壳上报
-IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
+单行编辑框用 `text_type`（`cloud_ui_text::TextType`）选择文本类型：
 
-`integer_range = Some((min, max))` 优先于数字模式：只允许 0-9，输入过程中限制上限 `max`，
+- `0` 纯文本（缺省）：接受任何文字，但拒绝 emoji；
+- `1` 数值：只允许数字、最左侧负号与最多一个小数点，按「替换后的整段文本」校验
+  （`.5`、`1.2.3`、字母都会被拒绝）；
+- `2` 密码：只允许 ASCII 字母 / 数字 / 半角标点，中文、空格、全角标点、emoji 都会被拒绝；
+  每个 grapheme 显示成半角 `*`，并禁止复制、剪切与粘贴到框里；
+- `3` 富文本：纯文本再加上 emoji。
+
+数值（以及 `integer_range`）不向窗口壳上报 IME 光标、忽略 `WM_IME_COMPOSITION`，不接输入法。
+密码也关闭输入法，避免组合串把真实字符画出来。
+
+`integer_range = Some((min, max))` 优先于 `text_type`：只允许 0-9，输入过程中限制上限 `max`，
 外部赋值 / 提交时再检查 `min`；空串允许。整数范围同样关闭输入法。
 
 `read_only = true` 时仍可聚焦、选择、复制和移动光标，但插入、删除、剪切、粘贴、输入法提交
 与撤销 / 重做都会被忽略。
 
-`placeholder` 在正文和组合串都为空时画一段浅色提示；`password = true` 每个 grapheme
-显示成一个圆点，但命中测试、光标与剪贴板仍用真实文本；`max_length` 按 grapheme 截断
-输入与粘贴。JSON `text_edit` / `text_box` 都支持 `read_only`、`placeholder`、`password`、
-`max_length`，数字模式的 `numeric_mode` 与 `integer_range` 只在 `text_edit` 上生效。
+`placeholder` 在正文和组合串都为空时画一段浅色提示；`max_length` 按 grapheme 截断输入与粘贴。
+JSON `text_edit` 支持 `text_type`、`read_only`、`integer_range`、`placeholder`、`max_length`；
+`text_box` 支持 `read_only`、`placeholder`、`max_length`，文本类型固定为纯文本。
 
 对话框里的多行输入可以拖动竖向 / 横向滚动条（滚轮仍可用），拖动后同样停止光标跟随。
 

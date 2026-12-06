@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use cloud_ui_core::Rect;
 use cloud_ui_render::{Color, Element, FontSlot, ScrollAxis, ScrollHandle, ScrollTarget};
-use cloud_ui_text::{Editor, LayoutStyle, TextLayout};
+use cloud_ui_text::{Editor, LayoutStyle, TextLayout, TextType};
 
 /// 多行编辑框竖向滚动条宽度（点）。
 const SCROLLBAR_WIDTH: f32 = 6.0;
@@ -140,18 +140,15 @@ pub struct TextEditStyle {
     /// 空文本时显示的提示文字；空串 = 不显示。
     pub placeholder: String,
 
-    /// 密码模式：文字按圆点显示，真实文本仍照常读写。
-    pub password: bool,
-
     /// 最多允许的 grapheme 数；`None` = 不限。
     pub max_length: Option<usize>,
 
-    /// 只允许数字、最左侧负号与最多一个小数点；只对单行 `text_edit` 生效。
+    /// 文本类型（纯文本 / 数值 / 密码 / 富文本）；只对单行 `text_edit` 生效。
     ///
-    /// 打开后不建 TSF / 输入法上下文；粘贴与程序赋值会先 trim，整段不合法时保持原文本。
-    pub numeric_mode: bool,
+    /// 数值与密码不建 TSF / 输入法上下文；数值赋值会先 trim，整段不合法时保持原文本。
+    pub text_type: TextType,
 
-    /// 只允许 0-9 数字且数值落在范围内（含端点）；`Some` 时优先于 `numeric_mode`，只对单行生效。
+    /// 只允许 0-9 数字且数值落在范围内（含端点）；`Some` 时优先于 `text_type`，只对单行生效。
     pub integer_range: Option<(u32, u32)>,
 
     /// 自动换行；多行编辑框设为 `false` 时内容超宽会出现底部水平滚动条。
@@ -183,9 +180,8 @@ impl Default for TextEditStyle {
             font: FontSlot::Candidate,
             read_only: false,
             placeholder: String::new(),
-            password: false,
             max_length: None,
-            numeric_mode: false,
+            text_type: TextType::PureText,
             integer_range: None,
             auto_line_wrap: true,
             line_spacing: 6,

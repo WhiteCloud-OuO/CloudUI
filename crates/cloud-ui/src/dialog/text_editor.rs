@@ -103,19 +103,16 @@ impl TextEditor {
         let margin = template.margin();
         let editor = Rc::new(RefCell::new(
             Editor::new(text)
-                .numeric(style.numeric_mode)
+                .text_type(style.text_type)
                 .integer_range(style.integer_range)
-                .password(style.password)
                 .max_length(style.max_length)
                 .read_only(style.read_only),
         ));
         editor.borrow_mut().select_all();
-        let ime_off = style.numeric_mode
-            || style.integer_range.is_some()
-            || style.read_only
-            || style.password;
+        let ime_off =
+            style.read_only || style.text_type.needs_ime_off(style.integer_range.is_some());
         if ime_off {
-            // 数字 / 整数范围 / 只读输入不要输入法：关掉这个窗口的输入上下文。
+            // 数值 / 密码 / 整数范围 / 只读输入不要输入法：关掉这个窗口的输入上下文。
             unsafe {
                 let _ = ImmAssociateContext(hwnd, HIMC::default());
             }
@@ -497,7 +494,7 @@ impl TextEditor {
                 0x2D if shift => {
                     handled = true;
                     if let Some(text) = clipboard::text(self.template.hwnd()) {
-                        changed = editor.insert(&text);
+                        changed = editor.paste(&text);
                     }
                 }
                 0x41 if ctrl => {
@@ -520,7 +517,7 @@ impl TextEditor {
                 0x56 if ctrl => {
                     handled = true;
                     if let Some(text) = clipboard::text(self.template.hwnd()) {
-                        changed = editor.insert(&text);
+                        changed = editor.paste(&text);
                     }
                 }
                 0x5A if ctrl && shift => {
@@ -585,15 +582,16 @@ impl TextEditor {
             }
         }
         let hwnd = self.template.hwnd();
-        let (can_undo, can_redo, can_cut) = {
+        let (can_undo, can_redo, can_cut, can_paste) = {
             let editor = self.editor.borrow();
+            let password = editor.is_password();
             (
                 editor.can_undo(),
                 editor.can_redo(),
-                editor.cursor().has_selection(),
+                !password && editor.cursor().has_selection(),
+                !password && clipboard::text(hwnd).is_some(),
             )
         };
-        let can_paste = clipboard::text(hwnd).is_some();
         let Some(action) = crate::text_menu::show(
             hwnd,
             crate::text_menu::TextMenuState {
@@ -625,7 +623,7 @@ impl TextEditor {
                     false
                 }
                 crate::text_menu::TextMenuAction::Paste => {
-                    clipboard::text(hwnd).is_some_and(|text| editor.insert(&text))
+                    clipboard::text(hwnd).is_some_and(|text| editor.paste(&text))
                 }
                 crate::text_menu::TextMenuAction::SelectAll => {
                     editor.select_all();

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use cloud_ui::{
     Align, AppEvent, Application, Context, Edges, Rect, SelfDrawingPanelStyle,
-    SelfDrawingPanelText, StackStyle, TextEditField, TextEditStyle, Theme, View, WindowId,
-    WindowOptions,
+    SelfDrawingPanelText, StackStyle, TextEditField, TextEditStyle, TextType, Theme, View,
+    WindowId, WindowOptions,
 };
 use cloud_ui_render::{Color, Document, Element, Pixmap};
 use tiny_skia::{FillRule, Mask, PathBuilder, PremultipliedColorU8, Transform};
@@ -397,7 +397,7 @@ struct ColorPopup {
 fn channel_edit_style(theme: &Theme) -> TextEditStyle {
     let mut style = theme.text_edit();
     style.integer_range = Some((0, 255));
-    style.numeric_mode = true;
+    style.text_type = TextType::NumericText;
     style.keep_selection_on_blur = false;
     style
 }

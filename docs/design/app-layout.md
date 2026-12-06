@@ -97,7 +97,7 @@ run_native(options, App { layout, ... })?;
 { "type": "text_block", "text": "一段会自动换行的说明", "max_lines": 3 }
 { "type": "text_button", "name": "ok", "text": "确定" }
 { "type": "text_edit", "name": "input", "text": "{{user.name}}" }
-{ "type": "text_edit", "name": "count", "text": "42", "numeric_mode": true }
+{ "type": "text_edit", "name": "count", "text": "42", "text_type": 1 }
 { "type": "text_box", "name": "notes", "text": "第一行\n第二行", "height": 80 }
 { "type": "radio_button", "name": "mode-a", "group": "mode", "index": 0, "value": "{{mode_a}}" }
 { "type": "check_box", "name": "remember", "value": "{{remember}}" }
@@ -113,13 +113,18 @@ run_native(options, App { layout, ... })?;
 | `text` / `label` | `text` | 单行文字；`style`：`normal`（缺省）/ `muted` / `title` |
 | `text_block` | `text` | 多行文字；`auto_wrap` 缺省 `true`，`max_lines` 缺省 `0`（不限），`ellipsis` 缺省 `true` |
 | `text_button` / `button` | `name`、`text` | `name` 是 `AppEvent::RegionClicked` 收到的区域名 |
-| `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`numeric_mode` 打开数字输入模式（只允许数字、最左侧负号与最多一个小数点，并关闭输入法） |
+| `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`text_type` 选择文本类型（见下表） |
 | `text_box` | `name` | 多行编辑框；`height` 缺省 80，`auto_wrap` 可绑定 |
 
 `text_edit` / `text_box` 还支持这些外观 / 行为属性：
 
 | 属性 | 缺省 | 说明 |
 |---|---|---|
+| `text_type` | `0` | 仅 `text_edit`：`0` 纯文本（接受任何文字，不接受 emoji）/ `1` 数值（数字、最左侧负号、最多一个小数点）/ `2` 密码（ASCII 字母数字与半角标点，显示为 `*`，禁止复制剪切粘贴）/ `3` 富文本（纯文本 + emoji）；数值与密码关闭输入法 |
+| `integer_range` | — | 仅 `text_edit`：`[min, max]`，只允许 0-9 整数并限制上限；优先于 `text_type` |
+| `read_only` | `false` | 只读：可聚焦、选择、复制、移动光标，不能修改正文 |
+| `placeholder` | 空 | 正文与组合串都为空时显示的提示文字 |
+| `max_length` | 不限 | 按 grapheme 计算的最大长度 |
 | `keep_selection_on_blur` | `false` | 取消焦点时是否保留选中文本；`false` 时取消选中、只留光标 |
 | `selection_background` | 主题高亮色 | 选中文本的背景色，`#AARRGGBB` 或 `#RRGGBB` |
 | `selection_color` | 白色 | 选中文本的字色，`#AARRGGBB` 或 `#RRGGBB` |

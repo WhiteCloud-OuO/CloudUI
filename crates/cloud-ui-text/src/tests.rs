@@ -121,14 +121,16 @@ fn max_length_counts_graphemes() {
     assert!(!editor.insert("d"));
     assert_eq!(editor.text(), "abc");
 
-    let mut editor = Editor::new("").max_length(Some(2));
+    let mut editor = Editor::new("")
+        .text_type(TextType::RichText)
+        .max_length(Some(2));
     assert!(editor.insert("👨‍👩‍👧‍👦x"));
     assert_eq!(editor.text(), "👨‍👩‍👧‍👦x");
 }
 
 #[test]
-fn numeric_mode_allows_sign_and_one_decimal_point() {
-    let mut editor = Editor::new("").numeric(true);
+fn numeric_text_allows_sign_and_one_decimal_point() {
+    let mut editor = Editor::new("").text_type(TextType::NumericText);
     assert!(!editor.insert("a1b2"), "整段不合法就拒绝，不再过滤");
     assert_eq!(editor.text(), "");
     assert!(editor.insert("12"));
@@ -139,11 +141,11 @@ fn numeric_mode_allows_sign_and_one_decimal_point() {
     assert_eq!(editor.text(), "12.5");
 
     // 负号只能在最前面。
-    let mut editor = Editor::new("1").numeric(true);
+    let mut editor = Editor::new("1").text_type(TextType::NumericText);
     assert!(!editor.insert("-"));
     assert!(editor.insert("2"));
 
-    let mut editor = Editor::new("").numeric(true);
+    let mut editor = Editor::new("").text_type(TextType::NumericText);
     assert!(editor.insert("-"));
     assert!(editor.insert("0"));
     assert!(editor.insert("."));
@@ -158,8 +160,8 @@ fn numeric_mode_allows_sign_and_one_decimal_point() {
 }
 
 #[test]
-fn numeric_mode_validates_external_text() {
-    let mut editor = Editor::new("12").numeric(true);
+fn numeric_text_validates_external_text() {
+    let mut editor = Editor::new("12").text_type(TextType::NumericText);
     assert!(!editor.set_text("abc"));
     assert_eq!(editor.text(), "12");
     assert!(editor.set_text(" 4.5 "));
@@ -168,14 +170,62 @@ fn numeric_mode_validates_external_text() {
     assert_eq!(editor.text(), "4.5");
 
     // 初始文本非法时清空。
-    assert_eq!(Editor::new("abc").numeric(true).text(), "");
-    assert_eq!(Editor::new("-2.5").numeric(true).text(), "-2.5");
+    assert_eq!(
+        Editor::new("abc").text_type(TextType::NumericText).text(),
+        ""
+    );
+    assert_eq!(
+        Editor::new("-2.5").text_type(TextType::NumericText).text(),
+        "-2.5"
+    );
+}
+
+#[test]
+fn pure_text_accepts_chinese_but_rejects_emoji() {
+    let mut editor = Editor::new("").text_type(TextType::PureText);
+    assert!(editor.insert("中文"));
+    assert!(editor.insert("abc"));
+    assert!(editor.insert("-+*/"));
+    assert!(!editor.insert("😀"), "纯文本不接受 emoji");
+    assert_eq!(editor.text(), "中文abc-+*/");
+    assert!(!editor.set_text("x😀"));
+    assert_eq!(editor.text(), "中文abc-+*/");
+}
+
+#[test]
+fn rich_text_accepts_emoji() {
+    let mut editor = Editor::new("").text_type(TextType::RichText);
+    assert!(editor.insert("😀"));
+    assert!(editor.insert("中文"));
+    assert_eq!(editor.text(), "😀中文");
 }
 
 #[test]
 fn password_hides_each_grapheme() {
-    let editor = Editor::new("ab👨‍👩‍👧‍👦").password(true);
-    assert_eq!(editor.display_text(), "•••");
+    let editor = Editor::new("ab+-").text_type(TextType::PasswordText);
+    assert_eq!(editor.display_text(), "****");
+}
+
+#[test]
+fn password_only_accepts_ascii_letters_digits_and_punctuation() {
+    let mut editor = Editor::new("").text_type(TextType::PasswordText);
+    assert!(editor.insert("abcXYZ0123-_.!"));
+    assert!(!editor.insert("中"), "密码不接受中文");
+    assert!(!editor.insert(" "), "密码不接受空格");
+    assert!(!editor.insert("，"), "密码不接受全角标点");
+    assert!(!editor.insert("😀"), "密码不接受 emoji");
+    assert_eq!(editor.text(), "abcXYZ0123-_.!");
+}
+
+#[test]
+fn password_blocks_copy_cut_and_paste() {
+    let mut editor = Editor::new("abc").text_type(TextType::PasswordText);
+    editor.set_cursor(Cursor::span(0, 2));
+    assert_eq!(editor.copy(), None);
+    assert_eq!(editor.cut(), None);
+    assert_eq!(editor.text(), "abc");
+    assert!(!editor.paste("xy"));
+    assert_eq!(editor.text(), "abc");
 }
 
 #[test]

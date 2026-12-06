@@ -81,12 +81,12 @@
             "type": "stem",
             "layout": { "direction": "row", "gap": 12 },
             "children": [
-              { "type": "label", "text": "numeric_mode：", "style": "muted" },
+              { "type": "label", "text": "text_type = 1：", "style": "muted" },
               {
                 "type": "text_edit",
                 "name": "p0-number",
                 "text": "{{numeric}}",
-                "numeric_mode": true
+                "text_type": 1
               },
               { "type": "label", "text": "{{numeric_text}}", "style": "muted" }
             ]

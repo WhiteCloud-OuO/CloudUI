@@ -328,6 +328,7 @@ fn original_position(editor: &Editor, display: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TextType;
 
     fn measure(text: &str) -> f32 {
         text.graphemes(true).count() as f32 * 10.0
@@ -458,7 +459,7 @@ mod tests {
 
     #[test]
     fn password_layout_uses_masked_positions() {
-        let mut editor = Editor::new("ab").password(true);
+        let mut editor = Editor::new("ab").text_type(TextType::PasswordText);
         editor.set_cursor(Cursor::at(2));
         let layout = layout(&editor, style(100.0, false), measure);
         assert_eq!(layout.caret.x, 20.0);

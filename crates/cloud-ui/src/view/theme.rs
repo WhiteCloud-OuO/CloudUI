@@ -4,6 +4,7 @@
 //! `cloud_ui_types` 的 `ThemeFile`，两者互不替换。
 
 use cloud_ui_render::{Color, FontSlot};
+use cloud_ui_text::TextType;
 
 use super::{
     ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle,
@@ -282,9 +283,8 @@ impl Theme {
             font: FontSlot::Candidate,
             read_only: false,
             placeholder: String::new(),
-            password: false,
             max_length: None,
-            numeric_mode: false,
+            text_type: TextType::PureText,
             integer_range: None,
             auto_line_wrap: true,
             line_spacing: 6,
