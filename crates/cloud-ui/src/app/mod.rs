@@ -835,10 +835,13 @@ fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
     let store = ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
     let store_unknown: windows::core::IUnknown = store.to_interface();
     match crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown) {
-        Ok(context) => Some(SelfDrawnTsf {
-            context,
-            _store: store,
-        }),
+        Ok(context) => {
+            crate::text_tsf::debug_log(|| "自绘编辑框 TSF 会话已创建".to_owned());
+            Some(SelfDrawnTsf {
+                context,
+                _store: store,
+            })
+        }
         Err(error) => {
             tracing::warn!(%error, "自绘编辑框：TSF 初始化失败，退回 IMM32");
             None
@@ -1487,23 +1490,18 @@ impl AppWindow {
             right: screen.x + 1,
             bottom: screen.y + caret_height,
         };
-        #[cfg(feature = "self-drawn-text")]
-        crate::text_tsf::debug_log(|| {
-            format!(
-                "apply_ime_caret：内容 ({x:.1},{y:.1}) 高 {height:.1} dpi {dpi} margin {margin} → 客户 ({},{}) 屏幕 l/t/b ({},{},{}) 缓存 {:?}",
-                point.x,
-                point.y,
-                screen_rect.left,
-                screen_rect.top,
-                screen_rect.bottom,
-                self.ime_caret_applied,
-            )
-        });
         // 缓存用屏幕坐标：窗口移动后同一客户区位置也要重新上报。
         if self.ime_caret_applied == Some((screen_rect.left, screen_rect.top, screen_rect.bottom)) {
             return;
         }
         self.ime_caret_applied = Some((screen_rect.left, screen_rect.top, screen_rect.bottom));
+        #[cfg(feature = "self-drawn-text")]
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "apply_ime_caret：内容 ({x:.1},{y:.1}) 高 {height:.1} dpi {dpi} margin {margin} → 客户 ({},{}) 屏幕 l/t/b ({},{},{})",
+                point.x, point.y, screen_rect.left, screen_rect.top, screen_rect.bottom,
+            )
+        });
         // 旧式 IME 用隐藏系统光标 / 组合窗定位；TSF 输入法读文本存储的 `GetTextExt`。
         unsafe {
             let _ = CreateCaret(hwnd, None, 1, caret_height);
@@ -2692,11 +2690,15 @@ unsafe extern "system" fn wndproc(
                     .is_some_and(|until| Instant::now() < until);
             });
             if suppressed {
+                #[cfg(all(windows, feature = "self-drawn-text"))]
+                crate::text_tsf::debug_log(|| format!("WM_CHAR {} 被屏蔽", wparam.0));
                 return LRESULT(0);
             }
             if let Some(text) = char::from_u32(wparam.0 as u32)
                 && !text.is_control()
             {
+                #[cfg(all(windows, feature = "self-drawn-text"))]
+                crate::text_tsf::debug_log(|| format!("WM_CHAR {text:?} → 插入正文"));
                 with_window(hwnd, |window| {
                     window.push(hwnd, AppEvent::Text(text.to_string()))
                 });
@@ -2972,14 +2974,23 @@ fn tsf_active(_hwnd: HWND) -> bool {
 #[cfg(all(windows, feature = "self-drawn-text"))]
 fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     // 只有自绘编辑框拿到焦点时才把按键交给 TSF，否则普通快捷键会被输入法截走。
-    let eaten = with_window_value(hwnd, |window| {
-        window.ime_caret.is_some()
+    let (focused, has_tsf, eaten) = with_window_value(hwnd, |window| {
+        let focused = window.ime_caret.is_some();
+        let has_tsf = window.tsf.is_some();
+        let eaten = focused
             && window
                 .tsf
                 .as_ref()
-                .is_some_and(|tsf| tsf.context.key(message, wparam, lparam))
+                .is_some_and(|tsf| tsf.context.key(message, wparam, lparam));
+        (focused, has_tsf, eaten)
     })
-    .unwrap_or(false);
+    .unwrap_or((false, false, false));
+    crate::text_tsf::debug_log(|| {
+        format!(
+            "route_tsf_key msg={message} vk={} focused={focused} tsf={has_tsf} eaten={eaten}",
+            wparam.0
+        )
+    });
     if eaten {
         with_window(hwnd, |window| window.drain_tsf_events(hwnd));
     }

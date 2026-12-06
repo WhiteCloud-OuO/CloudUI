@@ -1229,14 +1229,7 @@ impl AppLayout {
         }
         #[cfg(feature = "self-drawn-text")]
         {
-            let area = self.text_caret_area();
-            crate::text_tsf::debug_log(|| {
-                format!(
-                    "layout.update：焦点 {:?} 光标区域 {area:?}",
-                    self.state.focused_text
-                )
-            });
-            ctx.set_ime_caret(area);
+            ctx.set_ime_caret(self.text_caret_area());
             if self.has_text_focus() {
                 self.sync_text_store();
                 ctx.request_redraw_after(Duration::from_millis(500));
@@ -1283,14 +1276,6 @@ impl AppLayout {
         {
             let editor = state.editor.borrow();
             let cursor = editor.cursor();
-            crate::text_tsf::debug_log(|| {
-                format!(
-                    "sync_text_store：{name} 光标 {}/{} 文本 {:?}",
-                    cursor.anchor,
-                    cursor.caret,
-                    editor.text()
-                )
-            });
             crate::text_tsf::sync(name, editor.text(), cursor.anchor, cursor.caret);
             drop(editor);
             // 输入法按组合区间起点定位候选窗；这里提供任意位置的光标矩形。
