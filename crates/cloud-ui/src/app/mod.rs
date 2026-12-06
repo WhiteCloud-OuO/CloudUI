@@ -52,21 +52,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateCaret, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
-    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret, IDC_ARROW,
-    IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsIconic, IsWindowVisible,
-    IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW,
-    PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE,
-    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    GetClientRect, GetCursorPos, GetMessageW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret,
+    IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsIconic,
+    IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG,
+    PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED,
+    SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_MOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
-    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    WM_MOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE,
+    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
@@ -792,6 +792,7 @@ fn create_window(
         movable: options.movable,
         allow_resize: options.allow_resize,
         show_maximize: options.show_maximize,
+        resize_drag: None,
         caption_height: options.caption_height,
         pending_command: None,
         tray,
@@ -868,6 +869,24 @@ struct SelfDrawnTsf {
     _store: ComObject<crate::text_tsf::text_store::TextStore>,
 }
 
+/// 手动拖拽缩放时命中的窗口边缘。
+#[derive(Debug, Clone, Copy, Default)]
+struct WindowResizeEdges {
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+}
+
+/// 一次手动拖拽缩放的起始快照。
+#[derive(Debug, Clone, Copy)]
+struct WindowResizeDrag {
+    edges: WindowResizeEdges,
+    start_rect: RECT,
+    start_pointer: POINT,
+    cursor: CursorKind,
+}
+
 struct AppWindow {
     app: Box<dyn Application>,
     painter: SharedPainter,
@@ -887,6 +906,8 @@ struct AppWindow {
     allow_resize: bool,
     /// 是否显示最大化 / 还原按钮；双击标题栏也按它决定是否最大化。
     show_maximize: bool,
+    /// 正在手动拖拽缩放窗口；`None` = 没有在缩放。
+    resize_drag: Option<WindowResizeDrag>,
     caption_height: Option<f32>,
     pending_command: Option<WindowCommand>,
     tray: Option<Rc<TrayIcon>>,
@@ -1461,19 +1482,7 @@ impl AppWindow {
     }
 
     fn apply_cursor(&self) {
-        let id = match self.cursor.unwrap_or_default() {
-            CursorKind::Arrow => IDC_ARROW,
-            CursorKind::SizeNs => IDC_SIZENS,
-            CursorKind::SizeEw => IDC_SIZEWE,
-            CursorKind::SizeNwse => IDC_SIZENWSE,
-            CursorKind::SizeNesw => IDC_SIZENESW,
-            CursorKind::IBeam => IDC_IBEAM,
-        };
-        if let Ok(cursor) = unsafe { LoadCursorW(None, id) } {
-            unsafe {
-                let _ = SetCursor(Some(cursor));
-            }
-        }
+        set_system_cursor(self.cursor.unwrap_or_default());
     }
 
     fn sync_mask(&mut self, hwnd: HWND) {
@@ -1736,8 +1745,18 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_SETCURSOR => {
-            // 客户区用应用设置的指针；标题栏 / 边框仍交给系统。
-            if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
+            let hit = (lparam.0 & 0xFFFF) as u32;
+            // 手动拖拽缩放时即使命中码变成 HTCLIENT，也保持按下时确定的缩放光标。
+            let resizing = with_window_value(hwnd, |window| {
+                window.resize_drag.as_ref().map(|drag| drag.cursor)
+            })
+            .flatten();
+            if let Some(kind) = resizing.or_else(|| resize_cursor_kind(hit)) {
+                set_system_cursor(kind);
+                return LRESULT(1);
+            }
+            // 客户区用应用设置的指针；标题栏 / 非缩放边框仍交给系统。
+            if hit == HTCLIENT {
                 with_window(hwnd, |window| window.apply_cursor());
                 return LRESULT(1);
             }
@@ -1753,6 +1772,13 @@ unsafe extern "system" fn wndproc(
             };
             unsafe {
                 let _ = TrackMouseEvent(&mut track);
+            }
+            if let Some(drag) = with_window_value(hwnd, |window| window.resize_drag).flatten() {
+                let min = with_window_value(hwnd, |window| window.min_track_size())
+                    .flatten()
+                    .unwrap_or((1, 1));
+                resize_window(hwnd, &drag, min);
+                return LRESULT(0);
             }
             let (x, y) = mouse_point(hwnd, lparam.0);
             with_window(hwnd, |window| {
@@ -1796,6 +1822,15 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP => {
+            if with_window_value(hwnd, |window| window.resize_drag.is_some()).unwrap_or(false) {
+                if message == WM_LBUTTONUP {
+                    with_window(hwnd, |window| window.resize_drag = None);
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                }
+                return LRESULT(0);
+            }
             let (x, y) = mouse_point(hwnd, lparam.0);
             let button = match message {
                 WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => MouseButton::Left,
@@ -2045,7 +2080,8 @@ unsafe extern "system" fn wndproc(
             with_window(hwnd, |window| {
                 let scroll = window.scroll_drag.take().is_some();
                 let slide = window.slide_drag.take().is_some();
-                if scroll || slide {
+                let resize = window.resize_drag.take().is_some();
+                if scroll || slide || resize {
                     window.redraw(hwnd);
                 }
             });
@@ -2326,6 +2362,35 @@ unsafe extern "system" fn wndproc(
                 LRESULT(HTCLIENT as isize)
             }
         }
+        WM_NCLBUTTONDOWN => {
+            let hit = wparam.0 as u32;
+            let cursor = resize_cursor_kind(hit);
+            let edges = resize_edges(hit);
+            if let (Some(cursor), Some(edges)) = (cursor, edges)
+                && with_window_value(hwnd, |window| window.allow_resize && !is_zoomed(hwnd))
+                    .unwrap_or(false)
+            {
+                let mut start_rect = RECT::default();
+                let mut start_pointer = POINT::default();
+                unsafe {
+                    let _ = GetWindowRect(hwnd, &mut start_rect);
+                    let _ = GetCursorPos(&mut start_pointer);
+                    let _ = SetCapture(hwnd);
+                }
+                with_window(hwnd, |window| {
+                    window.resize_drag = Some(WindowResizeDrag {
+                        edges,
+                        start_rect,
+                        start_pointer,
+                        cursor,
+                    });
+                });
+                set_system_cursor(cursor);
+                LRESULT(0)
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
         WM_NCLBUTTONDBLCLK => {
             let caption = with_window_value(hwnd, |window| {
                 window.caption_height.is_some() && window.movable && window.show_maximize
@@ -2528,6 +2593,94 @@ fn resize_hit_test(x: f32, y: f32, width: f32, height: f32, border: f32) -> Opti
         (_, _, true, _) => Some(HTTOP),
         (_, _, _, true) => Some(HTBOTTOM),
         _ => None,
+    }
+}
+
+/// 缩放命中码对应的鼠标指针；`None` = 不是缩放边缘。
+fn resize_cursor_kind(hit: u32) -> Option<CursorKind> {
+    match hit {
+        HTLEFT | HTRIGHT => Some(CursorKind::SizeEw),
+        HTTOP | HTBOTTOM => Some(CursorKind::SizeNs),
+        HTTOPLEFT | HTBOTTOMRIGHT => Some(CursorKind::SizeNwse),
+        HTTOPRIGHT | HTBOTTOMLEFT => Some(CursorKind::SizeNesw),
+        _ => None,
+    }
+}
+
+/// 缩放命中码对应的窗口边缘。
+fn resize_edges(hit: u32) -> Option<WindowResizeEdges> {
+    let mut edges = WindowResizeEdges::default();
+    match hit {
+        HTLEFT | HTTOPLEFT | HTBOTTOMLEFT => edges.left = true,
+        _ => {}
+    }
+    match hit {
+        HTRIGHT | HTTOPRIGHT | HTBOTTOMRIGHT => edges.right = true,
+        _ => {}
+    }
+    match hit {
+        HTTOP | HTTOPLEFT | HTTOPRIGHT => edges.top = true,
+        _ => {}
+    }
+    match hit {
+        HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => edges.bottom = true,
+        _ => {}
+    }
+    (edges.left || edges.right || edges.top || edges.bottom).then_some(edges)
+}
+
+/// 按当前指针位置手动调整窗口矩形，并保持缩放光标。
+///
+/// 调用时不能持有 `AppWindow` 的可变借用：`SetWindowPos` 会同步派发 `WM_SIZE`，
+/// 窗口过程要在那里更新布局。
+fn resize_window(hwnd: HWND, drag: &WindowResizeDrag, min: (i32, i32)) {
+    let (min_width, min_height) = min;
+    let mut pointer = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pointer);
+    }
+    let dx = pointer.x - drag.start_pointer.x;
+    let dy = pointer.y - drag.start_pointer.y;
+    let mut rect = drag.start_rect;
+    if drag.edges.left {
+        rect.left = (drag.start_rect.left + dx).min(drag.start_rect.right - min_width);
+    }
+    if drag.edges.right {
+        rect.right = (drag.start_rect.right + dx).max(drag.start_rect.left + min_width);
+    }
+    if drag.edges.top {
+        rect.top = (drag.start_rect.top + dy).min(drag.start_rect.bottom - min_height);
+    }
+    if drag.edges.bottom {
+        rect.bottom = (drag.start_rect.bottom + dy).max(drag.start_rect.top + min_height);
+    }
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rect.left,
+            rect.top,
+            (rect.right - rect.left).max(1),
+            (rect.bottom - rect.top).max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    set_system_cursor(drag.cursor);
+}
+
+fn set_system_cursor(kind: CursorKind) {
+    let id = match kind {
+        CursorKind::Arrow => IDC_ARROW,
+        CursorKind::SizeNs => IDC_SIZENS,
+        CursorKind::SizeEw => IDC_SIZEWE,
+        CursorKind::SizeNwse => IDC_SIZENWSE,
+        CursorKind::SizeNesw => IDC_SIZENESW,
+        CursorKind::IBeam => IDC_IBEAM,
+    };
+    if let Ok(cursor) = unsafe { LoadCursorW(None, id) } {
+        unsafe {
+            let _ = SetCursor(Some(cursor));
+        }
     }
 }
 
@@ -2738,6 +2891,37 @@ mod tests {
             smooth: false,
             handle: ScrollHandle::new(0.0),
         }
+    }
+
+    #[test]
+    fn resize_hit_uses_the_matching_size_cursor() {
+        assert_eq!(resize_cursor_kind(HTLEFT), Some(CursorKind::SizeEw));
+        assert_eq!(resize_cursor_kind(HTRIGHT), Some(CursorKind::SizeEw));
+        assert_eq!(resize_cursor_kind(HTTOP), Some(CursorKind::SizeNs));
+        assert_eq!(resize_cursor_kind(HTBOTTOM), Some(CursorKind::SizeNs));
+        assert_eq!(resize_cursor_kind(HTTOPLEFT), Some(CursorKind::SizeNwse));
+        assert_eq!(
+            resize_cursor_kind(HTBOTTOMRIGHT),
+            Some(CursorKind::SizeNwse)
+        );
+        assert_eq!(resize_cursor_kind(HTTOPRIGHT), Some(CursorKind::SizeNesw));
+        assert_eq!(resize_cursor_kind(HTBOTTOMLEFT), Some(CursorKind::SizeNesw));
+        assert_eq!(resize_cursor_kind(HTCLIENT), None);
+        assert_eq!(resize_cursor_kind(HTCAPTION), None);
+    }
+
+    #[test]
+    fn resize_hit_maps_to_window_edges() {
+        let top_left = resize_edges(HTTOPLEFT).expect("左上");
+        assert!(top_left.left && top_left.top && !top_left.right && !top_left.bottom);
+        let bottom_right = resize_edges(HTBOTTOMRIGHT).expect("右下");
+        assert!(
+            !bottom_right.left && bottom_right.right && !bottom_right.top && bottom_right.bottom
+        );
+        let left = resize_edges(HTLEFT).expect("左边");
+        assert!(left.left && !left.right && !left.top && !left.bottom);
+        assert!(resize_edges(HTCLIENT).is_none());
+        assert!(resize_edges(HTCAPTION).is_none());
     }
 
     #[test]
