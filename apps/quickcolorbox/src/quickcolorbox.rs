@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use cloud_ui::{
     Align, AppEvent, Application, Context, Edges, Rect, SelfDrawingPanelStyle,
-    SelfDrawingPanelText, StackStyle, Theme, View, WindowId, WindowOptions,
+    SelfDrawingPanelText, StackStyle, TextEditField, TextEditStyle, Theme, View, WindowId,
+    WindowOptions,
 };
 use cloud_ui_render::{Color, Document, Element, Pixmap};
 use tiny_skia::{FillRule, Mask, PathBuilder, PremultipliedColorU8, Transform};
@@ -383,11 +384,21 @@ struct ColorPopup {
     use_opacity: bool,
     /// 按 R / G / B / A 顺序保存编辑框里的文本（保留用户正在输入的原样）。
     texts: [String; 4],
+    /// 四个通道各自的数字输入框。
+    edits: [TextEditField; 4],
     pointer: Option<(f32, f32)>,
     /// 左键在色盘上按下后，移动鼠标继续选色。
     wheel_drag: bool,
     /// 已经通过 `ShowCursor` 隐藏了指针；松开 / 关窗时按这个标记恢复，避免计数失衡。
     cursor_hidden: bool,
+}
+
+/// 通道数字输入框的样式：0–255 整数、关闭输入法。
+fn channel_edit_style(theme: &Theme) -> TextEditStyle {
+    let mut style = theme.text_edit();
+    style.integer_range = Some((0, 255));
+    style.numeric_mode = true;
+    style
 }
 
 impl ColorPopup {
@@ -399,13 +410,24 @@ impl ColorPopup {
         use_opacity: bool,
         initial: Rgba,
     ) -> Self {
+        let texts: [String; 4] =
+            std::array::from_fn(|index| initial.channel(Channel::ALL[index]).to_string());
+        let edits: [TextEditField; 4] = std::array::from_fn(|index| {
+            let channel = Channel::ALL[index];
+            TextEditField::new(
+                format!("{name}/edit/{}", channel.suffix()),
+                texts[index].clone(),
+                channel_edit_style(&Theme::light()),
+            )
+        });
         Self {
             name,
             owner,
             color,
             open,
             use_opacity,
-            texts: std::array::from_fn(|index| initial.channel(Channel::ALL[index]).to_string()),
+            texts,
+            edits,
             pointer: None,
             wheel_drag: false,
             cursor_hidden: false,
@@ -415,11 +437,15 @@ impl ColorPopup {
     fn set_channel(&mut self, channel: Channel, value: u8) {
         self.color.borrow_mut().set_channel(channel, value);
         self.texts[channel.index()] = value.to_string();
+        self.edits[channel.index()].set_text(value.to_string());
         self.invalidate_owner();
     }
 
     fn commit(&mut self, channel: Channel) {
-        let value = self.texts[channel.index()].parse::<u8>().unwrap_or(0);
+        let value = self.texts[channel.index()]
+            .parse::<i32>()
+            .unwrap_or(0)
+            .clamp(0, 255) as u8;
         self.set_channel(channel, value);
     }
 
@@ -438,6 +464,9 @@ impl ColorPopup {
         self.texts[0] = r.to_string();
         self.texts[1] = g.to_string();
         self.texts[2] = b.to_string();
+        for index in 0..3 {
+            self.edits[index].set_text(self.texts[index].clone());
+        }
         self.invalidate_owner();
         true
     }
@@ -493,30 +522,47 @@ impl Drop for ColorPopup {
 
 impl Application for ColorPopup {
     fn update(&mut self, ctx: &mut Context) {
-        for event in ctx.events() {
+        let events = ctx.events().to_vec();
+        for event in &events {
+            let mut changes: Vec<(usize, String)> = Vec::new();
+            let mut commits: Vec<usize> = Vec::new();
+            for index in 0..4 {
+                let field = &mut self.edits[index];
+                let was_focused = field.is_focused();
+                field.handle(ctx, event);
+                if let Some(text) = field.take_changed() {
+                    changes.push((index, text));
+                }
+                if field.is_focused()
+                    && matches!(
+                        event,
+                        AppEvent::Key {
+                            vk: 0x0D,
+                            pressed: true
+                        }
+                    )
+                {
+                    commits.push(index);
+                }
+                if was_focused && !field.is_focused() {
+                    commits.push(index);
+                }
+            }
+            for (index, text) in changes {
+                let channel = Channel::ALL[index];
+                self.texts[index] = text.clone();
+                if let Ok(value) = text.parse::<u8>() {
+                    self.color.borrow_mut().set_channel(channel, value);
+                    self.invalidate_owner();
+                }
+            }
+            for index in commits {
+                self.commit(Channel::ALL[index]);
+            }
             match event {
                 AppEvent::SlideRailChanged { name, value } => {
                     if let Some(channel) = channel_of(name, &self.name, "slider") {
                         self.set_channel(channel, (*value).clamp(0, 255) as u8);
-                    }
-                }
-                AppEvent::TextChanged { name, text } => {
-                    if let Some(channel) = channel_of(name, &self.name, "edit") {
-                        self.texts[channel.index()] = text.clone();
-                        if let Ok(value) = text.parse::<u8>() {
-                            self.color.borrow_mut().set_channel(channel, value);
-                            self.invalidate_owner();
-                        }
-                    }
-                }
-                AppEvent::TextFocusChanged { name, focused } => {
-                    if !*focused && let Some(channel) = channel_of(name, &self.name, "edit") {
-                        self.commit(channel);
-                    }
-                }
-                AppEvent::TextKey { name, vk, .. } if *vk == 0x0D => {
-                    if let Some(channel) = channel_of(name, &self.name, "edit") {
-                        self.commit(channel);
                     }
                 }
                 AppEvent::MouseButton {
@@ -533,9 +579,7 @@ impl Application for ColorPopup {
                         self.set_cursor_hidden(false);
                     }
                 }
-                AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
-                    if *vk == 0x1B =>
-                {
+                AppEvent::Key { vk, pressed: true } if *vk == 0x1B => {
                     self.close(ctx);
                 }
                 AppEvent::Focused(false) => self.on_focus(ctx, event),
@@ -556,6 +600,13 @@ impl Application for ColorPopup {
                 _ => {}
             }
         }
+        for field in &self.edits {
+            field.sync_ime(ctx);
+            field.request_caret_redraw(ctx);
+        }
+        if !self.edits.iter().any(TextEditField::is_focused) {
+            ctx.set_ime_disabled(false);
+        }
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
@@ -571,7 +622,6 @@ impl Application for ColorPopup {
 
         let wheel_name = format!("{}/wheel", self.name);
         let preview_name = format!("{}/preview", self.name);
-        let texts = self.texts.clone();
         let name = self.name.clone();
         let use_opacity = self.use_opacity;
         let preview_text = contrast_text(blend_over(color, theme.surface));
@@ -621,13 +671,7 @@ impl Application for ColorPopup {
                                     );
                                     line.set_align_self(slider, Align::Center);
 
-                                    let mut edit = theme.text_edit();
-                                    edit.integer_range = Some((0, 255));
-                                    let edit = line.text_edit(
-                                        format!("{name}/edit/{}", channel.suffix()),
-                                        texts[channel.index()].clone(),
-                                        edit,
-                                    );
+                                    let edit = self.edits[channel.index()].view(line);
                                     line.set_width(edit, EDIT_WIDTH);
                                 });
                                 rows.set_height(row, SLIDER_ROW_HEIGHT);

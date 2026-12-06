@@ -1,7 +1,9 @@
-//! TSF 客户端：每个 `text_edit` 宿主窗一个文档管理器 + 上下文，文本存储桥到 RichEdit。
+//! TSF 客户端：线程级的 `ITfThreadMgr` 与每块自绘输入的文档 / 上下文。
 //!
 //! Server UI 线程只建一次 `ITfThreadMgr`；键盘消息先给 `ITfKeystrokeMgr`，被输入法吃掉就
-//! 不再交给 RichEdit。CloudIME 的候选窗 / 提交因此能作用到 windowless RichEdit。
+//! 不再交给编辑框。CloudIME 的候选窗 / 提交因此能作用到自绘编辑框。
+//!
+//! 文本内容通过调用方提供的 `ITextStoreACP`（[`super::text_store`]）读写。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,7 +12,6 @@ use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
-use windows::Win32::UI::Controls::RichEdit::ITextServices;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, CLSID_TF_ThreadMgr, GUID_TFCAT_TIP_KEYBOARD,
     ITfActiveLanguageProfileNotifySink, ITfActiveLanguageProfileNotifySink_Impl, ITfContext,
@@ -19,8 +20,6 @@ use windows::Win32::UI::TextServices::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 use windows::core::{BOOL, Error, GUID, Interface, Result, implement};
-
-use super::text_store::{self, TextStoreHandle};
 
 thread_local! {
     /// UI 线程的 TSF 管理器；按需初始化，失败后不反复重试。
@@ -87,7 +86,7 @@ impl TsfThread {
                 match Self::initialize() {
                     Ok(thread) => *slot.borrow_mut() = Some(Rc::new(thread)),
                     Err(error) => {
-                        tracing::warn!(%error, "text_edit：TSF 初始化失败，退化为普通 RichEdit 输入");
+                        tracing::warn!(%error, "TSF 初始化失败，退化为普通键盘输入");
                         return None;
                     }
                 }
@@ -159,23 +158,14 @@ pub(crate) fn active_profile() -> String {
     )
 }
 
-/// 一块 `text_edit` 的 TSF 上下文。
+/// 一块自绘输入的 TSF 上下文。
 pub(crate) struct TsfContext {
     thread: Rc<TsfThread>,
     document: ITfDocumentMgr,
-    store: Option<TextStoreHandle>,
 }
 
 impl TsfContext {
-    pub(crate) fn create(hwnd: HWND, services: ITextServices, line_height: i32) -> Result<Self> {
-        let (store, handle) = text_store::create(hwnd, services, line_height);
-        let unknown = store.cast::<windows::core::IUnknown>()?;
-        let mut context = Self::create_document(hwnd, &unknown)?;
-        context.store = Some(handle);
-        Ok(context)
-    }
-
-    /// 用调用方提供的 `ITextStoreACP` 建文档 / 上下文；自绘编辑框走这条。
+    /// 用调用方提供的 `ITextStoreACP` 建文档 / 上下文。
     pub(crate) fn create_document(hwnd: HWND, store: &windows::core::IUnknown) -> Result<Self> {
         let thread = TsfThread::get().ok_or_else(|| Error::from(E_FAIL))?;
         let document = unsafe { thread.thread_mgr.CreateDocumentMgr()? };
@@ -188,11 +178,7 @@ impl TsfContext {
             // 把窗口和文档关联起来：部分输入法（微软拼音）按窗口找文档 / 插入点。
             let _ = thread.thread_mgr.AssociateFocus(hwnd, Some(&document));
         }
-        Ok(Self {
-            thread,
-            document,
-            store: None,
-        })
+        Ok(Self { thread, document })
     }
 
     pub(crate) fn focus(&self) {
@@ -203,7 +189,7 @@ impl TsfContext {
         self.thread.set_focus(None);
     }
 
-    /// 把一个键盘消息先交给 TSF；返回 `true` = 输入法吃掉了，RichEdit 不要再处理。
+    /// 把一个键盘消息先交给 TSF；返回 `true` = 输入法吃掉了，编辑框不要再处理。
     pub(crate) fn key(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         match msg {
             WM_KEYDOWN | WM_SYSKEYDOWN => unsafe {
@@ -251,18 +237,6 @@ impl TsfContext {
                     .unwrap_or(false)
             },
             _ => false,
-        }
-    }
-
-    pub(crate) fn notify_selection(&self) {
-        if let Some(store) = &self.store {
-            store.notify_selection();
-        }
-    }
-
-    pub(crate) fn notify_layout(&self) {
-        if let Some(store) = &self.store {
-            store.notify_layout();
         }
     }
 }

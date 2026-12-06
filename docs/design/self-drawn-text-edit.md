@@ -1,12 +1,13 @@
 # 自绘文本编辑框（self-drawn text edit）
 
-状态：编辑核心、`TextLayout`、`View::self_drawn_text_edit`、JSON `text_edit` / `text_box` 与
-`TextInputDialog` 的编辑框都已改为自绘；支持点击 / 拖动定位光标、双击选词、基础键盘编辑、
-剪贴板复制 / 剪切 / 粘贴、光标闪烁、Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、
-`TextChanged` / `TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
+状态：编辑核心、`TextLayout`、JSON `text_edit` / `text_box`、`TextInputDialog`、可编辑
+`drop_down_button` / `combo_box` 的输入区，以及独立窗口用的 [`TextEditField`] 都已改为自绘；
+支持点击 / 拖动定位光标、双击选词、基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、
+Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、`LayoutEvent::TextChanged` /
+`TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
 
-旧的 windowless RichEdit 宿主（`text_edit` 模块）只剩可编辑 `ComboBox` 与公开
-`View::text_edit` / `View::text_box` 两条入口，后续迁完后整体删除。
+windowless RichEdit 宿主（旧 `text_edit` 模块）已删除；UI 线程只保留 TSF 线程管理器
+（`text_tsf::tsf`）与自绘文本存储（`text_tsf::text_store`）。
 
 ## 1. 目标
 
@@ -16,7 +17,7 @@
 - 文字、选区、光标、placeholder、IME preedit 全部画进窗口位图；
 - 编辑状态归 `AppLayout`，输入法只负责 composition；
 - 编辑核心不依赖窗口系统，可以纯 Rust 单测；
-- 迁移期旧的 RichEdit 入口与自绘实现并存，剩余入口逐步迁完后删除。
+- 旧的 RichEdit 入口已全部迁完并删除。
 
 ## 2. 分层
 
@@ -64,8 +65,8 @@ cloud-ui
 - 密码模式按圆点位置计算；
 - 单元测试用等宽假字体。
 
-`View::self_drawn_text_edit` 已能输出背景、边框、选区、文字与光标；
-`AppLayout` 在 `self-drawn-text` feature 下把 JSON `text_edit` 切到它：
+`View::self_drawn_text_edit` 输出背景、边框、选区、文字与光标；
+`AppLayout` 把 JSON `text_edit` / `text_box` 与可编辑下拉按钮切到它：
 
 - `LayoutState` 持有 `text_edits` 与 `focused_text`；
 - `data` 文本变化时同步进 `Editor`，保留光标；
@@ -133,14 +134,12 @@ struct TextEditState {
 - 编辑框消费后不再交给普通控件；
 - `Esc` 等全局键仍由应用处理。
 
-事件建议迁到布局层，与 `ListSelected` 一致：
+事件已迁到布局层，与 `ListSelected` 一致：
 
 ```rust
 LayoutEvent::TextChanged { name, text }
 LayoutEvent::TextFocusChanged { name, focused }
 ```
-
-迁移期可以暂时保留 `AppEvent::TextChanged`。
 
 ## 6. IME
 
@@ -192,7 +191,7 @@ trait ImeBridge {
 - 先看当前输入法，再选后端：
   - **微软拼音**：它的 TSF 组字在目前的 Windows 上不工作（微软自带的 UI-less 宿主也吃不到键），
     改走 **IMM32 兼容层**（`WM_IME_COMPOSITION`）；
-  - 其他（云朵输入法等）：创建 `TsfContext`（复用 `text_edit/tsf.rs` 的线程管理器）；
+  - 其他（云朵输入法等）：创建 `TsfContext`（复用 `text_tsf/tsf.rs` 的线程管理器）；
 - 输入法切换用 `ITfActiveLanguageProfileNotifySink` 监听（IMM32 后端也监听），
   收到后立刻重选后端；`WM_INPUTLANGCHANGE` / 编辑框重新获得焦点也会复查一次；
 - 有自绘编辑框焦点时 `SetFocus` 到该文档，失去焦点时收回；
@@ -251,6 +250,8 @@ IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
 - **阶段 1**：单行自绘 `text_edit`，先不接 IME；RichEdit 保留 fallback（已完成）。
 - **阶段 2**：Windows TSF / IMM 接入，多行 `text_box`、剪贴板、拖选、双击选词（已完成；
   TSF 文本存储让候选窗跟随自绘光标，IMM32 保留给旧式输入法）。
+- **阶段 2.5**：`TextInputDialog`、可编辑下拉按钮 / ComboBox、独立窗口 `TextEditField`
+  全部迁完，删除 windowless RichEdit 宿主（已完成）。
 - **阶段 3**：macOS / Linux / Android / iOS 平台桥；无障碍。
 
 ## 9. 风险
@@ -258,5 +259,5 @@ IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
 - IME / TSF 是最大工作量；候选窗与组合串需要自己维护；
 - 文本布局要处理 CJK、bidi、emoji、组合字符和性能缓存；
 - 自绘后 UIA / AccessKit 需要重新接；
-- 现有应用依赖 `AppEvent::TextChanged` / `TextKey`，需要迁移方案；
+- 多行 `text_box` 的可见区滚动 / 光标跟随仍需补齐；
 - cpui 是 Apache-2.0，Cloud UI 是 MIT-0；借鉴分层可以，复制代码需保留 Apache 许可与 NOTICE。

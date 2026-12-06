@@ -68,7 +68,7 @@ pub(super) struct TextEditor {
 }
 
 struct TsfSession {
-    context: crate::text_edit::tsf::TsfContext,
+    context: crate::text_tsf::tsf::TsfContext,
     _store: windows::core::ComObject<crate::text_tsf::text_store::TextStore>,
 }
 
@@ -653,7 +653,7 @@ impl Drop for TextEditor {
 fn tsf_session(hwnd: HWND) -> Option<TsfSession> {
     let store = windows::core::ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
     let store_unknown: windows::core::IUnknown = store.to_interface();
-    let context = crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown).ok()?;
+    let context = crate::text_tsf::tsf::TsfContext::create_document(hwnd, &store_unknown).ok()?;
     let session = TsfSession {
         context,
         _store: store,
@@ -663,7 +663,7 @@ fn tsf_session(hwnd: HWND) -> Option<TsfSession> {
 }
 
 fn ime_uses_imm32() -> bool {
-    crate::text_edit::tsf::active_profile_clsid()
+    crate::text_tsf::tsf::active_profile_clsid()
         == Some(windows::core::GUID::from_u128(
             0x81D4E9C9_1D3B_41BC_9E6C_4B40BF79E35E,
         ))

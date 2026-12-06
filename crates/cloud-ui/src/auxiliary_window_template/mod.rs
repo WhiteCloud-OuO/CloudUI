@@ -53,7 +53,6 @@ use crate::auxiliary::Bridge;
 use crate::layered;
 use crate::monitor;
 use crate::painter::{Painter, SharedPainter};
-use crate::text_edit::TextHostWindow;
 use crate::window::{module_handle, mouse_transparent, set_mouse_transparent};
 use crate::window_class::WindowClass;
 
@@ -249,9 +248,6 @@ pub struct AuxiliaryWindowTemplate {
     /// 这一按是否已经真的拖动过：拖动过的左键抬起不再当点击。
     dragged: Cell<bool>,
 
-    /// dialog 拖拽时跟着所有者一起挪的 RichEdit 宿主（所有者名下的 + 对话框自己的）。
-    follow_hosts: RefCell<Vec<Rc<TextHostWindow>>>,
-
     /// dialog 拖拽时跟着所有者一起挪的其它顶层窗口（例如蒙版）。
     follow_windows: RefCell<Vec<HWND>>,
 }
@@ -336,7 +332,6 @@ impl AuxiliaryWindowTemplate {
             owner,
             drag: Cell::new(None),
             dragged: Cell::new(false),
-            follow_hosts: RefCell::new(Vec::new()),
             follow_windows: RefCell::new(Vec::new()),
         })
     }
@@ -423,7 +418,7 @@ impl AuxiliaryWindowTemplate {
 
     /// 设置 / 取消**模态**（由所有者经 [`super::auxiliary::Assets::set_modal`] 调）。
     ///
-    /// 打开时把这件资产重新提到最前 —— 所有者可能刚抬过自己的 RichEdit 宿主或别的资产；
+    /// 打开时把这件资产重新提到最前 —— 所有者可能刚抬过别的资产；
     /// 辅助窗口本身是宿主的 owned window（见 [`Self::new`]），所以**始终排在所有者上层**。
     /// 关掉时只改状态，不改变 z-order 关系（辅助窗口本来就该在所有者上面）。
     pub fn set_modal(&self, modal: bool) {
@@ -570,9 +565,8 @@ impl AuxiliaryWindowTemplate {
         (x, y, element, region)
     }
 
-    /// 指定 dialog 拖拽时要跟着所有者一起挪的窗口：RichEdit 宿主与其它顶层窗口（蒙版）。
-    pub(crate) fn set_owner_followers(&self, hosts: Vec<Rc<TextHostWindow>>, windows: Vec<HWND>) {
-        *self.follow_hosts.borrow_mut() = hosts;
+    /// 指定 dialog 拖拽时要跟着所有者一起挪的其它顶层窗口（例如蒙版）。
+    pub(crate) fn set_owner_followers(&self, windows: Vec<HWND>) {
         *self.follow_windows.borrow_mut() = windows;
     }
 
@@ -624,10 +618,7 @@ impl AuxiliaryWindowTemplate {
         let before = window_origin(self.hwnd);
         move_window(self.hwnd, target.0, target.1);
         let (step_x, step_y) = (target.0 - before.0, target.1 - before.1);
-        // RichEdit 宿主 / 蒙版都是独立顶层窗口，不会跟着 dialog 或所有者移动。
-        for host in self.follow_hosts.borrow().iter() {
-            host.move_by(step_x, step_y);
-        }
+        // 蒙版等独立顶层窗口不会跟着 dialog 或所有者移动。
         for hwnd in self.follow_windows.borrow().iter() {
             let (x, y) = window_origin(*hwnd);
             move_window(*hwnd, x + step_x, y + step_y);

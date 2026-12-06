@@ -1,4 +1,4 @@
-//! Windows 自绘窗口壳：分层窗口、窗口模板、内置对话框与 RichEdit 宿主。
+//! Windows 自绘窗口壳：分层窗口、窗口模板、内置对话框与自绘文本编辑。
 //!
 //! 底层绘制仍由 [`cloud_ui_render`] 负责：这里管窗口、焦点、鼠标穿透、命中测试、滚动与文本编辑，
 //! 再把 `Document` 交给渲染器出图，最后经 `UpdateLayeredWindow` 整块贴上。
@@ -8,7 +8,7 @@
 //! - [`layered`]：预乘 RGBA 位图贴到分层窗口；
 //! - [`window_class`] / [`window`] / [`monitor`]：窗口类、模块句柄、鼠标穿透、显示器工作区；
 //! - [`painter`]：一份共享渲染器（字体、主题、阴影）；
-//! - [`text_edit`]：windowless RichEdit 宿主（独立应用与对话框的文本编辑共用）；
+//! - [`text_field`]：独立窗口里的自绘文本输入状态；
 //! - [`auxiliary`] / [`independent_window_template`] / [`auxiliary_window_template`]：
 //!   独立窗口与资产窗口的所有权 / 焦点 / 桥接模型；
 //! - [`dialog`]：同步模态对话框（消息 / 文本输入 / 文本列表），共用布局与阻塞宿主。
@@ -40,7 +40,7 @@ pub mod monitor;
 #[cfg(windows)]
 pub mod painter;
 #[cfg(windows)]
-pub(crate) mod text_edit;
+mod text_field;
 mod text_list;
 mod text_tsf;
 #[cfg(windows)]
@@ -75,6 +75,8 @@ pub use cloud_ui_types::{
 pub use dialog::{DialogStyle, MessageDialog, TextInputDialog, TextListDialog};
 pub use mask::WindowMask;
 pub use render_settings::RenderSettings;
+#[cfg(windows)]
+pub use text_field::TextEditField;
 #[cfg(windows)]
 pub use view::{
     ButtonStyle, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle, CheckBoxStyle, ComboBox,

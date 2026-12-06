@@ -199,7 +199,5 @@ pub trait Clonable: Asset {
 - **位于最顶层**：dialog 是所有者的 owned window，建出来就置顶；每次显示 / 开蒙版后再抬到最前。
 - **焦点**：创建时如果焦点在别的资产上，先经桥接交还所有者，再由所有者指定给 dialog。
 - **可选蒙版**：dialog 可以要求所有者开蒙版，销毁前恢复原蒙版。
-- **拖拽**：拖动 dialog 时所有者按相同位移移动，但保持输入屏蔽；编辑框宿主与蒙版是独立顶层窗口，
-  由 dialog 按相同位移一起搬。
-- **输入屏蔽**：所有者名下的 RichEdit 宿主是独立顶层窗口，`EnableWindow(owner, FALSE)` 管不到，
-  dialog 打开期间必须逐个屏蔽并在关闭时恢复（见 [`text-edit.md`](text-edit.md)）。
+- **拖拽**：拖动 dialog 时所有者按相同位移移动，但保持输入屏蔽；蒙版等独立顶层窗口由 dialog 按相同位移一起搬。
+- **输入屏蔽**：`EnableWindow(owner, FALSE)` 已经足够；编辑框都在窗内自绘，不再有独立 RichEdit 宿主。

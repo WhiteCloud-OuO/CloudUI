@@ -29,10 +29,9 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use cloud_ui_render::{
-    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollHandle,
-    ScrollTarget, Shadow, TextBox, TextBoxScroll,
+    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollTarget, Shadow,
 };
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
     HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, StretchDIBits, UpdateWindow,
@@ -76,10 +75,6 @@ use crate::RenderSettings;
 use crate::layered;
 use crate::monitor;
 use crate::painter::{Painter, SharedPainter};
-use crate::text_edit::{
-    ScrollInfo, TextHostWindow, WM_TEXT_CHANGED, WM_TEXT_FOCUS, WM_TEXT_KEY, WM_TEXT_SCROLL,
-    WM_TEXT_WHEEL,
-};
 use crate::window::module_handle;
 use crate::window_class::WindowClass;
 
@@ -255,19 +250,6 @@ pub enum AppEvent {
     /// 字符输入。
     Text(String),
 
-    /// `View::text_edit` 的文本变化；`name` 是控件名。
-    TextChanged { name: String, text: String },
-
-    /// `View::text_edit` 获得 / 失去焦点。
-    TextFocusChanged { name: String, focused: bool },
-
-    /// 焦点在 `View::text_edit` 里时按下按键（按键由 RichEdit 宿主接收）。
-    TextKey {
-        name: String,
-        vk: u32,
-        modifiers: u8,
-    },
-
     /// 输入法组合串更新（自绘编辑框）；组合期间不写入正文。
     ImePreedit(String),
 
@@ -355,12 +337,9 @@ pub struct Context {
     margin: i32,
     close: Cell<bool>,
     command: Cell<Option<WindowCommand>>,
-    focus_text: Cell<Option<&'static str>>,
     mask: Cell<Option<WindowMask>>,
     /// 本帧设置的光标；`None` = 箭头。
     cursor: Cell<Option<CursorKind>>,
-    /// 本帧要求保活的文本宿主名（收起面板的内容暂时不画，但窗口别销毁）。
-    keep_hosts: RefCell<Vec<String>>,
     /// 下一帧的延迟重绘请求（例如光标闪烁）。
     redraw_after: Cell<Option<Duration>>,
     /// 自绘文本编辑框的光标区域（窗口内容坐标、点）；IME 候选窗用。
@@ -446,11 +425,6 @@ impl Context {
         self.close.set(true);
     }
 
-    /// 把焦点交给某个文本编辑框（`region_name`）；这一帧同步宿主之后执行。
-    pub fn focus_text(&self, name: &'static str) {
-        self.focus_text.set(Some(name));
-    }
-
     /// 窗口句柄（`SetForegroundWindow` 这类调用自己用）。
     pub fn hwnd(&self) -> HWND {
         self.hwnd
@@ -494,16 +468,6 @@ impl Context {
     /// 设置鼠标指针；`None` 恢复箭头。`update` 返回后生效。
     pub fn set_cursor(&self, cursor: Option<CursorKind>) {
         self.cursor.set(cursor);
-    }
-
-    /// 请求窗口保活这些文本宿主（隐藏但不要销毁）；收起的面板用它避免下次展开重建。
-    pub(crate) fn keep_text_hosts(&self, names: Vec<String>) {
-        self.keep_hosts.borrow_mut().extend(names);
-    }
-
-    /// 清空本帧的文本宿主保活请求；根布局每帧开始时调用。
-    pub(crate) fn clear_keep_text_hosts(&self) {
-        self.keep_hosts.borrow_mut().clear();
     }
 
     /// 请求在 `delay` 后重绘一次；用于光标闪烁等低频刷新。
@@ -640,7 +604,7 @@ where
     A: Application + 'static,
 {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    // TSF / RichEdit 需要 STA；已经初始化成别的 apartment 时不让启动失败，窗口本身照常能跑。
+    // TSF 需要 STA；已经初始化成别的 apartment 时不让启动失败，窗口本身照常能跑。
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 
     let no_activate = options.no_activate;
@@ -809,14 +773,11 @@ fn create_window(
         movable: options.movable,
         caption_height: options.caption_height,
         pending_command: None,
-        edits: Vec::new(),
-        retired: Vec::new(),
         tray,
         mask: options.mask,
         mask_window: None,
         corner_radius: options.corner_radius,
         cursor: None,
-        keep_text_hosts: Vec::new(),
         ime_commit_until: None,
         ime_caret: None,
         ime_disabled: false,
@@ -846,26 +807,26 @@ fn ime_uses_imm32() -> bool {
     if std::env::var_os("CLOUDUI_NO_TSF").is_some() {
         return true;
     }
-    crate::text_edit::tsf::active_profile_clsid() == Some(MICROSOFT_PINYIN_CLSID)
+    crate::text_tsf::tsf::active_profile_clsid() == Some(MICROSOFT_PINYIN_CLSID)
 }
 
 /// 为自绘编辑框建 TSF 会话；失败只告警，退回 IMM32。
 fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
     if ime_uses_imm32() {
         // 即使走 IMM32 也要监听输入法切换，切回云朵时才能立刻建 TSF。
-        crate::text_edit::tsf::watch_profile_changes();
+        crate::text_tsf::tsf::watch_profile_changes();
         crate::text_tsf::debug_log(|| "当前输入法走 IMM32（跳过 TSF）".to_owned());
         return None;
     }
     let store = ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
     let store_unknown: windows::core::IUnknown = store.to_interface();
-    match crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown) {
+    match crate::text_tsf::tsf::TsfContext::create_document(hwnd, &store_unknown) {
         Ok(context) => {
             crate::text_tsf::debug_log(|| {
                 format!(
                     "自绘编辑框 TSF 会话已创建 hwnd={} 当前输入法 {}",
                     hwnd.0 as isize,
-                    crate::text_edit::tsf::active_profile()
+                    crate::text_tsf::tsf::active_profile()
                 )
             });
             Some(SelfDrawnTsf {
@@ -882,7 +843,7 @@ fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
 
 /// 自绘编辑框的 TSF 会话；同时持有文本存储对象，保证上下文存活期间存储不被释放。
 struct SelfDrawnTsf {
-    context: crate::text_edit::tsf::TsfContext,
+    context: crate::text_tsf::tsf::TsfContext,
     _store: ComObject<crate::text_tsf::text_store::TextStore>,
 }
 
@@ -904,9 +865,6 @@ struct AppWindow {
     movable: bool,
     caption_height: Option<f32>,
     pending_command: Option<WindowCommand>,
-    edits: Vec<EditHost>,
-    /// 已经从 document 里消失、但还没析构的宿主；等窗口借用结束再 drop。
-    retired: Vec<EditHost>,
     tray: Option<Rc<TrayIcon>>,
     /// 当前蒙版配置；`None` 时蒙版窗保留但隐藏。
     mask: Option<WindowMask>,
@@ -914,8 +872,6 @@ struct AppWindow {
     corner_radius: f32,
     /// 当前客户区鼠标指针；`None` = 箭头。
     cursor: Option<CursorKind>,
-    /// 需要保活的文本宿主名（收起面板的内容暂时不画）。
-    keep_text_hosts: Vec<String>,
     /// IME 提交后短暂屏蔽 WM_CHAR / WM_IME_CHAR，避免重复插入。
     ime_commit_until: Option<Instant>,
     /// 自绘文本光标区域（窗口内容坐标），用于 IME 候选窗。
@@ -975,22 +931,10 @@ fn slide_rail_value(center_x: f32, left: f32, right: f32, minimum: i64, maximum:
 /// 窗口壳里的一条可拖 / 可滚滚动条。
 ///
 /// 几何与范围来自 `Document.scroll_targets`（列表盒 / 文本列表 / 可滚动页面），
-/// 或多行编辑框宿主排版后的滚动范围；偏移写到哪由 `edit` 决定。
+/// 或多行编辑框宿主排版后的滚动范围；偏移写到 `target.handle`。
 #[derive(Clone)]
 struct ShellScrollTarget {
     target: ScrollTarget,
-
-    /// 多行编辑框：偏移要经过 RichEdit 宿主；`None` = 直接写 `target.handle`。
-    edit: Option<EditScrollOwner>,
-}
-
-/// 多行编辑框的滚动偏移写成 RichEdit 的滚动位置。
-#[derive(Clone)]
-struct EditScrollOwner {
-    host: Rc<TextHostWindow>,
-
-    /// RichEdit 滚动范围起点；`target.handle` 存的是 `value - min`。
-    min: f32,
 }
 
 /// 滚轮平滑动画；按 ease-out 从 `from` 追到 `to`。
@@ -1003,7 +947,7 @@ struct ScrollAnimation {
 
 impl ShellScrollTarget {
     fn from_document(target: ScrollTarget) -> Self {
-        Self { target, edit: None }
+        Self { target }
     }
 
     fn smooth(&self) -> bool {
@@ -1030,13 +974,9 @@ impl ShellScrollTarget {
         self.target.offset_for(x, y, grab)
     }
 
-    /// 写入偏移；多行编辑框同时通过宿主滚动 RichEdit。
+    /// 写入偏移。
     fn set_offset(&self, offset: f32) {
-        let offset = offset.clamp(0.0, self.target.max);
-        self.target.handle.set(offset);
-        if let Some(edit) = &self.edit {
-            edit.apply(self.target.axis, offset, self.target.max);
-        }
+        self.target.handle.set(offset.clamp(0.0, self.target.max));
     }
 
     /// 滚轮一格后的偏移；`delta` 正数向上滚。
@@ -1045,189 +985,10 @@ impl ShellScrollTarget {
     }
 }
 
-impl EditScrollOwner {
-    /// 把偏移写成 RichEdit 的滚动位置；只动这条轴，另一条轴保持原值。
-    fn apply(&self, axis: ScrollAxis, offset: f32, max: f32) {
-        let value = self.min + offset.clamp(0.0, max);
-        if !(0.0..=i32::MAX as f32).contains(&value) {
-            return;
-        }
-        let value = value.round() as i32;
-        let (horizontal, vertical) = self.host.scroll_info();
-        let (x, y) = match axis {
-            ScrollAxis::Horizontal => (value, vertical.pos),
-            ScrollAxis::Vertical => (horizontal.pos, value),
-        };
-        self.host.set_scroll(x, y);
-    }
-}
-
 /// 一次滚动条拖拽：几何用按下时的快照，指针移动只换偏移。
 struct ScrollDrag {
     target: ShellScrollTarget,
     grab: f32,
-}
-
-/// 一个 `View::text_edit` 对应的 RichEdit 宿主。
-struct EditHost {
-    name: String,
-    host: Rc<TextHostWindow>,
-    colors: EditColors,
-    /// 数字输入模式；变化时重建宿主以重新决定是否建 TSF。
-    numeric_mode: bool,
-    /// 整数范围；变化时也要重建宿主，输入校验跟着换。
-    integer_range: Option<(u32, u32)>,
-    /// 最近一次排版后的滚动范围（多行编辑框滚轮 / 宿主让位用）。
-    h_scroll: TextBoxScroll,
-    v_scroll: TextBoxScroll,
-}
-
-/// 宿主建窗时用的颜色；主题切换后颜色对不上就重建宿主。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct EditColors {
-    background: u32,
-    text: u32,
-    selection: u32,
-    selection_text: u32,
-    caret: u32,
-}
-
-/// 一帧里一个编辑框的只读描述；sync 时不用反复借用 `Document`。
-struct EditSpec {
-    path: Vec<usize>,
-    name: String,
-    text: String,
-    font: FontSlot,
-    font_name: Option<String>,
-    size: Option<f32>,
-    fill: Option<Color>,
-    text_color: Option<Color>,
-    selection_background: Option<Color>,
-    selection_color: Option<Color>,
-    caret_color: Option<Color>,
-    font_flag: u8,
-    read_only: bool,
-    numeric_mode: bool,
-    integer_range: Option<(u32, u32)>,
-    deselect_on_blur: bool,
-    passkey: bool,
-    multiline: bool,
-    auto_line_wrap: bool,
-    line_spacing: u16,
-    x: f32,
-    y: f32,
-    clip: Option<(f32, f32, f32, f32)>,
-    visible: bool,
-}
-
-fn edit_specs(document: &Document) -> Vec<EditSpec> {
-    let mut specs = Vec::new();
-    for placement in document.text_edits() {
-        let Some(Element::TextEdit(edit)) = document.element_at_path(&placement.path) else {
-            continue;
-        };
-        if edit.region_name.is_empty() {
-            continue;
-        }
-        specs.push(EditSpec {
-            path: placement.path.clone(),
-            name: edit.region_name.clone(),
-            text: edit.text.clone(),
-            font: edit.font,
-            font_name: edit.font_name.clone(),
-            size: edit.size,
-            fill: edit.fill,
-            text_color: edit.text_color,
-            selection_background: edit.selection_background,
-            selection_color: edit.selection_color,
-            caret_color: edit.caret_color,
-            font_flag: edit.font_flag,
-            read_only: edit.read_only,
-            numeric_mode: edit.numeric_mode,
-            integer_range: edit.integer_range,
-            deselect_on_blur: edit.deselect_on_blur,
-            passkey: edit.passkey,
-            multiline: false,
-            auto_line_wrap: false,
-            line_spacing: 0,
-            x: placement.x,
-            y: placement.y,
-            clip: placement.clip,
-            visible: placement.visible,
-        });
-    }
-    for placement in document.text_boxes() {
-        let Some(Element::TextBox(edit)) = document.element_at_path(&placement.path) else {
-            continue;
-        };
-        if edit.region_name.is_empty() {
-            continue;
-        }
-        specs.push(EditSpec {
-            path: placement.path.clone(),
-            name: edit.region_name.clone(),
-            text: edit.text.clone(),
-            font: edit.font,
-            font_name: edit.font_name.clone(),
-            size: edit.size,
-            fill: edit.fill,
-            text_color: edit.text_color,
-            selection_background: edit.selection_background,
-            selection_color: edit.selection_color,
-            caret_color: edit.caret_color,
-            font_flag: edit.font_flag,
-            read_only: edit.read_only,
-            numeric_mode: false,
-            integer_range: None,
-            deselect_on_blur: edit.deselect_on_blur,
-            passkey: false,
-            multiline: true,
-            auto_line_wrap: edit.auto_line_wrap,
-            line_spacing: edit.line_spacing,
-            x: placement.x,
-            y: placement.y,
-            clip: placement.clip,
-            visible: placement.visible,
-        });
-    }
-    specs
-}
-
-/// RichEdit 内部用 `\r\n` 存换行、应用文本可能只有 `\n`：比较前统一，
-/// 避免每帧都 `set_text` 把滚动位置和插入点重置掉。
-fn same_text(left: &str, right: &str) -> bool {
-    left.replace("\r\n", "\n") == right.replace("\r\n", "\n")
-}
-
-/// 编辑框的合法文本：整数范围优先于普通数字模式，其它编辑框原样返回。
-fn normalize_edit_text(
-    text: &str,
-    numeric_mode: bool,
-    integer_range: Option<(u32, u32)>,
-) -> Option<String> {
-    if let Some((min, max)) = integer_range {
-        crate::text_edit::numeric::integer_normalize(text, min, max)
-    } else if numeric_mode {
-        crate::text_edit::numeric::normalize(text)
-    } else {
-        Some(text.to_owned())
-    }
-}
-
-/// RichEdit 的滚动范围转成渲染器画滚动条用的状态。
-fn scroll_state(info: ScrollInfo) -> TextBoxScroll {
-    let min = info.min.max(0) as u64;
-    let page = info.page.max(0) as u64;
-    let extent = info.max.max(info.min) as u64;
-    let max = extent.saturating_sub(page).max(min);
-    let value = (info.pos.max(info.min) as u64).clamp(min, max);
-    TextBoxScroll {
-        min,
-        max,
-        value,
-        page,
-        visible: max > min,
-    }
 }
 
 impl AppWindow {
@@ -1396,35 +1157,22 @@ impl AppWindow {
             margin,
             close: Cell::new(false),
             command: Cell::new(None),
-            focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
-            keep_hosts: RefCell::new(Vec::new()),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
             ime_disabled: Cell::new(false),
             painter: self.painter.clone(),
         };
-        let edit_hosts = self
-            .edits
-            .iter()
-            .map(|edit| edit.host.clone())
-            .collect::<Vec<_>>();
         let followers = self
             .mask_window
             .as_ref()
             .map(|window| window.hwnd())
             .into_iter()
             .collect::<Vec<_>>();
-        let current = crate::current::enter(
-            hwnd,
-            self.painter.clone(),
-            self.top_most,
-            edit_hosts,
-            followers,
-        );
+        let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
         self.app.update(&mut ctx);
-        let mut document = self.app.view(&ctx);
+        let document = self.app.view(&ctx);
         // 这一帧的滚动条几何交给窗口壳，鼠标拖拽 / 滚轮直接用。
         self.scroll_targets = document
             .scroll_targets
@@ -1443,14 +1191,13 @@ impl AppWindow {
         self.regions = document.regions.clone();
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
-        self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.ime_caret = ctx.ime_caret.get();
         // 输入法可能在上一次按键之后才异步写文本存储；每帧都收一次。
         self.drain_tsf_events(hwnd);
         self.apply_ime_caret(hwnd);
         self.apply_ime_disabled(hwnd, ctx.ime_disabled.get());
         {
-            if crate::text_edit::tsf::take_profile_changed() {
+            if crate::text_tsf::tsf::take_profile_changed() {
                 self.sync_ime_backend(hwnd);
             }
             let has_focus = self.ime_caret.is_some();
@@ -1472,10 +1219,6 @@ impl AppWindow {
         }
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
-        self.sync_text_edits(hwnd, &mut document, dpi);
-        if let Some(name) = ctx.focus_text.take() {
-            self.focus_edit(name);
-        }
         self.sync_mask(hwnd);
         if self.layered {
             let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
@@ -1730,11 +1473,8 @@ impl AppWindow {
         }
     }
 
-    /// 主窗口隐藏 / 最小化时，把不会自动跟着收起的顶层宿主和蒙版一起藏掉。
+    /// 主窗口隐藏 / 最小化时，把不会自动跟着收起的顶层窗口（蒙版）一起藏掉。
     fn hide_owned(&mut self) {
-        for edit in &self.edits {
-            edit.host.show(false);
-        }
         if let Some(mask) = &self.mask_window {
             mask.show(false);
         }
@@ -1761,33 +1501,20 @@ impl AppWindow {
             margin,
             close: Cell::new(false),
             command: Cell::new(None),
-            focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
-            keep_hosts: RefCell::new(Vec::new()),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
             ime_disabled: Cell::new(false),
             painter: self.painter.clone(),
         };
-        let edit_hosts = self
-            .edits
-            .iter()
-            .map(|edit| edit.host.clone())
-            .collect::<Vec<_>>();
         let followers = self
             .mask_window
             .as_ref()
             .map(|window| window.hwnd())
             .into_iter()
             .collect::<Vec<_>>();
-        let current = crate::current::enter(
-            hwnd,
-            self.painter.clone(),
-            self.top_most,
-            edit_hosts,
-            followers,
-        );
+        let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
         self.app.update(&mut ctx);
         drop(current);
         if ctx.close.get() {
@@ -1798,7 +1525,6 @@ impl AppWindow {
         }
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
-        self.keep_text_hosts = std::mem::take(&mut *ctx.keep_hosts.borrow_mut());
         self.ime_caret = ctx.ime_caret.get();
         self.apply_ime_caret(hwnd);
         self.apply_cursor();
@@ -1831,396 +1557,6 @@ impl AppWindow {
         self.sync_mask(hwnd);
     }
 
-    /// 按当前 `Document` 摆放 / 增删 RichEdit 宿主（`View::text_edit` / `text_box`）。
-    /// 把焦点交给名字匹配的文本宿主。
-    fn focus_edit(&self, name: &str) {
-        if let Some(edit) = self.edits.iter().find(|edit| edit.name == name) {
-            edit.host.focus();
-        }
-    }
-
-    fn sync_text_edits(&mut self, hwnd: HWND, document: &mut Document, dpi: u32) {
-        let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
-        // 蒙版在上面时不要再把宿主抬到蒙版之上，否则每帧 z-order 来回切会让编辑框背景闪。
-        let masked = self.mask.is_some_and(|mask| mask.color.a > 0);
-        let scale = dpi as f32 / 96.0;
-        let offset = self.margin(hwnd);
-        let specs = edit_specs(document);
-        let mut old = std::mem::take(&mut self.edits);
-        let mut next = Vec::new();
-        for spec in specs {
-            let (family, size, colors) = self.edit_settings(&spec);
-            let (host, created, previous) = match old.iter().position(|item| {
-                item.name == spec.name
-                    && item.colors == colors
-                    && item.numeric_mode == spec.numeric_mode
-                    && item.integer_range == spec.integer_range
-            }) {
-                Some(index) => {
-                    let item = old.swap_remove(index);
-                    (item.host, false, (item.h_scroll, item.v_scroll))
-                }
-                None => match self.create_text_host(hwnd, &spec, family, size, colors, dpi) {
-                    Some(host) => (
-                        host,
-                        true,
-                        (TextBoxScroll::default(), TextBoxScroll::default()),
-                    ),
-                    None => continue,
-                },
-            };
-            let desired = normalize_edit_text(&spec.text, spec.numeric_mode, spec.integer_range);
-            if let Some(desired) = desired
-                && !same_text(&host.text_string(), &desired)
-            {
-                host.set_text(&desired);
-            }
-            if created
-                && spec.multiline
-                && let Some(Element::TextBox(edit)) = document.element_at_path(&spec.path)
-            {
-                // 多行 RichEdit 要先 OnTxInPlaceActivate 才会排版；先用初始文本区让它排一次。
-                let (_, _, width, height) = edit.edit_rect();
-                let _ = host.set_bounds(
-                    0,
-                    0,
-                    (width * scale).round().max(1.0) as i32,
-                    (height * scale).round().max(1.0) as i32,
-                    !masked,
-                );
-                host.ensure_layout();
-            }
-            if !visible || !spec.visible {
-                host.show(false);
-                next.push(EditHost {
-                    name: spec.name.clone(),
-                    host,
-                    colors,
-                    numeric_mode: spec.numeric_mode,
-                    integer_range: spec.integer_range,
-                    h_scroll: TextBoxScroll::default(),
-                    v_scroll: TextBoxScroll::default(),
-                });
-                continue;
-            }
-            // 上一帧的滚动条可见性决定宿主让出多少：先套用，`edit_rect` 才会把滚动条区域
-            // 排除在外；否则宿主窗口会盖住滚动条，点击落到 RichEdit 上而不是窗口壳。
-            if spec.multiline
-                && let Some(Element::TextBox(edit)) = document.element_at_path_mut(&spec.path)
-            {
-                edit.h_scroll = previous.0;
-                edit.v_scroll = previous.1;
-            }
-            let (x, y, width, height) = match document.element_at_path(&spec.path) {
-                Some(Element::TextEdit(edit)) => edit.edit_rect(),
-                Some(Element::TextBox(edit)) => edit.edit_rect(),
-                _ => {
-                    host.show(false);
-                    next.push(EditHost {
-                        name: spec.name.clone(),
-                        host,
-                        colors,
-                        numeric_mode: spec.numeric_mode,
-                        integer_range: spec.integer_range,
-                        h_scroll: TextBoxScroll::default(),
-                        v_scroll: TextBoxScroll::default(),
-                    });
-                    continue;
-                }
-            };
-            let mut left = spec.x + x;
-            let mut top = spec.y + y;
-            let mut right = left + width;
-            let mut bottom = top + height;
-            if let Some((clip_x, clip_y, clip_width, clip_height)) = spec.clip {
-                left = left.max(clip_x);
-                top = top.max(clip_y);
-                right = right.min(clip_x + clip_width);
-                bottom = bottom.min(clip_y + clip_height);
-                if right <= left || bottom <= top {
-                    host.show(false);
-                    next.push(EditHost {
-                        name: spec.name.clone(),
-                        host,
-                        colors,
-                        numeric_mode: spec.numeric_mode,
-                        integer_range: spec.integer_range,
-                        h_scroll: TextBoxScroll::default(),
-                        v_scroll: TextBoxScroll::default(),
-                    });
-                    continue;
-                }
-            }
-            let mut point = POINT {
-                x: offset + (left * scale).round() as i32,
-                y: offset + (top * scale).round() as i32,
-            };
-            unsafe {
-                let _ = ClientToScreen(hwnd, &mut point);
-            }
-            let width = ((right - left) * scale).round().max(1.0) as i32;
-            let height = ((bottom - top) * scale).round().max(1.0) as i32;
-            let changed = host.set_bounds(point.x, point.y, width, height, !masked);
-            let shown = host.show(true);
-            if changed || shown {
-                host.refresh();
-            }
-            if !masked {
-                host.raise();
-            }
-            let (h_scroll, v_scroll) = if spec.multiline {
-                // 宿主排完版才知道真实滚动范围；写回 Document，渲染器下一帧画滚动条。
-                let (horizontal, vertical) = host.scroll_info();
-                let h_scroll = if spec.auto_line_wrap {
-                    TextBoxScroll::default()
-                } else {
-                    scroll_state(horizontal)
-                };
-                let v_scroll = scroll_state(vertical);
-                if let Some(Element::TextBox(edit)) = document.element_at_path_mut(&spec.path) {
-                    edit.h_scroll = h_scroll;
-                    edit.v_scroll = v_scroll;
-                }
-                if let Some(Element::TextBox(edit)) = document.element_at_path(&spec.path) {
-                    self.push_text_box_scroll_targets(&spec, edit, &host);
-                }
-                (h_scroll, v_scroll)
-            } else {
-                (TextBoxScroll::default(), TextBoxScroll::default())
-            };
-            next.push(EditHost {
-                name: spec.name.clone(),
-                host,
-                colors,
-                numeric_mode: spec.numeric_mode,
-                integer_range: spec.integer_range,
-                h_scroll,
-                v_scroll,
-            });
-        }
-        // 收起面板暂时不画内容，但把它的文本宿主隐藏保活，下次展开不用重建 RichEdit。
-        for name in self.keep_text_hosts.clone() {
-            if let Some(index) = old.iter().position(|item| item.name == name) {
-                let item = old.swap_remove(index);
-                let _ = item.host.show(false);
-                next.push(item);
-            }
-        }
-        self.edits = next;
-        // 动画指向的编辑框宿主已不在这一帧：直接停掉，别再往旧宿主写滚动位置。
-        let stale = self
-            .scroll_animation
-            .as_ref()
-            .and_then(|animation| animation.target.edit.as_ref())
-            .is_some_and(|owner| {
-                !self
-                    .edits
-                    .iter()
-                    .any(|edit| edit.host.hwnd() == owner.host.hwnd())
-            });
-        if stale {
-            self.scroll_animation = None;
-        }
-        // 不在这一帧里的旧宿主先寄存，等 `paint` 的借用结束再析构（析构会碰 TSF / 焦点）。
-        self.retired.append(&mut old);
-    }
-
-    /// 多行编辑框的两条滚动条登记到窗口壳；几何用文档坐标，范围用 `TextBoxScroll`。
-    fn push_text_box_scroll_targets(
-        &mut self,
-        spec: &EditSpec,
-        edit: &TextBox,
-        host: &Rc<TextHostWindow>,
-    ) {
-        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
-            let scroll = edit.scroll(axis);
-            if !scroll.visible || scroll.max <= scroll.min {
-                continue;
-            }
-            let (bx, by, bw, bh) = edit.bar_rect(axis);
-            let (tx, ty, tw, th) = edit.thumb_rect(axis);
-            self.scroll_targets.push(ShellScrollTarget {
-                target: ScrollTarget {
-                    name: spec.name.clone(),
-                    axis,
-                    area: (spec.x, spec.y, edit.width, edit.height),
-                    track: (spec.x + bx, spec.y + by, bw, bh),
-                    thumb: (spec.x + tx, spec.y + ty, tw, th),
-                    max: (scroll.max - scroll.min) as f32,
-                    step: (scroll.page.max(16) / 4).max(8) as f32,
-                    smooth: axis == ScrollAxis::Vertical,
-                    handle: ScrollHandle::new(scroll.value.saturating_sub(scroll.min) as f32),
-                },
-                edit: Some(EditScrollOwner {
-                    host: host.clone(),
-                    min: scroll.min as f32,
-                }),
-            });
-        }
-    }
-
-    /// 滚轮落在多行编辑框上：宿主把 delta 转给窗口，这里平滑滚竖向文本。
-    fn text_wheel(&mut self, hwnd: HWND, host_hwnd: HWND, delta: i32) {
-        let Some(index) = self
-            .edits
-            .iter()
-            .position(|edit| edit.host.hwnd() == host_hwnd)
-        else {
-            return;
-        };
-        let (name, host, scroll) = {
-            let edit = &self.edits[index];
-            (edit.name.clone(), edit.host.clone(), edit.v_scroll)
-        };
-        if !scroll.visible || scroll.max <= scroll.min {
-            return;
-        }
-        let step = (scroll.page.max(16) / 4).max(8) as f32;
-        let max = (scroll.max - scroll.min) as f32;
-        let current = scroll.value.saturating_sub(scroll.min) as f32;
-        let target = ShellScrollTarget {
-            target: ScrollTarget {
-                name,
-                axis: ScrollAxis::Vertical,
-                area: (0.0, 0.0, 0.0, 0.0),
-                track: (0.0, 0.0, 0.0, 0.0),
-                thumb: (0.0, 0.0, 0.0, 0.0),
-                max,
-                step,
-                smooth: true,
-                handle: ScrollHandle::new(current),
-            },
-            edit: Some(EditScrollOwner {
-                host,
-                min: scroll.min as f32,
-            }),
-        };
-        self.start_scroll_animation(target, delta as f32 / 120.0);
-        self.redraw(hwnd);
-    }
-
-    /// 编辑框宿主需要的字体与颜色（主题切换后颜色变了会触发重建宿主）。
-    fn edit_settings(&self, spec: &EditSpec) -> (Option<String>, f32, EditColors) {
-        let painter = self.painter.borrow();
-        let (default_family, default_size, background, text, selection, selection_text) =
-            match painter.as_ref() {
-                Some(painter) => {
-                    let (family, size) = painter.text_font(spec.font);
-                    let (background, text) = painter.text_edit_colors();
-                    let (selection, selection_text) = painter.text_edit_selection_colors();
-                    (family, size, background, text, selection, selection_text)
-                }
-                None => (
-                    None,
-                    14.0,
-                    Color::rgb(255, 255, 255),
-                    Color::rgb(34, 34, 34),
-                    Color::rgb(204, 232, 255),
-                    Color::rgb(34, 34, 34),
-                ),
-            };
-        let family = spec.font_name.clone().or(default_family);
-        let size = spec.size.unwrap_or(default_size);
-        let background = spec
-            .fill
-            .filter(|color| color.a == 255)
-            .unwrap_or(background);
-        let text = spec.text_color.unwrap_or(text);
-        let selection = spec.selection_background.unwrap_or(selection);
-        let selection_text = spec.selection_color.unwrap_or(selection_text);
-        let caret = spec.caret_color.unwrap_or(text);
-        (
-            family,
-            size,
-            EditColors {
-                background: colorref(background).0,
-                text: colorref(text).0,
-                selection: colorref(selection).0,
-                selection_text: colorref(selection_text).0,
-                caret: colorref(caret).0,
-            },
-        )
-    }
-
-    fn create_text_host(
-        &self,
-        owner: HWND,
-        spec: &EditSpec,
-        family: Option<String>,
-        size: f32,
-        colors: EditColors,
-        dpi: u32,
-    ) -> Option<Rc<TextHostWindow>> {
-        let initial = normalize_edit_text(&spec.text, spec.numeric_mode, spec.integer_range)
-            .unwrap_or_default();
-        TextHostWindow::create(
-            owner,
-            &initial,
-            family.as_deref(),
-            size,
-            COLORREF(colors.background),
-            COLORREF(colors.text),
-            COLORREF(colors.selection),
-            COLORREF(colors.selection_text),
-            COLORREF(colors.caret),
-            spec.font_flag,
-            spec.read_only,
-            spec.deselect_on_blur,
-            spec.passkey,
-            spec.numeric_mode,
-            spec.integer_range,
-            spec.multiline,
-            false,
-            spec.auto_line_wrap,
-            spec.line_spacing,
-            self.top_most,
-            dpi,
-        )
-        .inspect_err(|error| tracing::warn!(%error, "独立窗口：建文本编辑宿主失败"))
-        .ok()
-    }
-
-    /// 编辑框文本变了：把新文本交给应用。
-    fn text_changed(&mut self, hwnd: HWND, host: HWND) {
-        let found = self
-            .edits
-            .iter()
-            .find(|edit| edit.host.hwnd() == host)
-            .map(|edit| (edit.name.clone(), edit.host.text_string()));
-        if let Some((name, text)) = found {
-            self.push(hwnd, AppEvent::TextChanged { name, text });
-        }
-    }
-
-    fn text_focus_changed(&mut self, hwnd: HWND, host: HWND, focused: bool) {
-        let name = self
-            .edits
-            .iter()
-            .find(|edit| edit.host.hwnd() == host)
-            .map(|edit| edit.name.clone());
-        if let Some(name) = name {
-            self.push(hwnd, AppEvent::TextFocusChanged { name, focused });
-        }
-    }
-
-    fn text_key_pressed(&mut self, hwnd: HWND, host: HWND, vk: u32, modifiers: u8) {
-        let name = self
-            .edits
-            .iter()
-            .find(|edit| edit.host.hwnd() == host)
-            .map(|edit| edit.name.clone());
-        if let Some(name) = name {
-            self.push(
-                hwnd,
-                AppEvent::TextKey {
-                    name,
-                    vk,
-                    modifiers,
-                },
-            );
-        }
-    }
-
     fn min_track_size(&self) -> Option<(i32, i32)> {
         let (width, height) = self.min_size?;
         let scale = self.dpi as f32 / 96.0;
@@ -2248,16 +1584,13 @@ unsafe extern "system" fn wndproc(
             let mut paint = PAINTSTRUCT::default();
             let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut command = None;
-            let mut retired = Vec::new();
             with_window(hwnd, |window| {
                 window.paint(hwnd, hdc);
                 command = window.pending_command.take();
-                retired = std::mem::take(&mut window.retired);
             });
             unsafe {
                 let _ = EndPaint(hwnd, &paint);
             }
-            drop(retired);
             if let Some(command) = command {
                 apply_window_command(hwnd, command);
             }
@@ -2935,41 +2268,6 @@ unsafe extern "system" fn wndproc(
                 unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
         }
-        WM_TEXT_CHANGED => {
-            let host = HWND(wparam.0 as *mut _);
-            with_window(hwnd, |window| window.text_changed(hwnd, host));
-            LRESULT(0)
-        }
-        WM_TEXT_FOCUS => {
-            let host = HWND(wparam.0 as *mut _);
-            with_window(hwnd, |window| {
-                window.text_focus_changed(hwnd, host, lparam.0 != 0)
-            });
-            LRESULT(0)
-        }
-        WM_TEXT_KEY => {
-            let host = HWND(wparam.0 as *mut _);
-            let key = (lparam.0 & 0xFFFF) as u32;
-            let modifier = ((lparam.0 >> 16) & 0xFF) as u8;
-            with_window(hwnd, |window| {
-                window.text_key_pressed(hwnd, host, key, modifier)
-            });
-            LRESULT(0)
-        }
-        WM_TEXT_SCROLL => {
-            // 多行编辑框内部滚动了：重新取滚动范围并重画。
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            LRESULT(0)
-        }
-        WM_TEXT_WHEEL => {
-            // 编辑框宿主把滚轮转给窗口（文本区不在主窗口里），这里滚竖向文本。
-            let host = HWND(wparam.0 as *mut _);
-            let delta = lparam.0 as i32;
-            with_window(hwnd, |window| window.text_wheel(hwnd, host, delta));
-            LRESULT(0)
-        }
         WM_TRAY_ICON => {
             if let Some(event) = tray::click_event(lparam.0) {
                 with_window(hwnd, |window| {
@@ -3006,17 +2304,14 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_DESTROY => {
-            // 宿主析构会碰 TSF / 焦点，可能重入窗口过程；先摘出来，离开借用后再 drop。
+            // 托盘 / 蒙版析构可能重入窗口过程；先摘出来，离开借用后再 drop。
             let state = WINDOWS
                 .with(|windows| windows.borrow().get(&(hwnd.0 as isize)).cloned())
                 .map(|window| {
                     let mut window = window.borrow_mut();
-                    let mut retired = std::mem::take(&mut window.edits);
-                    retired.append(&mut window.retired);
-                    (retired, window.tray.take(), window.mask_window.take())
+                    (window.tray.take(), window.mask_window.take())
                 });
-            if let Some((retired, tray, mask)) = state {
-                drop(retired);
+            if let Some((tray, mask)) = state {
                 drop(tray);
                 drop(mask);
             }
@@ -3113,7 +2408,7 @@ fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bo
         crate::text_tsf::debug_log(|| {
             format!(
                 "未吃键，当前输入法 {}",
-                crate::text_edit::tsf::active_profile()
+                crate::text_tsf::tsf::active_profile()
             )
         });
     }
@@ -3147,10 +2442,6 @@ fn with_window_value<T>(hwnd: HWND, action: impl FnOnce(&AppWindow) -> T) -> Opt
 
 fn layered(hwnd: HWND) -> bool {
     with_window_value(hwnd, |window| window.layered).unwrap_or(false)
-}
-
-fn colorref(color: Color) -> COLORREF {
-    COLORREF(color.r as u32 | ((color.g as u32) << 8) | ((color.b as u32) << 16))
 }
 
 fn loword(value: isize) -> i32 {

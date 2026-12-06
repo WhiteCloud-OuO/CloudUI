@@ -109,6 +109,14 @@ impl App {
             LayoutEvent::ListSelected { name, index } => {
                 self.status = format!("{name} 选中第 {} 项", index + 1);
             }
+            LayoutEvent::TextChanged { name, text } if name == NOTE_EDIT => {
+                self.note = text.clone();
+                self.status = format!("共享 data 已更新：{text}");
+            }
+            LayoutEvent::TextChanged { name, text } if name == COUNT_EDIT => {
+                self.count = text.clone();
+                self.status = format!("数字框已更新：{text}");
+            }
             _ => {}
         }
     }
@@ -117,14 +125,6 @@ impl App {
         match event {
             AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
             AppEvent::MouseLeft => self.pointer = None,
-            AppEvent::TextChanged { name, text } if name == NOTE_EDIT => {
-                self.note = text.clone();
-                self.status = format!("共享 data 已更新：{text}");
-            }
-            AppEvent::TextChanged { name, text } if name == COUNT_EDIT => {
-                self.count = text.clone();
-                self.status = format!("数字框已更新：{text}");
-            }
             AppEvent::RegionClicked(name) if name == APPLY => {
                 self.status = "子页面按钮 settings/apply 被点击".to_owned();
             }
@@ -148,7 +148,7 @@ impl App {
                 self.status = "两个面板已重置".to_owned();
                 self.save_snapshot();
             }
-            AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } if *vk == 0x1B => {
+            AppEvent::Key { vk, pressed: true } if *vk == 0x1B => {
                 ctx.close();
             }
             _ => {}

@@ -368,9 +368,9 @@ LayoutEvent::ActivePanelLayerChanged { name }
 | 滚动偏移、滚动条拖动、弹出窗、动画 | `AppLayout` | 内部状态，不进 data |
 | `list_box` 选中、ComboBox 选中 / 文字、CalendarBox 日期 | `AppLayout` | `LayoutEvent` + getter / setter |
 | ActivePanel 位置 / 尺寸 / 收缩 / 可见性 / 滚动、子页面实例 | `AppLayout` | `LayoutEvent` + getter / setter / `subpage` |
-| `text_edit` / `text_box` 文本 | 后端 | data 绑定 + `AppEvent` |
+| `text_edit` / `text_box` 文本 | 后端 | data 绑定 + `LayoutEvent::TextChanged` |
 | radio / check / switch / slide | 后端 | data 绑定 + `AppEvent` |
-| 原始 `drop_down_button` 的 text / expanded | 后端 | data 绑定 + `AppEvent` |
+| 原始 `drop_down_button` 的 text / expanded | 后端 | `text` 走 `LayoutEvent::TextChanged`（`name/edit`），`expanded` 走 `AppEvent` |
 
 - 复合控件（列表、可滚动页面、ComboBox、CalendarBox）自己维护滚动 / 选中 / 弹窗状态；
 - 低层输入控件保持受控，不在 `AppLayout` 里再存一份值；

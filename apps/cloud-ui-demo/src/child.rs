@@ -1,7 +1,7 @@
 //! 子窗口后端：状态、事件与动态数据；界面在 `child.json`。
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, Context, LayoutError, Theme, View, WindowOptions,
+    AppEvent, AppLayout, Application, Context, LayoutError, LayoutEvent, Theme, View, WindowOptions,
 };
 use cloud_ui_render::Document;
 use serde::Serialize;
@@ -42,16 +42,8 @@ impl Child {
         }
     }
 
-    fn on_child_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::TextChanged { name, text } = event
-            && name == "child"
-        {
-            self.text = text.clone();
-        }
-    }
-
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+        if let AppEvent::Key { vk, pressed: true } = event
             && *vk == 0x1B
         {
             ctx.close();
@@ -61,7 +53,14 @@ impl Child {
 
 impl Application for Child {
     fn update(&mut self, ctx: &mut Context) {
-        let _ = self.layout.update(ctx);
+        let layout_events = self.layout.update(ctx);
+        for event in &layout_events {
+            if let LayoutEvent::TextChanged { name, text } = event
+                && name == "child"
+            {
+                self.text = text.clone();
+            }
+        }
         let events = ctx.events().to_vec();
         for event in &events {
             route!(
@@ -69,7 +68,6 @@ impl Application for Child {
                 ctx,
                 event;
                 on_pointer,
-                on_child_text,
                 on_escape,
             );
         }

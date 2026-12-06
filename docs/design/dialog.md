@@ -66,11 +66,9 @@ let text = input.show();             // String
 1. 取线程本地「当前窗口」（`crate::current`）作为所有者、渲染器与主题来源；没有当前窗口时异常终止；
 2. 生成 `Document`，用 `AuxiliaryWindowTemplate::dialog` 建 owned window；
 3. 禁用所有者窗口（`EnableWindow(FALSE)`）；
-4. 挡住所有者名下的 RichEdit 宿主：它们是**独立顶层窗口**，`EnableWindow` 管不到，
-   需要从当前窗口上下文拿到宿主列表，逐个 `set_input_blocked(true)`（鼠标穿透 + 放掉键盘焦点）；
-5. 记录当前焦点，居中显示对话框；
-6. 跑嵌套 `GetMessageW` 循环，直到按钮回调（或编辑框里的回车 / `Esc`）设置结果并 post 唤醒消息，或窗口被销毁；
-7. 恢复：取消宿主屏蔽、重新启用所有者、把焦点还给打开前的窗口。
+4. 记录当前焦点，居中显示对话框；
+5. 跑嵌套 `GetMessageW` 循环，直到按钮回调（或编辑框里的回车 / `Esc`）设置结果并 post 唤醒消息，或窗口被销毁；
+6. 恢复：重新启用所有者、把焦点还给打开前的窗口。
 
 `buttons` 为空或超过 4 个、没有当前窗口、渲染器未就绪等非法状态一律
 `std::process::abort()`，不使用 panic。
@@ -118,15 +116,9 @@ TextInputDialog::new(title, text, allow_multiline, default_text) -> TextInputDia
 - 拖拽后的左键抬起**不再派发点击**，避免从空白处拖到按钮上误触；
 - `WM_CAPTURECHANGED` 清掉旧起点。
 
-### 5.1 跟随着一起移动的窗口
+### 5.1 跟着一起移动的窗口
 
-编辑框宿主与窗口蒙版都是独立顶层窗口，不会跟着父窗口或所有者移动。对话框拖拽时按相同位移搬运：
-
-- 所有者名下的 RichEdit 宿主（通过当前窗口上下文传入，`TextHostWindow::move_by` 保持 bounds 缓存一致）；
-- 所有者当前的窗口蒙版。
-
-宿主窗口不能在下一帧再按窗口位置重算一次，否则会**二次位移**；`move_by` 同时更新宿主的 bounds 缓存，
-后续 `sync_text_edits` 看到位置已一致就跳过。
+窗口蒙版（以及其它独立顶层窗口）不会跟着父窗口或所有者移动。对话框拖拽时按相同位移搬运：所有者当前的窗口蒙版以及 `CurrentWindow.followers` 里登记的其它顶层窗口。
 
 ## 6. 光标
 

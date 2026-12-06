@@ -39,11 +39,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use cloud_ui_core::NodeId;
 use cloud_ui_render::{Document, ScrollHandle, TextListStyle, visible_items};
+use cloud_ui_text::Editor;
 
 use crate::app::{AppEvent, Application, Context, Decorations, WindowId, WindowOptions};
 use crate::monitor;
 use crate::render_settings::RenderSettings;
-use crate::view::{DropDownButtonStyle, TextListState, Theme, View};
+use crate::view::text_edit::TextGeometry;
+use crate::view::{DropDownButtonStyle, TextEditStyle, TextListState, Theme, View};
 
 /// 下拉按钮与列表窗口的样式。
 #[derive(Debug, Clone)]
@@ -106,6 +108,15 @@ pub struct ComboBox {
     list_height: f32,
     margin: i32,
     geometry_dirty: bool,
+    /// 可编辑模式的编辑状态；`view` 直接画它，AppLayout 把同一个 `Rc` 接进焦点 / IME 流程。
+    editor: Rc<RefCell<Editor>>,
+    geometry: Rc<TextGeometry>,
+    /// 编辑器上次被观察到的文字；用户真的删改后才重新过滤列表。
+    last_editor_text: String,
+    /// 当前是否正在编辑（由 `AppLayout` 每帧写入）。
+    editing: bool,
+    /// 光标是否可见（由 `AppLayout` 的光标闪烁状态写入）。
+    caret_visible: bool,
 }
 
 impl ComboBox {
@@ -135,6 +146,11 @@ impl ComboBox {
             list_height: 0.0,
             margin: 0,
             geometry_dirty: false,
+            editor: Rc::new(RefCell::new(Editor::new(""))),
+            geometry: Rc::new(TextGeometry::default()),
+            last_editor_text: String::new(),
+            editing: false,
+            caret_visible: false,
         }
     }
 
@@ -167,6 +183,9 @@ impl ComboBox {
             self.value = self.items[index].clone();
         } else if !self.editable() {
             self.value.clear();
+        }
+        if self.editable() && (!self.editing || self.query.is_empty()) {
+            self.set_editor_text(self.value.clone());
         }
         {
             let mut shared = self.shared.borrow_mut();
@@ -213,6 +232,9 @@ impl ComboBox {
             .map(|index| self.items[index].clone())
             .unwrap_or_default();
         self.query.clear();
+        if self.editable() {
+            self.set_editor_text(self.value.clone());
+        }
         {
             let mut shared = self.shared.borrow_mut();
             shared.selected = self.selected;
@@ -231,6 +253,9 @@ impl ComboBox {
         self.value = text.into();
         self.selected = self.items.iter().position(|item| item == &self.value);
         self.query.clear();
+        if self.editable() {
+            self.set_editor_text(self.value.clone());
+        }
         {
             let mut shared = self.shared.borrow_mut();
             shared.selected = self.selected;
@@ -265,6 +290,70 @@ impl ComboBox {
         &mut self.style
     }
 
+    /// 把 AppLayout 的焦点 / 光标闪烁状态同步给按钮绘制。
+    pub(crate) fn set_display_state(&mut self, editing: bool, caret_visible: bool) {
+        self.editing = editing;
+        self.caret_visible = caret_visible;
+    }
+
+    /// 可编辑模式的编辑器 / 几何 / 排版样式；非可编辑时返回 `None`。
+    pub(crate) fn edit_state(
+        &self,
+    ) -> Option<(Rc<RefCell<Editor>>, Rc<TextGeometry>, TextEditStyle)> {
+        if !self.editable() {
+            return None;
+        }
+        let button = &self.style.button;
+        let style = TextEditStyle {
+            height: button.height,
+            radius: 0.0,
+            fill: None,
+            border: None,
+            border_width: 0.0,
+            text_color: Some(button.text_color),
+            caret_color: Some(button.text_color),
+            size: button.size,
+            ..TextEditStyle::default()
+        };
+        Some((Rc::clone(&self.editor), Rc::clone(&self.geometry), style))
+    }
+
+    fn set_editor_text(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        self.editor.borrow_mut().set_text(&text);
+        // 外部提交 / 取消 / 选中：不是用户输入，不触发列表过滤。
+        self.last_editor_text = text;
+    }
+
+    /// 把编辑器的当前文字吸进过滤串；只有用户真的改了文字才动列表。
+    fn sync_editor(&mut self, ctx: &Context) {
+        if !self.editable() || !self.editing {
+            return;
+        }
+        let text = self.editor.borrow().text().to_owned();
+        if text == self.last_editor_text {
+            return;
+        }
+        self.last_editor_text = text.clone();
+        self.apply_query(ctx, text);
+    }
+
+    fn apply_query(&mut self, ctx: &Context, text: String) {
+        self.query = text;
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.query = self.query.clone();
+            shared.selected = self.selected;
+        }
+        if self.expanded {
+            self.geometry_dirty = true;
+            self.refresh();
+            self.resize(ctx);
+        } else if !self.query.is_empty() {
+            self.open(ctx);
+        }
+    }
+
     /// 把下拉按钮画进 `view`；名字就是 `ComboBox::new` 的 `name`。
     pub fn view(&self, view: &mut View) -> NodeId {
         let mut style = self.style.button.clone();
@@ -272,11 +361,7 @@ impl ComboBox {
         style.enabled = self.enabled;
         style.expanded = self.expanded;
         style.text = if style.editable {
-            if self.query.is_empty() {
-                self.value.clone()
-            } else {
-                self.query.clone()
-            }
+            self.editor.borrow().text().to_owned()
         } else {
             self.selected_text().to_owned()
         };
@@ -285,12 +370,24 @@ impl ComboBox {
             style.text_color = self.style.theme.muted;
             style.chevron_color = self.style.theme.muted;
         }
-        view.drop_down_button(self.name.clone(), style)
+        if style.editable {
+            view.drop_down_button_edit(
+                self.name.clone(),
+                style,
+                Some(Rc::clone(&self.editor)),
+                Some(Rc::clone(&self.geometry)),
+                self.editing,
+                self.caret_visible,
+            )
+        } else {
+            view.drop_down_button(self.name.clone(), style)
+        }
     }
 
     /// 每帧调用：吸收列表窗口已写回的选择、清理已关闭的列表、应用尺寸变化。
     pub fn sync(&mut self, ctx: &Context) {
         self.sync_pending();
+        self.sync_editor(ctx);
         if self.geometry_dirty && self.window.is_some() {
             self.resize(ctx);
         }
@@ -311,17 +408,14 @@ impl ComboBox {
                     self.close_window();
                 }
             }
-            AppEvent::TextChanged { name, text } if self.editable_name(name) => {
-                self.on_text(ctx, text);
+            // 自绘编辑框：Enter 提交、Esc 取消；失焦 / 点别处也提交。
+            AppEvent::Key { vk, pressed: true } if self.editable() && *vk == VK_RETURN.0 as u32 => {
+                self.commit_text();
+                self.close_window();
             }
-            AppEvent::TextKey { name, vk, .. } if self.editable_name(name) => match *vk {
-                vk if vk == VK_ESCAPE.0 as u32 => self.cancel_edit_and_close(),
-                vk if vk == VK_RETURN.0 as u32 => {
-                    self.commit_text();
-                    self.close_window();
-                }
-                _ => {}
-            },
+            AppEvent::Key { vk, pressed: true } if self.editable() && *vk == VK_ESCAPE.0 as u32 => {
+                self.cancel_edit_and_close();
+            }
             AppEvent::Moved => self.on_moved(ctx),
             AppEvent::Resized { .. } if self.window.is_some() => {
                 self.geometry_dirty = true;
@@ -336,13 +430,14 @@ impl ComboBox {
                 self.cancel_edit_and_close()
             }
             AppEvent::MouseButton { pressed: true, .. }
-                if self.window.is_some() && !self.cursor_in_button(ctx) =>
+                if (self.editing || self.window.is_some()) && !self.cursor_in_button(ctx) =>
             {
                 self.commit_text();
                 self.close_window()
             }
             AppEvent::Focused(false)
-                if self.window.is_some() && !self.foreground_is_owner_or_popup(ctx) =>
+                if (self.editing || self.window.is_some())
+                    && !self.foreground_is_owner_or_popup(ctx) =>
             {
                 self.commit_text();
                 self.close_window()
@@ -365,39 +460,20 @@ impl ComboBox {
         self.style.button.editable
     }
 
-    fn editable_name(&self, name: &str) -> bool {
-        self.editable() && name == format!("{}/edit", self.name)
-    }
-
-    fn on_text(&mut self, ctx: &Context, text: &str) {
-        if !self.editable() || text == self.query {
-            return;
-        }
-        self.query = text.to_owned();
-        {
-            let mut shared = self.shared.borrow_mut();
-            shared.query = self.query.clone();
-            shared.selected = self.selected;
-        }
-        if self.expanded {
-            self.geometry_dirty = true;
-            self.refresh();
-            self.resize(ctx);
-        } else if !self.query.is_empty() {
-            self.open(ctx);
-        }
-    }
-
     /// 把可编辑模式的输入提交成 `value`；能完全匹配某一项时同时选中它。
     fn commit_text(&mut self) {
-        if !self.editable() || self.query.is_empty() {
+        if !self.editable() {
             return;
         }
-        let text = self.query.clone();
+        let text = self.editor.borrow().text().to_owned();
+        if text.is_empty() {
+            return;
+        }
         let previous = self.value.clone();
         self.value = text.clone();
         self.selected = self.items.iter().position(|item| item == &text);
         self.query.clear();
+        self.last_editor_text = text.clone();
         {
             let mut shared = self.shared.borrow_mut();
             shared.selected = self.selected;
@@ -412,6 +488,9 @@ impl ComboBox {
         if !self.query.is_empty() {
             self.query.clear();
             self.shared.borrow_mut().query.clear();
+        }
+        if self.editable() {
+            self.set_editor_text(self.value.clone());
         }
     }
 
@@ -464,6 +543,9 @@ impl ComboBox {
             self.changed_text = Some(self.value.clone());
         }
         self.query.clear();
+        if self.editable() {
+            self.set_editor_text(self.value.clone());
+        }
         let mut shared = self.shared.borrow_mut();
         shared.selected = selected;
         shared.query.clear();
@@ -927,13 +1009,13 @@ mod tests {
     #[test]
     fn committed_text_can_be_free_form_or_match_an_item() {
         let mut combo = editable_combo();
-        combo.query = "app".to_owned();
+        combo.editor.borrow_mut().set_text("app");
         combo.commit_text();
         assert_eq!(combo.text(), "app");
         assert_eq!(combo.selected(), None);
         assert_eq!(combo.take_text_changed().as_deref(), Some("app"));
 
-        combo.query = "乙".to_owned();
+        combo.editor.borrow_mut().set_text("乙");
         combo.commit_text();
         assert_eq!(combo.text(), "乙");
         assert_eq!(combo.selected(), Some(1));

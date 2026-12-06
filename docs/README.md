@@ -25,7 +25,6 @@
 | [design/app-host.md](design/app-host.md) | 独立应用宿主：`run_native`、窗口选项、标题栏、多窗口、蒙版、托盘、控件层与主题 |
 | [design/app-layout.md](design/app-layout.md) | 应用布局文件：前端 JSON + 后端 Rust 的分离、文件结构、节点、复合控件状态与事件、数据绑定与加载 API |
 | [design/dialog.md](design/dialog.md) | 内置对话框：类与属性、消息对话框、文本输入对话框、同步模态、拖拽与输入屏蔽 |
-| [design/text-edit.md](design/text-edit.md) | 文本编辑宿主：windowless RichEdit、几何 / DPI、单行与多行、事件、焦点与屏蔽 |
 | [design/self-drawn-text-edit.md](design/self-drawn-text-edit.md) | 自绘文本编辑框：编辑核心、状态归属、焦点 / 事件、IME 桥、渲染与迁移阶段 |
 | [design/view-controls.md](design/view-controls.md) | View 控件：单选、复选、开关、数值滑轨、下拉按钮与下拉式列表复合控件 |
 | [design/self-drawing-panel.md](design/self-drawing-panel.md) | 自绘面板（`self_drawing_panel`）：draw / children / 局部 regions、尺寸测量、更新接口与渲染模型 |

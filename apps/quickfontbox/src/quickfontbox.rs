@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use cloud_ui::{
     AppEvent, Application, Context, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
-    TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
+    TextEditField, TextEditStyle, TextListState, Theme, View, WindowId, WindowOptions,
 };
 use cloud_ui_render::Document;
 use cloud_ui_render::system_fonts;
@@ -378,6 +378,7 @@ struct FontPopup {
     owner: HWND,
     list_state: TextListState,
     size_text: String,
+    size_field: TextEditField,
     loaded_family: Option<String>,
     pointer: Option<(f32, f32)>,
 }
@@ -396,6 +397,11 @@ impl FontPopup {
                 .position(|font| font.eq_ignore_ascii_case(&selection.family))
         };
         let size_text = selection.borrow().size.to_string();
+        let size_field = TextEditField::new(
+            "font-size",
+            size_text.clone(),
+            size_edit_style(&Theme::light()),
+        );
         Self {
             selection,
             fonts,
@@ -406,6 +412,7 @@ impl FontPopup {
                 ..TextListState::default()
             },
             size_text,
+            size_field,
             loaded_family: None,
             pointer: None,
         }
@@ -443,29 +450,19 @@ impl FontPopup {
         }
     }
 
-    fn on_size_changed(&mut self, _ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::TextChanged { name, text } = event
-            && name == "font-size"
-        {
-            self.size_text = text.clone();
-            let size = text.parse::<u32>().unwrap_or(MIN_SIZE).max(MIN_SIZE);
-            self.selection.borrow_mut().size = size;
-            self.invalidate_owner();
-        }
+    fn apply_size_text(&mut self, text: &str) {
+        self.size_text = text.to_owned();
+        let size = text.parse::<u32>().unwrap_or(MIN_SIZE).max(MIN_SIZE);
+        self.selection.borrow_mut().size = size;
+        self.invalidate_owner();
     }
 
-    fn on_size_commit(&mut self, _ctx: &mut Context, event: &AppEvent) {
-        let commit = match event {
-            AppEvent::TextFocusChanged { name, focused } => name == "font-size" && !*focused,
-            AppEvent::TextKey { name, vk, .. } => name == "font-size" && *vk == 0x0D,
-            _ => false,
-        };
-        if commit {
-            let size = self.selection.borrow().size.max(MIN_SIZE);
-            self.selection.borrow_mut().size = size;
-            self.size_text = size.to_string();
-            self.invalidate_owner();
-        }
+    fn commit_size(&mut self) {
+        let size = self.selection.borrow().size.max(MIN_SIZE);
+        self.selection.borrow_mut().size = size;
+        self.size_text = size.to_string();
+        self.size_field.set_text(self.size_text.clone());
+        self.invalidate_owner();
     }
 
     fn on_bold(&mut self, _ctx: &mut Context, event: &AppEvent) {
@@ -524,7 +521,7 @@ impl FontPopup {
     }
 
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+        if let AppEvent::Key { vk, pressed: true } = event
             && *vk == 0x1B
         {
             ctx.close();
@@ -556,6 +553,18 @@ impl Drop for FontPopup {
     }
 }
 
+/// 字号输入框的样式：数字模式、跟随标签字体。
+fn size_edit_style(theme: &Theme) -> TextEditStyle {
+    let label = theme.label();
+    TextEditStyle {
+        size: label.size,
+        font: label.slot,
+        text_color: Some(label.color),
+        numeric_mode: true,
+        ..theme.text_edit()
+    }
+}
+
 impl Application for FontPopup {
     fn update(&mut self, ctx: &mut Context) {
         let family = self.selection.borrow().family.clone();
@@ -566,10 +575,27 @@ impl Application for FontPopup {
 
         let events = ctx.events().to_vec();
         for event in &events {
+            let was_focused = self.size_field.is_focused();
+            self.size_field.handle(ctx, event);
+            if let Some(text) = self.size_field.take_changed() {
+                self.apply_size_text(&text);
+            }
+            if self.size_field.is_focused()
+                && matches!(
+                    event,
+                    AppEvent::Key {
+                        vk: 0x0D,
+                        pressed: true
+                    }
+                )
+            {
+                self.commit_size();
+            }
+            if was_focused && !self.size_field.is_focused() {
+                self.commit_size();
+            }
             self.on_pointer(ctx, event);
             self.on_font_list(ctx, event);
-            self.on_size_changed(ctx, event);
-            self.on_size_commit(ctx, event);
             self.on_bold(ctx, event);
             self.on_light(ctx, event);
             self.on_italic(ctx, event);
@@ -577,6 +603,11 @@ impl Application for FontPopup {
             self.on_strike(ctx, event);
             self.on_escape(ctx, event);
             self.on_focus(ctx, event);
+        }
+        self.size_field.sync_ime(ctx);
+        self.size_field.request_caret_redraw(ctx);
+        if !self.size_field.is_focused() {
+            ctx.set_ime_disabled(false);
         }
     }
 
@@ -606,14 +637,6 @@ impl Application for FontPopup {
             },
             |ui| {
                 ui.label(POPUP_LABEL, theme.muted());
-                let label = theme.label();
-                let size_style = TextEditStyle {
-                    size: label.size,
-                    font: label.slot,
-                    text_color: Some(label.color),
-                    numeric_mode: true,
-                    ..theme.text_edit()
-                };
                 let list_height = checkbox_column_height();
                 ui.row(cloud_ui::StackStyle::gap(COLUMN_GAP), |row| {
                     let font_list = row.text_list(
@@ -633,7 +656,7 @@ impl Application for FontPopup {
                     row.set_width(font_list, font_list_width);
 
                     let style_column = row.column(cloud_ui::StackStyle::gap(CHECK_GAP), |right| {
-                        let edit = right.text_edit("font-size", self.size_text.clone(), size_style);
+                        let edit = self.size_field.view(right);
                         right.set_width(edit, 80.0);
 
                         for (name, label, value) in [

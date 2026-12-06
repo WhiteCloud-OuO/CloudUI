@@ -26,7 +26,6 @@ use crate::auxiliary_window_template::{
     AuxiliaryWindowTemplate, DialogOptions, PanelAction, PanelEvent,
 };
 use crate::current::CurrentWindow;
-use crate::text_edit::TextHostWindow;
 use crate::view::Theme;
 
 /// 按钮点击后叫醒嵌套消息循环的自定义消息。
@@ -109,8 +108,6 @@ pub(super) struct BlockingPanel {
     result: Arc<AtomicI32>,
     owner: HWND,
     owner_was_enabled: bool,
-    /// 所有者的 RichEdit 宿主：独立顶层窗口，`EnableWindow(owner, false)` 管不到。
-    edit_hosts: Vec<Rc<TextHostWindow>>,
     /// 打开之前线程里的焦点窗口；关闭时还给所有者。
     previous_focus: Option<HWND>,
     /// 非按钮点击 / 滚轮：事件线程只入队，`pump_value` 里再交给 `on_event`。
@@ -170,8 +167,8 @@ impl BlockingPanel {
         )?);
         template.attach();
         template.set_top_most(current.top_most);
-        // 拖拽时这些独立顶层窗口要跟着所有者一起挪（编辑框宿主 / 蒙版）。
-        template.set_owner_followers(current.edit_hosts.clone(), current.followers.clone());
+        // 拖拽时这些独立顶层窗口要跟着所有者一起挪（蒙版）。
+        template.set_owner_followers(current.followers.clone());
         // 背景 / 圆角由对话框文档自己画；关掉模板底色，避免两套圆角在边缘叠出亮边。
         template.set_background(false);
         template.set_document(document);
@@ -215,16 +212,11 @@ impl BlockingPanel {
         unsafe {
             let _ = GetWindowRect(current.hwnd, &mut owner);
         }
-        // 先记下焦点：禁用所有者会让它名下的 RichEdit 宿主先丢掉焦点。
         let owner_was_enabled = unsafe { IsWindowEnabled(current.hwnd).as_bool() };
         if owner_was_enabled {
             unsafe {
                 let _ = EnableWindow(current.hwnd, false);
             }
-        }
-        // 挡住所有者名下的 RichEdit 宿主。
-        for host in &current.edit_hosts {
-            host.set_input_blocked(true);
         }
         template.show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
         // 键盘焦点要落在对话框上：自绘编辑框在嵌套循环里直接读键鼠 / IME 消息。
@@ -236,7 +228,6 @@ impl BlockingPanel {
             result,
             owner: current.hwnd,
             owner_was_enabled,
-            edit_hosts: current.edit_hosts.clone(),
             previous_focus,
             pending,
             on_event: RefCell::new(on_event),
@@ -349,9 +340,6 @@ impl BlockingPanel {
 
 impl Drop for BlockingPanel {
     fn drop(&mut self) {
-        for host in &self.edit_hosts {
-            host.set_input_blocked(false);
-        }
         if self.owner_was_enabled {
             unsafe {
                 let _ = EnableWindow(self.owner, true);

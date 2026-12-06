@@ -68,14 +68,8 @@ impl View {
         content: impl FnOnce(&mut Self),
     ) -> NodeId {
         let name = name.into();
-        let panel = self.host_occluders.len();
-        let occluder = Rect::new(
-            rect.x + self.overlay_origin.0,
-            rect.y + self.overlay_origin.1,
-            rect.width,
-            rect.height,
-        );
-        self.push_host_occluder(occluder);
+        let panel = self.panel_count;
+        self.panel_count += 1;
         if collapsed {
             let draw_name = name.clone();
             let draw_style = style.clone();

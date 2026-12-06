@@ -8,7 +8,7 @@
 cloud-ui-core     页面树 + measure / arrange / flex / grid
 cloud-ui-types    与平台无关的 UI 数据类型（LayoutMode、ThemeFile 等）
 cloud-ui-render   Document -> 位图（字体、主题、SVG、图片、面板、文本列表）
-cloud-ui          Windows 窗口壳：app / view / dialog / painter / text_edit /
+cloud-ui          Windows 窗口壳：app / view / dialog / painter / text_tsf / text_field /
                   layered / mask / auxiliary_window_template / app_layout
 apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 ```
@@ -28,7 +28,9 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 ## 控件层
 
-`View` 用 `column` / `row` / `panel` / `scrollable_page` / `title_bar` / `label` / `text_block` / `button` / `list_box` / `text_list` / `text_edit` / `text_box` / `self_drawing_panel` 搭页面，`build` 后转成 `Document`，按钮 / 控件同时写 `Document.regions`。
+`View` 用 `column` / `row` / `panel` / `scrollable_page` / `title_bar` / `label` / `text_block` / `button` / `list_box` / `text_list` / `self_drawn_text_edit` / `self_drawing_panel` 搭页面，`build` 后转成 `Document`，按钮 / 控件同时写 `Document.regions`。
+
+`text_edit` / `text_box` 由 `AppLayout` 的 JSON 节点生成自绘编辑器；独立窗口用 `TextEditField`。
 
 新增控件集中在：
 
@@ -36,7 +38,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `check_box`（复选框，连续曲率圆角、对勾、80ms 填充 / 对勾动画）；
 - `switch`（开关，240ms 填充淡入淡出 + ease-out 滑块平移）；
 - `numeric_slide_rail`（数值滑轨，i64 值域、只有滑块有命中区域）；
-- `drop_down_button`（下拉式按钮，标签 / windowless edit、展开箭头）；
+- `drop_down_button`（下拉式按钮，标签 / 自绘编辑文字区、展开箭头）；
 - `self_drawing_panel`（自绘面板，按实际尺寸生成元素与局部命中区域）。
 
 属性、绘制、事件、`self_drawing_panel` 与「下拉式列表」/「日期选择」复合控件的实现原理见
@@ -57,9 +59,9 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 ## 文本编辑
 
-`view::text_edit` / `view::text_box` 只生成 `Element::TextEdit` / `TextBox`；窗口壳为每块编辑框建 windowless RichEdit 宿主，文字、选区、插入符、滚动条由宿主负责，应用只保存文本并通过 `AppEvent::TextChanged` / `TextFocusChanged` / `TextKey` 接收状态。
+文本编辑全部自绘：`cloud-ui-text::Editor` 保存文本 / 光标 / 选区，`view::text_edit` 把文字、选区、插入符画进 `Document`。`AppLayout` 负责 JSON `text_edit` / `text_box` 与可编辑下拉按钮的焦点、键鼠与 IME；独立窗口用 `TextEditField`。
 
-单行编辑框支持拖选到边缘时自动横向滚动；多行编辑框的滚动范围由宿主排版后回写，窗口壳画滚动条。`TextEditStyle.numeric_mode` 只对单行生效：只允许数字、最左侧 `-` 与最多一个且左侧有数字的 `.`，不建 TSF / 输入法，粘贴 / 赋值 trim 后整段校验，详见 [`text-edit.md`](text-edit.md)。
+单行 / 多行、数字模式与 IME 行为见 [`self-drawn-text-edit.md`](self-drawn-text-edit.md)。窗口壳只保留 TSF 线程管理器与文本存储，不再创建 windowless RichEdit 宿主。
 
 ## 对话框与辅助窗口
 

@@ -83,7 +83,7 @@ impl App {
     }
 
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent, popup_was_open: bool) {
-        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+        if let AppEvent::Key { vk, pressed: true } = event
             && *vk == 0x1B
         {
             if popup_was_open {

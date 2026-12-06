@@ -73,9 +73,7 @@ impl App {
                 let mode = !self.layout.calendar_month_mode(DATE).unwrap_or(false);
                 self.layout.set_calendar_month_mode(DATE, mode);
             }
-            AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
-                if *vk == 0x1B && !popup_was_open =>
-            {
+            AppEvent::Key { vk, pressed: true } if *vk == 0x1B && !popup_was_open => {
                 // 日历窗口开着时 Esc 只收起日历；主窗口自己再收一次会连程序一起关掉。
                 ctx.close();
             }

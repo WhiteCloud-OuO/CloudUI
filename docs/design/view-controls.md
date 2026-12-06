@@ -162,15 +162,16 @@ pub struct DropDownButtonStyle {
 
 `View::drop_down_button(name, style)` 是叶子控件（`NodeKind::Control`，尺寸 `width × height`）。
 
-- 结构：圆角矩形底色；中间的标签或 windowless edit；右侧两条**等长、互相垂直、端点相接**的
+- 结构：圆角矩形底色；中间的文字区或标签；右侧两条**等长、互相垂直、端点相接**的
   1 物理像素直线，单条长 7.5 物理像素。
-- `editable == true`：生成 `Element::TextEdit`，名字是 `name/edit`，由 RichEdit 宿主承载；
-  文字变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用写回 `text`。
-  `editable == false`：生成 `Element::Text` 标签，超宽时按字符截断并补 `…`；
-  edit 模式保留完整文本，由 RichEdit 自己裁剪 / 滚动。
+- `editable == true`：`AppLayout` 会为 `name/edit` 登记自绘编辑器（`cloud-ui-text::Editor`），
+  文字、选区、光标和组合串都画在文字区里；焦点 / 键鼠 / IME 由布局统一路由，文字变化走
+  `LayoutEvent::TextChanged { name: "name/edit", text }`。
+  直接调用 `View::drop_down_button` 且没有提供编辑器状态时按普通标签绘制。
+  `editable == false`：生成 `Element::Text` 标签，超宽时按字符截断并补 `…`。
 - 箭头：`expanded == true` 朝上（／＼），`false` 朝下（＼／）。
-- 命中区域是整块圆角矩形；`editable == true` 时把 edit 的宿主矩形从区域里**剪除**
-  （`Region.pruned`），点编辑区不会切换展开。
+- 命中区域是整块圆角矩形；文字区有自绘编辑器时从区域里**剪除**（`Region.pruned`），
+  点文字区只落光标，不切换展开。
 - 按下非编辑区派 `AppEvent::RegionClicked(name)` 和
   `AppEvent::DropDownButtonChanged { name, expanded }`，`expanded` 是切换后的状态。
 
@@ -255,11 +256,11 @@ pub struct DropDownButtonStyle {
 - **互斥**：同一宿主有多个下拉式辅助窗口时，打开一个前先 `close()` 另一个，避免两个顶层弹出窗
   反复抢焦点 / z-order。
 
-### 7.4 和 windowless edit 的关系
+### 7.4 和自绘编辑器的关系
 
-- `editable == true` 时按钮里的 edit 名字是 `name/edit`；`TextChanged` 把新文本写回 `text`；
-- 列表选中的文本也写回同一个 `text`，所以标签模式和编辑模式看到的内容一致；
-- 按钮命中区域已经把 edit 宿主区域剪掉，点编辑文字不会展开列表。
+- `editable == true` 时按钮文字区由 `AppLayout` 的自绘编辑器接管，名字是 `name/edit`；
+- 用户输入同步成过滤串，提交后写回同一个 `text`，所以标签模式和编辑模式看到的内容一致；
+- 按钮命中区域已经把文字区剪掉，点文字只落光标 / 选区，不会展开列表。
 
 ### 7.5 复用时要注意
 

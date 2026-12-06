@@ -83,20 +83,12 @@ impl P0Demo {
         }
     }
 
-    fn on_numeric_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::TextChanged { name, text } = event
-            && name == "p0-number"
-        {
-            self.numeric = text.clone();
-        }
-    }
-
     region_button!(on_canvas, "p0-canvas/click", |demo, _ctx| {
         demo.canvas_clicks += 1;
     });
 
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+        if let AppEvent::Key { vk, pressed: true } = event
             && *vk == 0x1B
             && !self.layout.popup_open()
         {
@@ -133,12 +125,16 @@ impl Application for P0Demo {
                 ctx,
                 event;
                 on_pointer,
-                on_numeric_text,
                 on_canvas,
                 on_escape,
             );
         }
         for event in layout_events {
+            if let LayoutEvent::TextChanged { name, text } = &event
+                && name == "p0-number"
+            {
+                self.numeric = text.clone();
+            }
             self.on_combo_layout_event(&event);
             self.on_calendar_layout_event(&event);
         }

@@ -13,10 +13,11 @@
 ```text
 cloud-ui-core    页面树、布局、尺寸（无 Windows 依赖）
 渲染器            Document -> 位图（字体、主题、SVG、图片）
-cloud-ui         窗口壳、消息循环、Painter、输入、命中、文本宿主
+cloud-ui         窗口壳、消息循环、Painter、输入、命中、自绘文本
   ├─ app/         普通应用窗口宿主
   ├─ view/        控件树 + Theme
-  ├─ text_edit/   windowless RichEdit 宿主
+  ├─ text_tsf/    TSF 线程管理器与自绘文本存储
+  ├─ text_field/  独立窗口里的自绘文本输入状态
   ├─ layered/     分层窗口贴图
   ├─ auxiliary/   辅助窗口 / 资产 / 焦点
   └─ dialog/      内置对话框（消息 / 文本输入）
@@ -89,9 +90,6 @@ pub trait Application {
 | `MouseWheel { delta }` | 滚轮，已归一为 `1.0` 一格（原始 120 增量在窗口壳里除过） |
 | `Key { vk, pressed }` | 虚拟键按下 / 抬起（Win32 键码） |
 | `Text(String)` | 字符输入 |
-| `TextChanged { name, text }` | 某个 `text_edit` / `text_box` 的文本变化 |
-| `TextFocusChanged { name, focused }` | 文本宿主获得 / 失去焦点 |
-| `TextKey { name, vk, modifiers }` | 文本宿主里的按键（宿主没消费时交回应用） |
 | `Tray(TrayEvent)` | 托盘单击 / 双击 / 右键 / 菜单项 |
 | `Focused(bool)` | 窗口获得 / 失去焦点 |
 
@@ -135,25 +133,24 @@ pub trait Application {
 `Context::open_window` 在同一个 UI 线程上再开一块窗口：
 
 - 线程本地表是 `WINDOWS`（`HWND` → 窗口状态），窗口过程按 `HWND` 找自己那块，不再假设线程上只有一个窗口；
-- 每块窗口有自己的 `Application`、`Painter`、`Document`、RichEdit 宿主、标题栏和窗口命令；
+- 每块窗口有自己的 `Application`、`Painter`、`Document`、标题栏和窗口命令；
 - `WindowId` 支持 `is_open` / `close` / `focus` / `is_maximized`；
 - `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
 - 新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束后再统一 `ShowWindow`，避免同步焦点消息重入；
-- 最后一个窗口销毁时才退出消息循环；销毁时先摘出编辑框宿主，离开借用后再析构。
+- 最后一个窗口销毁时才退出消息循环。
 
 ## 6. 窗口蒙版
 
 窗口蒙版是独立窗口的一项属性，不是控件，也不进 `Document`：
 
 - `WindowMask { color }`：RGB 是蒙版颜色，`a` 是整体不透明度；`WindowMask::dim(0.35)` 是 35% 黑；
-- 实现是一块独立的顶层分层窗口（owner = 应用窗口），盖在客户区上方、所有 RichEdit 宿主上方；
+- 实现是一块独立的顶层分层窗口（owner = 应用窗口），盖在客户区上方；
 - 跟随客户区：`WM_SIZE` / `WM_MOVE` / `WM_DPICHANGED` 重新摆放；无边框时扣掉阴影白边；
   圆角用与窗口背景同一套 `tiny-skia` 几何生成预乘 RGBA 位图，逐像素 `UpdateLayeredWindow` 贴上，
   不用 `SetWindowRgn` 的硬区域，圆角边缘不会漏像素；
 - 不参与输入：`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`，`WM_NCHITTEST` 回 `HTTRANSPARENT`，
-  `WM_MOUSEACTIVATE` 回 `MA_NOACTIVATE`；鼠标落到下面的按钮 / 编辑框，键盘焦点不变；
-- 蒙版在上面时不再抬 RichEdit 宿主，避免每帧 z-order 来回切导致编辑框背景闪；
-- 隐藏 / 最小化时蒙版和 RichEdit 宿主一起收起，恢复后下一帧再同步。
+  `WM_MOUSEACTIVATE` 回 `MA_NOACTIVATE`；鼠标落到下面的按钮 / 自绘编辑框，键盘焦点不变；
+- 隐藏 / 最小化时蒙版一起收起，恢复后下一帧再同步。
 
 ## 7. 通知区域（托盘）
 
@@ -221,9 +218,10 @@ pub trait Application {
 - `set_enabled(false)` 变灰且**不产生命中区域**（不会派 `DropDownButtonChanged`）；
   `set_items` 在展开期间默认**锁住列表快照**（`lock_items = true`），外部改 `items` 不影响已打开的列表；
   `set_lock_items(false)` 时改 `items` 会立即刷新；
-- `ComboBoxStyle.button.editable = true` 时按钮变成 windowless edit：输入内容作为过滤串传给
-  `text_list`，打字会展开列表；Enter / 点回主窗口 / 失焦把输入提交为 `text`（能在选项里完全匹配则同时选中），
-  Esc 取消本次输入；`text()` / `set_text()` 读写已提交文字；
+- `ComboBoxStyle.button.editable = true` 时按钮文字区是自绘编辑器（数字 / 普通文本都走
+  `cloud-ui-text::Editor`）：输入内容作为过滤串传给 `text_list`，打字会展开列表；Enter / 点回主窗口 /
+  失焦把输入提交为 `text`（能在选项里完全匹配则同时选中），Esc 取消本次输入；`text()` / `set_text()`
+  读写已提交文字；
 - 展开期间 `items` / 过滤串变化会按可见项数重算列表高度；主窗口 `Resized` 会重算列表宽度与位置；
 - 列表窗口是 `Context::open_window` 的普通独立窗口，开 `no_activate`：展开时不抢焦点，
   输入框焦点留在主窗口；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起；
@@ -281,9 +279,16 @@ pub trait Application {
 
 ## 9. 文本编辑
 
-`View::text_edit` / `text_box` 生成 `Element::TextEdit` / `Element::TextBox`；真正的输入由
-`text_edit` 模块的 windowless RichEdit 宿主负责。宿主生命周期、颜色、滚动、屏蔽与跟随移动见
-[`text-edit.md`](text-edit.md)。
+文本编辑全部自绘：`cloud-ui-text::Editor` 持有文本 / 光标 / 选区，`view::text_edit` 把文字、
+选区、光标和背景画进 `Document`。
+
+- `AppLayout` 的 JSON `text_edit` / `text_box` 与可编辑 `drop_down_button` / `combo_box`
+  由布局统一管理焦点、键鼠与 IME；
+- 不经过 `AppLayout` 的独立窗口用 [`TextEditField`] 管理一块输入（`update` 里 `handle`、
+  每帧 `sync_ime`，再 `view`）；
+- TSF 线程管理器与文本存储在 `text_tsf`，候选窗跟随自绘光标；数字模式关掉输入法上下文。
+
+细节见 [`self-drawn-text-edit.md`](self-drawn-text-edit.md)。
 
 ## 10. 内置对话框
 

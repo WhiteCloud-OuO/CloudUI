@@ -80,8 +80,6 @@ pub struct AppLayout {
     custom: CustomRegistry,
     /// 解析时收集的 `{{path}}` 绑定；`build` 前用它校验 data。
     bindings: Vec<Binding>,
-    /// 本页面里的文本宿主名（带前缀），收起面板时请求窗口保活。
-    text_hosts: Vec<String>,
     /// 子页面实例的命名前缀；根布局为空。
     prefix: String,
     /// `active_panel.src` 的解析来源；从字符串解析时为空。
@@ -316,6 +314,35 @@ impl LayoutState {
             std::rc::Rc::clone(&entry.editor),
             std::rc::Rc::clone(&entry.geometry),
         )
+    }
+
+    /// 登记一个由外部（如可编辑 ComboBox）持有的编辑器；文本由外部同步，这里只接焦点 / 键鼠。
+    fn register_text_editor(
+        &mut self,
+        name: &str,
+        editor: std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
+        geometry: std::rc::Rc<crate::view::text_edit::TextGeometry>,
+        style: &TextEditStyle,
+    ) {
+        let entry = self
+            .text_edits
+            .entry(name.to_owned())
+            .or_insert_with(|| TextEditState {
+                editor: std::rc::Rc::clone(&editor),
+                geometry: std::rc::Rc::clone(&geometry),
+                style: style.clone(),
+                multiline: false,
+                last_external: String::new(),
+                numeric: false,
+                keep_selection_on_blur: false,
+                preedit: None,
+            });
+        entry.editor = editor;
+        entry.geometry = geometry;
+        entry.style = style.clone();
+        entry.multiline = false;
+        entry.keep_selection_on_blur = false;
+        entry.numeric = false;
     }
 
     /// 光标闪烁：焦点后每 500ms 切换一次。
@@ -1035,15 +1062,12 @@ impl AppLayout {
         validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
-        let mut text_hosts = Vec::new();
-        collect_text_hosts(&page, &mut text_hosts);
         Ok(Self {
             window,
             page,
             state,
             custom: Rc::new(RefCell::new(HashMap::new())),
             bindings,
-            text_hosts,
             prefix: String::new(),
             root: None,
             depth: 0,
@@ -1075,15 +1099,12 @@ impl AppLayout {
         validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
-        let mut text_hosts = Vec::new();
-        collect_text_hosts(&page, &mut text_hosts);
         let mut layout = Self {
             window,
             page,
             state,
             custom,
             bindings,
-            text_hosts,
             prefix,
             root,
             depth,
@@ -1359,16 +1380,6 @@ impl AppLayout {
         for calendar in self.state.calendars.values_mut() {
             calendar.sync();
         }
-        if self.prefix.is_empty() {
-            ctx.clear_keep_text_hosts();
-        }
-        let mut kept = Vec::new();
-        for panel in self.state.panels.values() {
-            if panel.collapsed || !panel.content_ready || panel.fade_started.is_some() {
-                panel.layout.collect_all_text_hosts(&mut kept);
-            }
-        }
-        ctx.keep_text_hosts(kept);
         let now = Instant::now();
         let animating = self.finish_panel_animations(now);
         for panel in self.state.panels.values_mut() {
@@ -2327,14 +2338,6 @@ impl AppLayout {
             .map(|panel| panel.layout.as_mut())
     }
 
-    /// 递归收集本布局与所有子页面里的文本宿主名。
-    fn collect_all_text_hosts(&self, out: &mut Vec<String>) {
-        out.extend(self.text_hosts.iter().cloned());
-        for panel in self.state.panels.values() {
-            panel.layout.collect_all_text_hosts(out);
-        }
-    }
-
     /// 导出面板层级与几何快照；可直接序列化保存。
     pub fn panel_snapshot(&self) -> PanelLayoutSnapshot {
         let mut snapshot = PanelLayoutSnapshot {
@@ -2881,7 +2884,34 @@ fn build_node(
             style.width = *width;
             style.editable = *editable;
             style.expanded = expanded.resolve(data);
-            view.drop_down_button(name, style);
+            if style.editable {
+                let edit_name = format!("{name}/edit");
+                let focused = state.focused_text.as_deref() == Some(edit_name.as_str());
+                let caret_visible = state.caret_visible(&edit_name);
+                let edit_style = TextEditStyle {
+                    height: style.height,
+                    radius: 0.0,
+                    fill: None,
+                    border: None,
+                    border_width: 0.0,
+                    text_color: Some(style.text_color),
+                    caret_color: Some(style.text_color),
+                    size: style.size,
+                    ..TextEditStyle::default()
+                };
+                let (editor, geometry) =
+                    state.text_editor(&edit_name, &style.text, false, &edit_style, false);
+                view.drop_down_button_edit(
+                    name.clone(),
+                    style,
+                    Some(editor),
+                    Some(geometry),
+                    focused,
+                    caret_visible,
+                );
+            } else {
+                view.drop_down_button(name, style);
+            }
         }
         Node::FlexSpacer => {
             view.flex_spacer();
@@ -2955,6 +2985,9 @@ fn build_node(
             editable,
             max_list_height,
         } => {
+            let edit_name = format!("{name}/edit");
+            let focused = state.focused_text.as_deref() == Some(edit_name.as_str());
+            let caret_visible = state.caret_visible(&edit_name);
             let combo = state.combos.entry(name.clone()).or_insert_with(|| {
                 let mut style = ComboBoxStyle {
                     button: theme.drop_down_button(),
@@ -2981,7 +3014,11 @@ fn build_node(
             if combo.items() != resolved.as_slice() {
                 combo.set_items(resolved);
             }
+            combo.set_display_state(focused, caret_visible);
             combo.view(view);
+            if let Some((editor, geometry, style)) = combo.edit_state() {
+                state.register_text_editor(&edit_name, editor, geometry, &style);
+            }
         }
         Node::CalendarBox {
             name,
@@ -3446,17 +3483,6 @@ fn collect_number_binding(value: &NumberSpec, location: String, bindings: &mut V
             kind: BindingKind::Number,
             location,
         });
-    }
-}
-
-fn collect_text_hosts(node: &Node, hosts: &mut Vec<String>) {
-    if let Node::TextEdit { name, .. } | Node::TextBox { name, .. } = node {
-        hosts.push(name.clone());
-    }
-    if let Some(children) = node_children(node) {
-        for child in children {
-            collect_text_hosts(child, hosts);
-        }
     }
 }
 
@@ -5679,29 +5705,6 @@ mod tests {
     }
 
     #[test]
-    fn text_hosts_are_collected_with_prefixes() {
-        let main = r##"{
-            "page": { "children": [{
-                "type": "active_panel", "name": "settings", "src": "sub.json"
-            }] }
-        }"##;
-        let sub = r##"{
-            "page": { "children": [
-                { "type": "text_edit", "name": "input", "text": "x" },
-                { "type": "text_box", "name": "notes", "text": "y" }
-            ] }
-        }"##;
-        let layout =
-            AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("文本宿主布局");
-        let sub = layout.subpage("settings").expect("子页面");
-        assert_eq!(sub.text_hosts, ["settings/input", "settings/notes"]);
-        let mut hosts = Vec::new();
-        layout.collect_all_text_hosts(&mut hosts);
-        assert!(hosts.contains(&"settings/input".to_owned()));
-        assert!(hosts.contains(&"settings/notes".to_owned()));
-    }
-
-    #[test]
     fn dragging_ignores_far_away_panel_edges() {
         let mut layout = AppLayout::parse_with_sources(
             r#"{
@@ -5897,7 +5900,7 @@ mod tests {
                 .elements
                 .iter()
                 .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
-            "自绘模式不应创建 RichEdit 宿主元素"
+            "自绘模式不应创建旧文本宿主元素"
         );
         assert!(document.regions.iter().any(|region| region.name == "input"));
 
@@ -5926,6 +5929,72 @@ mod tests {
             LayoutEvent::TextChanged { name, text } if name == "input" && text == "abc"
         )));
     }
+
+    #[test]
+    fn editable_drop_down_button_uses_self_drawn_editor() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "drop_down_button", "name": "pick", "text": "ab",
+                      "editable": true, "width": 180 }
+                ] }
+            }"#,
+        )
+        .expect("editable drop down layout");
+        layout.host_size = (400.0, 200.0);
+        let document = panel_view(&mut layout, &serde_json::json!({}));
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
+            "可编辑下拉按钮不应再创建旧文本宿主元素"
+        );
+        assert!(layout.state.text_edits.contains_key("pick/edit"));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("pick/edit".to_owned()),
+        );
+        assert_eq!(layout.state.focused_text.as_deref(), Some("pick/edit"));
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::Text("c".to_owned())
+        ));
+        assert_eq!(
+            layout.state.text_edits["pick/edit"].editor.borrow().text(),
+            "abc"
+        );
+    }
+
+    #[test]
+    fn editable_combo_box_registers_its_editor() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "combo_box", "name": "pick",
+                      "items": ["apple", "banana"], "editable": true }
+                ] }
+            }"#,
+        )
+        .expect("editable combo layout");
+        layout.host_size = (400.0, 200.0);
+        let document = panel_view(&mut layout, &serde_json::json!({}));
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
+            "可编辑 ComboBox 不应再创建旧文本宿主元素"
+        );
+        assert!(layout.state.text_edits.contains_key("pick/edit"));
+    }
+
     #[test]
     fn self_drawn_text_edit_mouse_positions_and_drags() {
         let mut layout = AppLayout::parse(

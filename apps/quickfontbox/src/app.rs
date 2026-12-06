@@ -75,7 +75,7 @@ impl App {
     }
 
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+        if let AppEvent::Key { vk, pressed: true } = event
             && *vk == 0x1B
         {
             if self

@@ -7,8 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, Context, Decorations, MessageDialog, TextInputDialog,
-    TextListDialog, Theme, TrayEvent, View, WindowId, WindowMask, WindowOptions,
+    AppEvent, AppLayout, Application, Context, Decorations, LayoutEvent, MessageDialog,
+    TextInputDialog, TextListDialog, Theme, TrayEvent, View, WindowId, WindowMask, WindowOptions,
 };
 use cloud_ui_render::Document;
 use serde::Serialize;
@@ -345,7 +345,7 @@ impl Demo {
     }
 
     fn on_escape(&mut self, ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. } = event
+        if let AppEvent::Key { vk, pressed: true } = event
             && *vk == 0x1B
         {
             ctx.close();
@@ -493,31 +493,11 @@ impl Demo {
     }
 
     fn on_dropdown_edit(&mut self, ctx: &mut Context, event: &AppEvent) {
-        match event {
-            AppEvent::DropDownButtonChanged { name, expanded } if name == "dropdown-edit" => {
-                self.dropdown_expanded_edit = *expanded;
-                self.toggle_list(ctx, name, *expanded);
-            }
-            AppEvent::TextChanged { name, text } if name == "dropdown-edit/edit" => {
-                self.dropdown_text = text.clone();
-            }
-            _ => {}
-        }
-    }
-
-    fn on_input_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::TextChanged { name, text } = event
-            && name == "input"
+        if let AppEvent::DropDownButtonChanged { name, expanded } = event
+            && name == "dropdown-edit"
         {
-            self.typed = text.clone();
-        }
-    }
-
-    fn on_notes_text(&mut self, _ctx: &mut Context, event: &AppEvent) {
-        if let AppEvent::TextChanged { name, text } = event
-            && name == "notes"
-        {
-            self.notes = text.clone();
+            self.dropdown_expanded_edit = *expanded;
+            self.toggle_list(ctx, name, *expanded);
         }
     }
 
@@ -534,7 +514,17 @@ impl Demo {
 
 impl Application for Demo {
     fn update(&mut self, ctx: &mut Context) {
-        let _ = self.layout.update(ctx);
+        let layout_events = self.layout.update(ctx);
+        for event in &layout_events {
+            if let LayoutEvent::TextChanged { name, text } = event {
+                match name.as_str() {
+                    "dropdown-edit/edit" => self.dropdown_text = text.clone(),
+                    "input" => self.typed = text.clone(),
+                    "notes" => self.notes = text.clone(),
+                    _ => {}
+                }
+            }
+        }
         let events = ctx.events().to_vec();
         for event in &events {
             route!(
@@ -567,8 +557,6 @@ impl Application for Demo {
                 on_slide,
                 on_dropdown_label,
                 on_dropdown_edit,
-                on_input_text,
-                on_notes_text,
             );
         }
         // 主页面 list_box 的选中状态由 AppLayout 维护；update 里已经取走布局事件。

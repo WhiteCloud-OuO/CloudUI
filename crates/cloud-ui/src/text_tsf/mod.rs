@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod text_store;
+pub(crate) mod tsf;
 
 use std::cell::{Cell, RefCell};
 

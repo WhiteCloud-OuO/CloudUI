@@ -1,17 +1,13 @@
-//! 单行 / 多行文本编辑框：`View` 里的外观参数。
+//! 自绘文本编辑框的样式、几何与绘制。
 //!
-//! 文字本身由窗口层的 windowless RichEdit 宿主绘制与编辑（见 `cloud_ui::text_edit`）；
-//! 这里只生成 [`cloud_ui_render::Element::TextEdit`] / [`cloud_ui_render::Element::TextBox`]，
-//! 宿主按 `region_name` 与它对齐。文本内容仍由应用保存，输入变化通过 `AppEvent::TextChanged` 交回。
+//! 编辑状态在 [`cloud_ui_text::Editor`]，`AppLayout` 或 [`crate::TextEditField`] 负责焦点 / 键鼠 / IME；
+//! 这里只把文字、选区、光标和背景画成文档元素。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui_core::Rect;
-use cloud_ui_render::{
-    Color, Element, FontSlot, SvgAlign, TextBox as TextBoxElement, TextBoxScroll,
-    TextEdit as TextEditElement,
-};
+use cloud_ui_render::{Color, Element, FontSlot};
 use cloud_ui_text::{Editor, LayoutStyle, TextLayout};
 
 /// 自绘编辑框在窗口里的几何与最近一次布局，供 `AppLayout` 做点击命中。
@@ -166,6 +162,72 @@ pub(crate) fn add_self_drawn<F>(
 ) where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
+    add_self_drawn_impl(
+        elements,
+        rect,
+        local,
+        editor,
+        geometry,
+        style,
+        multiline,
+        focused,
+        caret_visible,
+        scale,
+        measure,
+        true,
+    );
+}
+
+/// 只画文字 / 选区 / 光标（背景和边框由调用方画），用于下拉按钮这类复合控件。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_self_drawn_content<F>(
+    elements: &mut Vec<Element>,
+    rect: cloud_ui_core::Rect,
+    local: cloud_ui_core::Rect,
+    editor: &Rc<RefCell<Editor>>,
+    geometry: &TextGeometry,
+    style: &TextEditStyle,
+    multiline: bool,
+    focused: bool,
+    caret_visible: bool,
+    scale: f32,
+    measure: &mut F,
+) where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    add_self_drawn_impl(
+        elements,
+        rect,
+        local,
+        editor,
+        geometry,
+        style,
+        multiline,
+        focused,
+        caret_visible,
+        scale,
+        measure,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_self_drawn_impl<F>(
+    elements: &mut Vec<Element>,
+    rect: cloud_ui_core::Rect,
+    local: cloud_ui_core::Rect,
+    editor: &Rc<RefCell<Editor>>,
+    geometry: &TextGeometry,
+    style: &TextEditStyle,
+    multiline: bool,
+    focused: bool,
+    caret_visible: bool,
+    scale: f32,
+    measure: &mut F,
+    chrome: bool,
+) where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
     let border = style.border.unwrap_or(Color::rgb(62, 62, 72));
     let fill = style.fill.unwrap_or(Color::rgb(24, 24, 30));
     let text_color = style.text_color.unwrap_or(Color::rgb(230, 230, 235));
@@ -306,24 +368,25 @@ pub(crate) fn add_self_drawn<F>(
         });
     }
     // 整个编辑框画到一块离屏画布（双缓冲），再按 `opacity` 合成回窗口。
-    let draw = vec![
-        Element::Rect {
+    let mut draw = Vec::new();
+    if chrome {
+        draw.push(Element::Rect {
             x: 0.0,
             y: 0.0,
             width: local.width,
             height: local.height,
             radius: style.radius,
             color: border,
-        },
-        Element::Rect {
+        });
+        draw.push(Element::Rect {
             x: inner.x - local.x,
             y: inner.y - local.y,
             width: inner.width,
             height: inner.height,
             radius: (style.radius - width).max(0.0),
             color: fill,
-        },
-    ];
+        });
+    }
     elements.push(Element::SelfDrawingPanel(
         cloud_ui_render::SelfDrawingPanel {
             x: local.x,
@@ -339,130 +402,10 @@ pub(crate) fn add_self_drawn<F>(
     ));
 }
 
-pub fn build(
-    elements: &mut Vec<Element>,
-    rect: cloud_ui_core::Rect,
-    name: &str,
-    text: &str,
-    style: &TextEditStyle,
-) {
-    elements.push(Element::TextEdit(TextEditElement {
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        radius: style.radius,
-        fill: style.fill,
-        border: style.border,
-        border_width: style.border_width,
-        border_width_fixed: true,
-        svg: None,
-        svg_size: (0.0, 0.0),
-        svg_align: SvgAlign::Left,
-        svg_tint: None,
-        selection_background: style.selection_background,
-        selection_color: style.selection_color,
-        caret_color: style.caret_color,
-        text_color: style.text_color,
-        read_only: style.read_only,
-        numeric_mode: style.numeric_mode,
-        integer_range: style.integer_range,
-        deselect_on_blur: true,
-        passkey: false,
-        font_name: None,
-        font_flag: 0,
-        handlers: Vec::new(),
-        text: text.to_owned(),
-        font: style.font,
-        size: Some(style.size),
-        region_name: name.to_owned(),
-    }));
-}
-
-pub(crate) fn build_box(
-    elements: &mut Vec<Element>,
-    rect: cloud_ui_core::Rect,
-    name: &str,
-    text: &str,
-    style: &TextEditStyle,
-) {
-    elements.push(Element::TextBox(TextBoxElement {
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        radius: style.radius,
-        fill: style.fill,
-        border: style.border,
-        border_width: style.border_width,
-        border_width_fixed: true,
-        content_gap: 2.0,
-        selection_background: style.selection_background,
-        selection_color: style.selection_color,
-        caret_color: style.caret_color,
-        text_color: style.text_color,
-        read_only: style.read_only,
-        deselect_on_blur: true,
-        auto_line_wrap: style.auto_line_wrap,
-        line_spacing: 0,
-        font_name: None,
-        font_flag: 0,
-        handlers: Vec::new(),
-        text: text.to_owned(),
-        font: style.font,
-        size: Some(style.size),
-        region_name: name.to_owned(),
-        h_scroll: TextBoxScroll::default(),
-        v_scroll: TextBoxScroll::default(),
-    }));
-}
-
 impl super::View {
-    /// 加一个单行文本编辑框；输入结果通过 `AppEvent::TextChanged { name, .. }` 交回。
-    ///
-    /// `text` 是当前文本（应用状态）；宿主会按它同步，用户输入后应用先更新状态再重建视图。
-    pub fn text_edit(
-        &mut self,
-        name: impl Into<String>,
-        text: impl Into<String>,
-        style: TextEditStyle,
-    ) -> cloud_ui_core::NodeId {
-        let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::Control);
-        node.width = cloud_ui_core::SizeSpec::Auto;
-        node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
-        self.push(
-            node,
-            super::Widget::TextEdit {
-                name: name.into(),
-                text: text.into(),
-                style,
-            },
-        )
-    }
-
-    /// 加一个多行文本编辑框（自动换行、内部滚动条由宿主查询后回写）。
-    pub fn text_box(
-        &mut self,
-        name: impl Into<String>,
-        text: impl Into<String>,
-        style: TextEditStyle,
-    ) -> cloud_ui_core::NodeId {
-        let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::Control);
-        node.width = cloud_ui_core::SizeSpec::Auto;
-        node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
-        self.push(
-            node,
-            super::Widget::TextBox {
-                name: name.into(),
-                text: text.into(),
-                style,
-            },
-        )
-    }
-
     /// 加一个自绘文本输入；编辑状态由调用方持有的 [`Editor`] 提供。
     ///
-    /// 绘制与点击命中已接入；`self-drawn-text` feature 下由 `AppLayout` 负责焦点、键盘和鼠标。
+    /// `AppLayout` 负责焦点、键盘和鼠标；独立窗口可以用 [`crate::TextEditField`] 管理状态。
     #[allow(clippy::too_many_arguments)]
     pub fn self_drawn_text_edit(
         &mut self,
@@ -495,27 +438,6 @@ impl super::View {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numeric_mode_reaches_the_text_edit_element() {
-        let mut view = crate::view::View::new(200.0, 40.0);
-        let style = TextEditStyle {
-            numeric_mode: true,
-            ..TextEditStyle::default()
-        };
-        view.text_edit("number", "12", style);
-        let document =
-            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
-        let edit = document
-            .elements
-            .iter()
-            .find_map(|element| match element {
-                cloud_ui_render::Element::TextEdit(edit) => Some(edit),
-                _ => None,
-            })
-            .expect("text edit");
-        assert!(edit.numeric_mode);
-    }
 
     #[test]
     fn self_drawn_border_has_the_same_thickness_on_every_side() {
@@ -731,26 +653,5 @@ mod tests {
             element,
             cloud_ui_render::Element::Rect { width, .. } if (*width - 1.5).abs() < f32::EPSILON
         )));
-    }
-
-    #[test]
-    fn integer_range_reaches_the_text_edit_element() {
-        let mut view = crate::view::View::new(200.0, 40.0);
-        let style = TextEditStyle {
-            integer_range: Some((0, 255)),
-            ..TextEditStyle::default()
-        };
-        view.text_edit("channel", "255", style);
-        let document =
-            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
-        let edit = document
-            .elements
-            .iter()
-            .find_map(|element| match element {
-                cloud_ui_render::Element::TextEdit(edit) => Some(edit),
-                _ => None,
-            })
-            .expect("text edit");
-        assert_eq!(edit.integer_range, Some((0, 255)));
     }
 }

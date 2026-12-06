@@ -910,6 +910,11 @@ enum Widget {
     DropDownButton {
         name: String,
         style: DropDownButtonStyle,
+        /// 可编辑模式下的自绘编辑器；`None` 时只画普通标签。
+        editor: Option<Rc<RefCell<cloud_ui_text::Editor>>>,
+        geometry: Option<Rc<text_edit::TextGeometry>>,
+        focused: bool,
+        caret_visible: bool,
     },
     Panel {
         style: PanelStyle,
@@ -937,16 +942,6 @@ enum Widget {
         sort: bool,
         style: cloud_ui_render::TextListStyle,
         state: TextListState,
-    },
-    TextEdit {
-        name: String,
-        text: String,
-        style: TextEditStyle,
-    },
-    TextBox {
-        name: String,
-        text: String,
-        style: TextEditStyle,
     },
     /// 自绘文本输入：文字、选区和光标全部走文档元素。
     SelfDrawnTextEdit {
@@ -995,11 +990,8 @@ pub struct View {
     /// 当前窗口的 DPI 缩放（96 = 1.0）；单选按钮的物理像素尺寸按它换算成点。
     scale: f32,
 
-    /// 本帧 ActivePanel 按绘制顺序占用的矩形。
-    ///
-    /// 文本编辑是独立子窗口，永远画在文档位图之上；被浮层盖住的宿主必须整块隐藏，
-    /// 否则面板拖过去时下面的编辑框会“漏”在最上层。
-    host_occluders: Vec<Rect>,
+    /// 已登记的 ActivePanel 数量；作为面板层级序号。
+    panel_count: usize,
 
     /// 当前正在构建的覆盖层坐标原点（绝对文档坐标）；根覆盖层为 (0, 0)。
     overlay_origin: (f32, f32),
@@ -1053,7 +1045,7 @@ impl View {
             pointer: None,
             pages: HashMap::new(),
             scale: system_scale(),
-            host_occluders: Vec::new(),
+            panel_count: 0,
             overlay_origin: (0.0, 0.0),
             radio_groups: HashMap::new(),
         }
@@ -1177,11 +1169,6 @@ impl View {
             Widget::Clip { panel, opacity },
             add,
         )
-    }
-
-    /// 登记一块浮层矩形；按调用顺序与面板绘制顺序一致。
-    pub(crate) fn push_host_occluder(&mut self, rect: Rect) {
-        self.host_occluders.push(rect);
     }
 
     /// 只登记一块矩形命中区域，不绘制；用来挡住下层控件。
@@ -1559,11 +1546,24 @@ impl View {
         )
     }
 
-    /// 一个下拉式按钮；点击窗口less edit 之外的区域切换展开状态。
+    /// 一个下拉式按钮；点击 windowless edit 之外的区域切换展开状态。
     pub fn drop_down_button(
         &mut self,
         name: impl Into<String>,
         style: DropDownButtonStyle,
+    ) -> NodeId {
+        self.drop_down_button_edit(name, style, None, None, false, false)
+    }
+
+    /// 可编辑下拉按钮：文字区由自绘编辑器提供，背景和箭头仍画成按钮。
+    pub(crate) fn drop_down_button_edit(
+        &mut self,
+        name: impl Into<String>,
+        style: DropDownButtonStyle,
+        editor: Option<Rc<RefCell<cloud_ui_text::Editor>>>,
+        geometry: Option<Rc<text_edit::TextGeometry>>,
+        focused: bool,
+        caret_visible: bool,
     ) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
         node.width = SizeSpec::Fixed(style.width / self.scale);
@@ -1573,6 +1573,10 @@ impl View {
             Widget::DropDownButton {
                 name: name.into(),
                 style,
+                editor,
+                geometry,
+                focused,
+                caret_visible,
             },
         )
     }
@@ -1973,7 +1977,14 @@ impl View {
                 style,
                 self.scale,
             ),
-            Some(Widget::DropDownButton { name, style }) => add_drop_down_button(
+            Some(Widget::DropDownButton {
+                name,
+                style,
+                editor,
+                geometry,
+                focused,
+                caret_visible,
+            }) => add_drop_down_button(
                 target.elements,
                 regions,
                 local,
@@ -1981,6 +1992,10 @@ impl View {
                 clip,
                 name,
                 style,
+                editor.as_ref(),
+                geometry.as_ref(),
+                *focused,
+                *caret_visible,
                 measure,
                 self.scale,
             ),
@@ -2058,16 +2073,6 @@ impl View {
                         Some((state.scroll.clone(), style.stride())),
                         Some((state.h_scroll.clone(), 30.0)),
                     );
-                }
-            }
-            Some(Widget::TextEdit { name, text, style }) => {
-                if !target.suppress_text_hosts && !self.text_host_occluded(target.panel, rect) {
-                    text_edit::build(target.elements, local, name, text, style);
-                }
-            }
-            Some(Widget::TextBox { name, text, style }) => {
-                if !target.suppress_text_hosts && !self.text_host_occluded(target.panel, rect) {
-                    text_edit::build_box(target.elements, local, name, text, style);
                 }
             }
             Some(Widget::SelfDrawnTextEdit {
@@ -2196,19 +2201,6 @@ impl View {
             bottom = bottom.max(self.subtree_bottom(*child, result));
         }
         bottom
-    }
-
-    /// 文本宿主是否被更高层浮层盖住。
-    ///
-    /// 文本编辑宿主是独立子窗口，画在文档位图之上；被浮层盖住时必须整块不发射，
-    /// 否则面板拖过去时下面的编辑框会漏在最上层。
-    fn text_host_occluded(&self, panel: Option<usize>, rect: Rect) -> bool {
-        let start = panel.map_or(0, |index| index + 1);
-        self.host_occluders.get(start..).is_some_and(|occluders| {
-            occluders
-                .iter()
-                .any(|occluder| rects_overlap(*occluder, rect))
-        })
     }
 }
 
@@ -2373,9 +2365,7 @@ where
                 style,
                 ..
             } => text_list::measure(items, query, *sort, style, constraints, self.measure),
-            Widget::TextEdit { style, .. }
-            | Widget::TextBox { style, .. }
-            | Widget::SelfDrawnTextEdit { style, .. } => text_edit::measure(style, constraints),
+            Widget::SelfDrawnTextEdit { style, .. } => text_edit::measure(style, constraints),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,
@@ -2974,6 +2964,10 @@ fn add_drop_down_button<F>(
     clip: Option<Rect>,
     name: &str,
     style: &DropDownButtonStyle,
+    editor: Option<&Rc<RefCell<cloud_ui_text::Editor>>>,
+    geometry: Option<&Rc<text_edit::TextGeometry>>,
+    focused: bool,
+    caret_visible: bool,
     measure: &mut F,
     scale: f32,
 ) where
@@ -3028,15 +3022,22 @@ fn add_drop_down_button<F>(
     let text_left = edit_left + edit_height * 0.5;
     let text_width = (text_right - text_left).max(0.0);
     let mut edit_area = None;
-    if style.editable {
-        let element_width = (text_width + edit_height).max(edit_height);
-        let edit_name = format!("{name}/edit");
-        text_edit::build(
+    if let (true, Some(editor), Some(geometry)) = (style.editable, editor, geometry) {
+        // 自绘编辑：背景和箭头仍由按钮画，只把文字 / 选区 / 光标叠到文字区。
+        let area = Rect::new(text_left, y, text_width, edit_height);
+        let absolute = Rect::new(drawn.0 + text_left, drawn.1 + y, text_width, edit_height);
+        text_edit::add_self_drawn_content(
             elements,
-            Rect::new(edit_left, y, element_width, edit_height),
-            &edit_name,
-            &style.text,
+            absolute,
+            area,
+            editor,
+            geometry,
             &edit_style,
+            false,
+            focused,
+            caret_visible,
+            scale,
+            measure,
         );
         edit_area = Some(cloud_ui_render::HitRect::new(
             text_left,
@@ -3455,10 +3456,6 @@ fn intersect_rect(outer: Option<Rect>, inner: Rect) -> Option<Rect> {
     let right = outer.right().min(inner.right());
     let bottom = outer.bottom().min(inner.bottom());
     (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
-}
-
-fn rects_overlap(a: Rect, b: Rect) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
 #[cfg(test)]
@@ -4962,16 +4959,14 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(labels, ["标签"]);
-        let edits: Vec<(&str, &str)> = document
-            .elements
-            .iter()
-            .filter_map(|element| match element {
-                Element::TextEdit(edit) => Some((edit.text.as_str(), edit.region_name.as_str())),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(edits, [("编辑", "dropdown-edit/edit")]);
+        assert_eq!(labels, ["标签", "编辑"]);
+        assert!(
+            !document
+                .elements
+                .iter()
+                .any(|element| matches!(element, Element::TextEdit(_))),
+            "没有编辑器状态时不再生成旧文本宿主元素"
+        );
 
         let lines: Vec<LineGeometry> = document
             .elements
@@ -5009,10 +5004,9 @@ mod tests {
 
         assert_eq!(document.regions.len(), 2);
         assert!(document.regions[0].pruned.is_empty(), "标签模式不裁剪");
-        assert_eq!(
-            document.regions[1].pruned.len(),
-            1,
-            "编辑模式裁掉 edit 区域"
+        assert!(
+            document.regions[1].pruned.is_empty(),
+            "没有编辑器状态时文字区不裁剪"
         );
         assert_eq!(
             document.regions[0].handlers,
@@ -5527,22 +5521,6 @@ mod tests {
     }
 
     #[test]
-    fn text_edit_carries_name_and_text() {
-        let mut view = View::new(300.0, 100.0);
-        view.text_edit("input", "hi", TextEditStyle::default());
-        let document = view.build(measure);
-        let Some(Element::TextEdit(edit)) = document
-            .elements
-            .iter()
-            .find(|element| matches!(element, Element::TextEdit(_)))
-        else {
-            panic!("应生成文本编辑元素");
-        };
-        assert_eq!(edit.region_name, "input");
-        assert_eq!(edit.text, "hi");
-    }
-
-    #[test]
     fn theme_styles_share_colors() {
         let theme = Theme::light();
         assert_eq!(theme.text_edit().fill, Some(theme.surface));
@@ -5836,25 +5814,6 @@ mod tests {
     }
 
     #[test]
-    fn clipped_container_clips_text_hosts_to_its_rect() {
-        let mut view = View::new(200.0, 200.0);
-        let clip = view.clipped_container(|ui| {
-            ui.text_edit("inner", "hi", TextEditStyle::default());
-        });
-        view.set_width(clip, 120.0);
-        view.set_height(clip, 40.0);
-        let document = view.build(measure);
-
-        let placements = document.text_edits();
-        assert_eq!(placements.len(), 1);
-        let clip_rect = placements[0].clip.expect("文本宿主应拿到裁剪矩形");
-        assert_eq!(clip_rect.0, 0.0);
-        assert_eq!(clip_rect.1, 0.0);
-        assert_eq!(clip_rect.2, 120.0);
-        assert_eq!(clip_rect.3, 40.0);
-    }
-
-    #[test]
     fn hit_surface_regions_come_after_page_controls() {
         let mut view = View::new(200.0, 200.0);
         view.button("under", "下", ButtonStyle::default());
@@ -5965,100 +5924,5 @@ mod tests {
                 .any(|element| matches!(element, Element::Path { .. })),
             "边框应是一条圆角环"
         );
-    }
-
-    fn edit_names(document: &Document) -> Vec<String> {
-        document
-            .text_edits()
-            .iter()
-            .filter_map(
-                |placement| match document.element_at_path(&placement.path) {
-                    Some(Element::TextEdit(edit)) => Some(edit.region_name.clone()),
-                    _ => None,
-                },
-            )
-            .collect()
-    }
-
-    #[test]
-    fn active_panel_hides_text_hosts_under_it() {
-        let mut view = View::new(300.0, 200.0);
-        view.text_edit("page-input", "hi", TextEditStyle::default());
-        view.active_panel(
-            "p",
-            ActivePanelStyle::from_theme(&Theme::light(), "面板"),
-            Rect::new(0.0, 0.0, 300.0, 200.0),
-            false,
-            ScrollablePageState::default(),
-            1.0,
-            |ui| {
-                ui.text_edit("panel-input", "in", TextEditStyle::default());
-            },
-        );
-        let document = view.build(measure);
-        let names = edit_names(&document);
-        assert!(
-            !names.iter().any(|name| name == "page-input"),
-            "被面板盖住的页面编辑框必须整块隐藏：{names:?}"
-        );
-        assert!(
-            names.iter().any(|name| name == "panel-input"),
-            "面板自己的编辑框要保留：{names:?}"
-        );
-    }
-
-    #[test]
-    fn active_panel_keeps_text_hosts_outside_its_rect() {
-        let mut view = View::new(300.0, 300.0);
-        view.text_edit("page-input", "hi", TextEditStyle::default());
-        view.active_panel(
-            "p",
-            ActivePanelStyle::from_theme(&Theme::light(), "面板"),
-            Rect::new(0.0, 200.0, 300.0, 100.0),
-            false,
-            ScrollablePageState::default(),
-            1.0,
-            |_| {},
-        );
-        let document = view.build(measure);
-        let names = edit_names(&document);
-        assert!(
-            names.iter().any(|name| name == "page-input"),
-            "面板没盖住时页面编辑框应保留：{names:?}"
-        );
-    }
-
-    #[test]
-    fn higher_active_panel_hides_lower_panel_text_hosts() {
-        let mut view = View::new(300.0, 200.0);
-        view.active_panel(
-            "lower",
-            ActivePanelStyle::from_theme(&Theme::light(), "下"),
-            Rect::new(0.0, 0.0, 200.0, 120.0),
-            false,
-            ScrollablePageState::default(),
-            1.0,
-            |ui| {
-                ui.text_edit("lower-input", "a", TextEditStyle::default());
-            },
-        );
-        view.active_panel(
-            "upper",
-            ActivePanelStyle::from_theme(&Theme::light(), "上"),
-            Rect::new(0.0, 60.0, 200.0, 120.0),
-            false,
-            ScrollablePageState::default(),
-            1.0,
-            |ui| {
-                ui.text_edit("upper-input", "b", TextEditStyle::default());
-            },
-        );
-        let document = view.build(measure);
-        let names = edit_names(&document);
-        assert!(
-            !names.iter().any(|name| name == "lower-input"),
-            "下层面板的编辑框不能漏到上层：{names:?}"
-        );
-        assert!(names.iter().any(|name| name == "upper-input"), "{names:?}");
     }
 }
