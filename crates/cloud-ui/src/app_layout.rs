@@ -294,6 +294,8 @@ impl LayoutState {
             let editor = cloud_ui_text::Editor::new(text)
                 .numeric(numeric)
                 .integer_range(style.integer_range)
+                .password(style.password)
+                .max_length(style.max_length)
                 .read_only(style.read_only);
             TextEditState {
                 editor: std::rc::Rc::new(std::cell::RefCell::new(editor)),
@@ -302,7 +304,10 @@ impl LayoutState {
                 multiline,
                 last_external: text.to_owned(),
                 numeric,
-                ime_off: numeric || style.integer_range.is_some() || style.read_only,
+                ime_off: numeric
+                    || style.integer_range.is_some()
+                    || style.read_only
+                    || style.password,
                 keep_selection_on_blur: style.keep_selection_on_blur,
                 preedit: None,
                 vertical_goal: Cell::new(None),
@@ -310,18 +315,25 @@ impl LayoutState {
         });
         entry.style = style.clone();
         entry.multiline = multiline;
-        entry.ime_off = numeric || style.integer_range.is_some() || style.read_only;
+        entry.ime_off =
+            numeric || style.integer_range.is_some() || style.read_only || style.password;
         entry.keep_selection_on_blur = style.keep_selection_on_blur;
         {
             let mut editor = entry.editor.borrow_mut();
             editor.set_read_only(style.read_only);
             editor.set_integer_range(style.integer_range);
+            editor.set_password(style.password);
+            editor.set_max_length(style.max_length);
         }
         if entry.numeric != numeric {
             entry.numeric = numeric;
             entry.preedit = None;
-            let mut fresh =
-                cloud_ui_text::Editor::new(entry.last_external.as_str()).numeric(numeric);
+            let mut fresh = cloud_ui_text::Editor::new(entry.last_external.as_str())
+                .numeric(numeric)
+                .integer_range(style.integer_range)
+                .password(style.password)
+                .max_length(style.max_length)
+                .read_only(style.read_only);
             fresh.set_text(text);
             entry.editor = std::rc::Rc::new(std::cell::RefCell::new(fresh));
             entry.last_external = text.to_owned();
@@ -359,7 +371,7 @@ impl LayoutState {
                 multiline: false,
                 last_external: String::new(),
                 numeric: false,
-                ime_off: style.integer_range.is_some() || style.read_only,
+                ime_off: style.integer_range.is_some() || style.read_only || style.password,
                 keep_selection_on_blur: false,
                 preedit: None,
                 vertical_goal: Cell::new(None),
@@ -370,11 +382,13 @@ impl LayoutState {
         entry.multiline = false;
         entry.keep_selection_on_blur = false;
         entry.numeric = false;
-        entry.ime_off = style.integer_range.is_some() || style.read_only;
+        entry.ime_off = style.integer_range.is_some() || style.read_only || style.password;
         {
             let mut editor = entry.editor.borrow_mut();
             editor.set_read_only(style.read_only);
             editor.set_integer_range(style.integer_range);
+            editor.set_password(style.password);
+            editor.set_max_length(style.max_length);
         }
     }
 
@@ -563,6 +577,11 @@ enum Node {
         name: String,
         text: String,
         numeric_mode: bool,
+        read_only: bool,
+        integer_range: Option<(u32, u32)>,
+        placeholder: String,
+        password: bool,
+        max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
         selection_color: Option<Color>,
@@ -574,6 +593,10 @@ enum Node {
         text: String,
         height: f32,
         auto_wrap: Option<BoolSpec>,
+        read_only: bool,
+        placeholder: String,
+        password: bool,
+        max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
         selection_color: Option<Color>,
@@ -1592,6 +1615,100 @@ impl AppLayout {
         events
     }
 
+    /// 右键编辑框：点在选区内保留选区，否则把光标挪到点击处，再弹编辑菜单。
+    fn show_text_menu(&mut self, point: (f32, f32), owner: Option<HWND>) -> bool {
+        let Some(owner) = owner else {
+            return false;
+        };
+        let found = self
+            .state
+            .text_edits
+            .iter()
+            .find(|(_, state)| {
+                contains(state.geometry.rect.get(), point.0, point.1)
+                    && !state.geometry.on_scrollbar(point)
+            })
+            .map(|(name, _)| name.clone());
+        let Some(name) = found else {
+            return false;
+        };
+        self.focus_text(&name);
+        if let Some((editor, geometry)) = self.text_edit_target(&name)
+            && let Some(content) = geometry.clamped_content_position(point)
+            && let Some(cursor) = geometry
+                .layout
+                .borrow()
+                .as_ref()
+                .map(|layout| layout.hit_test(&editor.borrow(), content.0, content.1))
+        {
+            let mut editor = editor.borrow_mut();
+            let selection = editor.cursor().selection();
+            if selection.is_empty()
+                || cursor.caret < selection.start
+                || cursor.caret > selection.end
+            {
+                editor.set_cursor(cloud_ui_text::Cursor::at(cursor.caret));
+            }
+        }
+        let editor = std::rc::Rc::clone(&self.state.text_edits[&name].editor);
+        let (can_undo, can_redo, can_cut) = {
+            let editor = editor.borrow();
+            (
+                editor.can_undo(),
+                editor.can_redo(),
+                editor.cursor().has_selection(),
+            )
+        };
+        let can_paste = crate::clipboard::text(owner).is_some();
+        let Some(action) = crate::text_menu::show(
+            owner,
+            crate::text_menu::TextMenuState {
+                can_undo,
+                can_redo,
+                can_cut,
+                can_paste,
+            },
+        ) else {
+            self.state.caret_epoch = Some(Instant::now());
+            return true;
+        };
+        let changed = {
+            let mut editor = editor.borrow_mut();
+            match action {
+                crate::text_menu::TextMenuAction::Undo => editor.undo(),
+                crate::text_menu::TextMenuAction::Redo => editor.redo(),
+                crate::text_menu::TextMenuAction::Cut => match editor.cut() {
+                    Some(text) => {
+                        crate::clipboard::set(owner, &text);
+                        true
+                    }
+                    None => false,
+                },
+                crate::text_menu::TextMenuAction::Copy => {
+                    if let Some(text) = editor.copy() {
+                        crate::clipboard::set(owner, text);
+                    }
+                    false
+                }
+                crate::text_menu::TextMenuAction::Paste => {
+                    crate::clipboard::text(owner).is_some_and(|text| editor.insert(&text))
+                }
+                crate::text_menu::TextMenuAction::SelectAll => {
+                    editor.select_all();
+                    false
+                }
+            }
+        };
+        if changed {
+            self.state.events.push(LayoutEvent::TextChanged {
+                name,
+                text: editor.borrow().text().to_owned(),
+            });
+        }
+        self.state.caret_epoch = Some(Instant::now());
+        true
+    }
+
     /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
     fn press_text_edit(&mut self, point: (f32, f32), owner: Option<HWND>) {
         let found = self
@@ -1760,6 +1877,17 @@ impl AppLayout {
         offset: (f32, f32),
         event: &AppEvent,
     ) -> bool {
+        // 右键菜单在松开时弹：按下时弹会被紧随其后的按钮抬起立即关掉。
+        if let AppEvent::MouseButton {
+            button: MouseButton::Right,
+            pressed: false,
+            x,
+            y,
+        } = event
+        {
+            let window = (*x + offset.0, *y + offset.1);
+            return self.show_text_menu(window, owner);
+        }
         if let AppEvent::MouseButton {
             button: MouseButton::Left,
             pressed,
@@ -1976,6 +2104,9 @@ impl AppLayout {
                                 changed = editor.insert(&text);
                             }
                         }
+                        0x5A if ctrl && shift => changed = editor.redo(),
+                        0x5A if ctrl => changed = editor.undo(),
+                        0x59 if ctrl => changed = editor.redo(),
                         _ => consumed = false,
                     }
                 }
@@ -2946,6 +3077,11 @@ fn build_node(
             name,
             text,
             numeric_mode,
+            read_only,
+            integer_range,
+            placeholder,
+            password,
+            max_length,
             keep_selection_on_blur,
             selection_background,
             selection_color,
@@ -2956,6 +3092,11 @@ fn build_node(
                 numeric_mode: *numeric_mode,
                 ..theme.text_edit()
             };
+            style.read_only = *read_only;
+            style.integer_range = *integer_range;
+            style.placeholder = placeholder.clone();
+            style.password = *password;
+            style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
             style.selection_color = *selection_color;
@@ -2983,6 +3124,10 @@ fn build_node(
             text,
             height,
             auto_wrap,
+            read_only,
+            placeholder,
+            password,
+            max_length,
             keep_selection_on_blur,
             selection_background,
             selection_color,
@@ -2993,6 +3138,10 @@ fn build_node(
             if let Some(auto_wrap) = auto_wrap {
                 style.auto_line_wrap = auto_wrap.resolve(data);
             }
+            style.read_only = *read_only;
+            style.placeholder = placeholder.clone();
+            style.password = *password;
+            style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
             style.selection_color = *selection_color;
@@ -3936,6 +4085,11 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "name",
             "text",
             "numeric_mode",
+            "read_only",
+            "integer_range",
+            "placeholder",
+            "password",
+            "max_length",
             "keep_selection_on_blur",
             "selection_background",
             "selection_color",
@@ -3948,6 +4102,10 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "text",
             "height",
             "auto_wrap",
+            "read_only",
+            "placeholder",
+            "password",
+            "max_length",
             "keep_selection_on_blur",
             "selection_background",
             "selection_color",
@@ -4066,6 +4224,15 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 name,
                 text,
                 numeric_mode,
+                read_only: bool_attr(object, "read_only")?,
+                integer_range: integer_range_attr(object)?,
+                placeholder: object
+                    .get("placeholder")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                password: bool_attr(object, "password")?,
+                max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
                 selection_color: color_attr(object, "selection_color")?,
@@ -4094,6 +4261,14 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 text,
                 height,
                 auto_wrap,
+                read_only: bool_attr(object, "read_only")?,
+                placeholder: object
+                    .get("placeholder")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                password: bool_attr(object, "password")?,
+                max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
                 selection_color: color_attr(object, "selection_color")?,
@@ -4858,6 +5033,40 @@ fn line_spacing_attr(object: &serde_json::Map<String, Value>) -> Result<u16, Lay
         .as_u64()
         .ok_or_else(|| LayoutError::new("line_spacing 必须是非负整数（物理像素）"))?;
     Ok(value.min(u16::MAX as u64) as u16)
+}
+
+fn max_length_attr(object: &serde_json::Map<String, Value>) -> Result<Option<usize>, LayoutError> {
+    let Some(value) = object.get("max_length") else {
+        return Ok(None);
+    };
+    let value = value
+        .as_u64()
+        .ok_or_else(|| LayoutError::new("max_length 必须是非负整数"))?;
+    Ok((value > 0).then_some(value as usize))
+}
+
+fn integer_range_attr(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Option<(u32, u32)>, LayoutError> {
+    let Some(value) = object.get("integer_range") else {
+        return Ok(None);
+    };
+    let array = value
+        .as_array()
+        .filter(|array| array.len() == 2)
+        .ok_or_else(|| LayoutError::new("integer_range 必须是 [min, max] 两个整数"))?;
+    let min = array[0]
+        .as_u64()
+        .filter(|value| *value <= u64::from(u32::MAX))
+        .ok_or_else(|| LayoutError::new("integer_range[0] 必须是非负整数"))? as u32;
+    let max = array[1]
+        .as_u64()
+        .filter(|value| *value <= u64::from(u32::MAX))
+        .ok_or_else(|| LayoutError::new("integer_range[1] 必须是非负整数"))? as u32;
+    if min > max {
+        return Err(LayoutError::new("integer_range 需要 min <= max"));
+    }
+    Ok(Some((min, max)))
 }
 
 /// 解析 `#AARRGGBB` / `#RRGGBB`（`#` 可省）。
@@ -6203,6 +6412,61 @@ mod tests {
                 .cursor()
                 .caret,
             11
+        );
+    }
+
+    #[test]
+    fn text_edit_json_attrs_reach_style_and_editor() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "",
+                      "read_only": true, "integer_range": [0, 255],
+                      "placeholder": "输入", "password": true, "max_length": 6 }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let state = &layout.state.text_edits["input"];
+        assert!(state.style.read_only);
+        assert_eq!(state.style.integer_range, Some((0, 255)));
+        assert!(state.style.password);
+        assert_eq!(state.style.max_length, Some(6));
+        assert_eq!(state.style.placeholder, "输入");
+        assert!(state.editor.borrow().is_password());
+    }
+
+    #[test]
+    fn text_edit_read_only_ignores_typing_from_json() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "ab", "read_only": true }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::Text("x".to_owned()),
+        );
+        assert_eq!(
+            layout.state.text_edits["input"].editor.borrow().text(),
+            "ab"
         );
     }
 

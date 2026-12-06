@@ -137,6 +137,15 @@ pub struct TextEditStyle {
     pub font: FontSlot,
     pub read_only: bool,
 
+    /// 空文本时显示的提示文字；空串 = 不显示。
+    pub placeholder: String,
+
+    /// 密码模式：文字按圆点显示，真实文本仍照常读写。
+    pub password: bool,
+
+    /// 最多允许的 grapheme 数；`None` = 不限。
+    pub max_length: Option<usize>,
+
     /// 只允许数字、最左侧负号与最多一个小数点；只对单行 `text_edit` 生效。
     ///
     /// 打开后不建 TSF / 输入法上下文；粘贴与程序赋值会先 trim，整段不合法时保持原文本。
@@ -173,6 +182,9 @@ impl Default for TextEditStyle {
             size: 14.0,
             font: FontSlot::Candidate,
             read_only: false,
+            placeholder: String::new(),
+            password: false,
+            max_length: None,
             numeric_mode: false,
             integer_range: None,
             auto_line_wrap: true,
@@ -458,6 +470,17 @@ fn add_self_drawn_impl<F>(
     let top_inner = top - content.y;
     let selection = editor.cursor().selection();
     let mut children = Vec::new();
+    if editor.text().is_empty() && editor.preedit().is_none() && !style.placeholder.is_empty() {
+        children.push(Element::Text {
+            x: 0.0,
+            y: top_inner,
+            text: style.placeholder.clone(),
+            size: style.size,
+            slot: style.font,
+            color: Color::rgba(text_color.r, text_color.g, text_color.b, 128),
+            italic: false,
+        });
+    }
     for rect in &layout.selection {
         children.push(Element::Rect {
             x: rect.x - scroll_x,

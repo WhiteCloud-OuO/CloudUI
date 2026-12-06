@@ -188,3 +188,67 @@ fn cut_copy_and_paste() {
     assert!(editor.paste("he"));
     assert_eq!(editor.text(), "hello");
 }
+
+#[test]
+fn undo_coalesces_consecutive_typing() {
+    let mut editor = Editor::new("");
+    editor.insert("a");
+    editor.insert("b");
+    editor.insert("c");
+    assert_eq!(editor.text(), "abc");
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "");
+    assert_eq!(editor.cursor().caret, 0);
+    assert!(editor.redo());
+    assert_eq!(editor.text(), "abc");
+}
+
+#[test]
+fn cursor_movement_starts_a_new_undo_step() {
+    let mut editor = Editor::new("");
+    editor.insert("ab");
+    editor.move_horizontal(false, false, false);
+    editor.insert("c");
+    assert_eq!(editor.text(), "acb");
+    editor.undo();
+    assert_eq!(editor.text(), "ab");
+    editor.undo();
+    assert_eq!(editor.text(), "");
+}
+
+#[test]
+fn undo_restores_deleted_and_cut_text() {
+    let mut editor = Editor::new("hello world");
+    editor.backspace();
+    editor.backspace();
+    assert_eq!(editor.text(), "hello wor");
+    editor.undo();
+    assert_eq!(editor.text(), "hello world");
+
+    editor.set_cursor(Cursor::span(0, 5));
+    editor.cut();
+    assert_eq!(editor.text(), " world");
+    editor.undo();
+    assert_eq!(editor.text(), "hello world");
+    assert_eq!(editor.cursor().selection(), 0..5);
+}
+
+#[test]
+fn external_text_clears_history() {
+    let mut editor = Editor::new("");
+    editor.insert("a");
+    assert!(editor.can_undo());
+    assert!(editor.set_text("xyz"));
+    assert!(!editor.can_undo());
+    assert!(!editor.can_redo());
+}
+
+#[test]
+fn read_only_blocks_undo_and_redo() {
+    let mut editor = Editor::new("");
+    editor.insert("a");
+    editor.set_read_only(true);
+    assert!(!editor.undo());
+    editor.set_read_only(false);
+    assert!(editor.undo());
+}

@@ -2,9 +2,10 @@
 
 状态：编辑核心、`TextLayout`、JSON `text_edit` / `text_box`、`TextInputDialog`、可编辑
 `drop_down_button` / `combo_box` 的输入区，以及独立窗口用的 [`TextEditField`] 都已改为自绘；
-支持点击 / 拖动定位光标、双击选词、基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、
-Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、`LayoutEvent::TextChanged` /
-`TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
+支持点击 / 拖动定位光标、双击选词 / 三击全选、拖选越界自动滚动、撤销 / 重做、右键编辑菜单、
+基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、placeholder / 密码 / 最大长度、
+只读与 0–9 整数范围、Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、
+`LayoutEvent::TextChanged` / `TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
 
 windowless RichEdit 宿主（旧 `text_edit` 模块）已删除；UI 线程只保留 TSF 线程管理器
 （`text_tsf::tsf`）与自绘文本存储（`text_tsf::text_store`）。
@@ -43,8 +44,10 @@ cloud-ui
 `crates/cloud-ui-text/src/lib.rs`：
 
 - `Cursor { caret, anchor, affinity }`：选区与光标；
-- `Editor`：正文、光标、preedit、revision、numeric / password / max_length；
+- `Editor`：正文、光标、preedit、revision、numeric / password / max_length / read_only / integer_range；
 - grapheme 级插入与删除，按词移动、双击取词；
+- 撤销 / 重做：编辑前保存正文与光标快照；连续输入或连续删除合并成一步，
+  光移动、点击、外部赋值会断开合并，外部 `set_text` 清空历史；
 - `set_text` 处理外部 data 改动，保留并夹紧光标；
 - `set_preedit` / `commit_preedit` / `cancel_preedit`；
 - `display_text` 处理密码圆点；
@@ -125,6 +128,8 @@ struct TextEditState {
 - 点中编辑框：`focused_text = Some(name)`，同时置顶所在面板；
 - 点空白：清除焦点；
 - 鼠标三击全选，双击选词；拖选越出可见区时自动滚动；
+- 右键编辑框：点在选区内保留选区，否则把光标挪到点击处，弹出「撤销 / 重做 /
+  剪切 / 复制 / 粘贴 / 全选」菜单（Windows 原生弹出菜单，`crate::text_menu`）；
 - `Tab` / `Shift+Tab`（后续）按控件顺序移动焦点。
 
 键盘路由：
@@ -134,6 +139,7 @@ struct TextEditState {
 - `↑/↓` 按视觉行移动并保留列位置，`PageUp/PageDown` 按可见高度翻页；
 - `Home/End` 到当前视觉行首 / 行尾，`Ctrl+Home/End` 到全文首 / 尾；
 - `Ctrl+A/C/X/V`，以及 `Ctrl+Insert` 复制、`Shift+Insert` 粘贴、`Shift+Delete` 剪切；
+- `Ctrl+Z` 撤销，`Ctrl+Y` / `Ctrl+Shift+Z` 重做；
 - `Text` 插入字符；
 - 单行 `Enter` 提交，多行插入换行；
 - 编辑框消费后不再交给普通控件；
@@ -252,8 +258,15 @@ IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
 `integer_range = Some((min, max))` 优先于数字模式：只允许 0-9，输入过程中限制上限 `max`，
 外部赋值 / 提交时再检查 `min`；空串允许。整数范围同样关闭输入法。
 
-`read_only = true` 时仍可聚焦、选择、复制和移动光标，但插入、删除、剪切、粘贴与输入法提交
-都会被忽略。
+`read_only = true` 时仍可聚焦、选择、复制和移动光标，但插入、删除、剪切、粘贴、输入法提交
+与撤销 / 重做都会被忽略。
+
+`placeholder` 在正文和组合串都为空时画一段浅色提示；`password = true` 每个 grapheme
+显示成一个圆点，但命中测试、光标与剪贴板仍用真实文本；`max_length` 按 grapheme 截断
+输入与粘贴。JSON `text_edit` / `text_box` 都支持 `read_only`、`placeholder`、`password`、
+`max_length`，数字模式的 `numeric_mode` 与 `integer_range` 只在 `text_edit` 上生效。
+
+对话框里的多行输入可以拖动竖向 / 横向滚动条（滚轮仍可用），拖动后同样停止光标跟随。
 
 `AppLayout` 每帧把编辑框画成 `Element` 列表，后续可加 `Element::InputText` 把一段编辑状态
 交给渲染器，减少拼元素的成本。

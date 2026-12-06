@@ -42,6 +42,8 @@ pub mod painter;
 #[cfg(windows)]
 mod text_field;
 mod text_list;
+#[cfg(windows)]
+mod text_menu;
 mod text_tsf;
 #[cfg(windows)]
 pub mod view;

@@ -152,6 +152,24 @@ pub fn numeric_valid(text: &str) -> bool {
     true
 }
 
+/// 撤销栈里的一份正文与光标快照。
+#[derive(Debug, Clone)]
+struct Snapshot {
+    text: String,
+    cursor: Cursor,
+}
+
+/// 连续同类编辑合并成一次撤销。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HistoryKind {
+    Insert,
+    Delete,
+    Other,
+}
+
+/// 撤销栈上限，避免长文本里无限累积快照。
+const HISTORY_LIMIT: usize = 100;
+
 /// 一块自绘文本编辑器的状态。
 #[derive(Debug, Clone)]
 pub struct Editor {
@@ -164,6 +182,11 @@ pub struct Editor {
     read_only: bool,
     password: bool,
     max_length: Option<usize>,
+    /// 每次撤销回退到的「编辑前」快照。
+    history: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// 当前连续编辑的种类；相同种类不再入栈，等于把连打合并成一步。
+    history_kind: Option<HistoryKind>,
 }
 
 impl Editor {
@@ -181,6 +204,9 @@ impl Editor {
             read_only: false,
             password: false,
             max_length: None,
+            history: Vec::new(),
+            redo: Vec::new(),
+            history_kind: None,
         }
     }
 
@@ -250,6 +276,16 @@ impl Editor {
         self
     }
 
+    /// 运行时切换密码显示。
+    pub fn set_password(&mut self, password: bool) {
+        self.password = password;
+    }
+
+    /// 运行时切换最大长度；已有文本不截断。
+    pub fn set_max_length(&mut self, max_length: Option<usize>) {
+        self.max_length = max_length;
+    }
+
     /// 正文。
     pub fn text(&self) -> &str {
         &self.text
@@ -268,6 +304,7 @@ impl Editor {
     /// 直接设置光标；会夹到合法边界。
     pub fn set_cursor(&mut self, cursor: Cursor) {
         self.cursor = cursor.clamp(&self.text);
+        self.history_kind = None;
     }
 
     /// 当前组合串。
@@ -330,6 +367,10 @@ impl Editor {
         self.preedit = None;
         self.revision = self.revision.wrapping_add(1);
         self.cursor = self.cursor.clamp(text);
+        // 外部赋值不是用户编辑，不能和撤销栈混在一起。
+        self.history.clear();
+        self.redo.clear();
+        self.history_kind = None;
         true
     }
 
@@ -373,7 +414,9 @@ impl Editor {
             return false;
         }
         self.preedit = None;
+        let before = self.begin_edit(HistoryKind::Insert);
         self.replace(range, input);
+        self.finish_edit(before, HistoryKind::Insert, true);
         true
     }
 
@@ -386,7 +429,10 @@ impl Editor {
         if !self.cursor.has_selection() {
             self.cursor.anchor = prev_grapheme(&self.text, self.cursor.caret);
         }
-        self.delete_selection()
+        let before = self.begin_edit(HistoryKind::Delete);
+        let changed = self.delete_selection();
+        self.finish_edit(before, HistoryKind::Delete, changed);
+        changed
     }
 
     /// 向前删除：删除选区或后一个 grapheme。
@@ -398,7 +444,10 @@ impl Editor {
         if !self.cursor.has_selection() {
             self.cursor.anchor = next_grapheme(&self.text, self.cursor.caret);
         }
-        self.delete_selection()
+        let before = self.begin_edit(HistoryKind::Delete);
+        let changed = self.delete_selection();
+        self.finish_edit(before, HistoryKind::Delete, changed);
+        changed
     }
 
     /// Ctrl+Backspace：删除选区或前一个词。
@@ -410,7 +459,10 @@ impl Editor {
         if !self.cursor.has_selection() {
             self.cursor.anchor = prev_word(&self.text, self.cursor.caret);
         }
-        self.delete_selection()
+        let before = self.begin_edit(HistoryKind::Delete);
+        let changed = self.delete_selection();
+        self.finish_edit(before, HistoryKind::Delete, changed);
+        changed
     }
 
     /// Ctrl+Delete：删除选区或后一个词（连同词后的空格 / 制表符）。
@@ -430,17 +482,22 @@ impl Editor {
             }
             self.cursor.anchor = end;
         }
-        self.delete_selection()
+        let before = self.begin_edit(HistoryKind::Delete);
+        let changed = self.delete_selection();
+        self.finish_edit(before, HistoryKind::Delete, changed);
+        changed
     }
 
     /// 全选。
     pub fn select_all(&mut self) {
         self.cursor = Cursor::all(&self.text);
+        self.history_kind = None;
     }
 
     /// 把光标移到字节位置；`extend` 保留 / 扩展选区。
     pub fn move_to(&mut self, pos: usize, extend: bool) {
         self.cursor.move_to(pos, extend);
+        self.history_kind = None;
     }
 
     /// 左右移动；`word` 按词，`extend` 保留选区。
@@ -452,16 +509,19 @@ impl Editor {
             (false, false) => prev_grapheme(&self.text, self.cursor.caret),
         };
         self.cursor.move_to(pos, extend);
+        self.history_kind = None;
     }
 
     /// 移到正文开头；多行布局接入后再按当前行细化。
     pub fn move_home(&mut self, extend: bool) {
         self.cursor.move_to(0, extend);
+        self.history_kind = None;
     }
 
     /// 移到正文末尾；多行布局接入后再按当前行细化。
     pub fn move_end(&mut self, extend: bool) {
         self.cursor.move_to(self.text.len(), extend);
+        self.history_kind = None;
     }
 
     /// 选中的文本。
@@ -485,16 +545,60 @@ impl Editor {
             return None;
         }
         self.preedit = None;
+        let before = self.begin_edit(HistoryKind::Other);
         let cut = self.text[range.clone()].to_owned();
         self.text.replace_range(range.clone(), "");
         self.revision = self.revision.wrapping_add(1);
         self.cursor = Cursor::at(range.start);
+        self.finish_edit(before, HistoryKind::Other, true);
         Some(cut)
     }
 
     /// 粘贴文本，等同一次插入。
     pub fn paste(&mut self, text: &str) -> bool {
         self.insert(text)
+    }
+
+    /// 是否还能撤销。
+    pub fn can_undo(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    /// 是否还能重做。
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// 撤销上一步（连续输入 / 删除算一步）。
+    pub fn undo(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let Some(snapshot) = self.history.pop() else {
+            return false;
+        };
+        self.redo.push(Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+        });
+        self.restore(snapshot);
+        true
+    }
+
+    /// 重做被撤销的一步。
+    pub fn redo(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let Some(snapshot) = self.redo.pop() else {
+            return false;
+        };
+        self.history.push(Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+        });
+        self.restore(snapshot);
+        true
     }
 
     /// 设置输入法组合串；空串结束组合。
@@ -535,6 +639,41 @@ impl Editor {
     /// `pos` 所在的词；双击选词用。
     pub fn word_at(&self, pos: usize) -> Range<usize> {
         word_at(&self.text, pos)
+    }
+
+    /// 编辑前调用：同类连续编辑只保留第一次的快照。
+    fn begin_edit(&mut self, kind: HistoryKind) -> Option<Snapshot> {
+        self.redo.clear();
+        if self.history_kind == Some(kind) {
+            return None;
+        }
+        Some(Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+        })
+    }
+
+    /// 编辑后调用：正文没变就丢弃快照，变了才入栈。
+    fn finish_edit(&mut self, before: Option<Snapshot>, kind: HistoryKind, changed: bool) {
+        if !changed {
+            self.history_kind = None;
+            return;
+        }
+        if let Some(snapshot) = before {
+            if self.history.len() >= HISTORY_LIMIT {
+                self.history.remove(0);
+            }
+            self.history.push(snapshot);
+        }
+        self.history_kind = Some(kind);
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.text = snapshot.text;
+        self.cursor = snapshot.cursor.clamp(&self.text);
+        self.preedit = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.history_kind = None;
     }
 
     fn delete_selection(&mut self) -> bool {

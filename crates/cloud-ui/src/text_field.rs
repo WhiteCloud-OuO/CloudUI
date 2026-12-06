@@ -50,17 +50,37 @@ pub struct TextEditField {
 }
 
 impl TextEditField {
-    /// 建一块输入；`style.numeric_mode` 决定数字校验与关闭输入法。
+    /// 建一块单行输入；`style.numeric_mode` 决定数字校验与关闭输入法。
     pub fn new(name: impl Into<String>, text: impl Into<String>, style: TextEditStyle) -> Self {
+        Self::with_multiline(name, text, style, false)
+    }
+
+    /// 建一块多行输入（自动换行 / 滚动条由样式与布局决定）。
+    pub fn new_multiline(
+        name: impl Into<String>,
+        text: impl Into<String>,
+        style: TextEditStyle,
+    ) -> Self {
+        Self::with_multiline(name, text, style, true)
+    }
+
+    fn with_multiline(
+        name: impl Into<String>,
+        text: impl Into<String>,
+        style: TextEditStyle,
+        multiline: bool,
+    ) -> Self {
         let text = text.into();
         let editor = Editor::new(text.as_str())
             .numeric(style.numeric_mode)
             .integer_range(style.integer_range)
+            .password(style.password)
+            .max_length(style.max_length)
             .read_only(style.read_only);
         Self {
             name: name.into(),
             style,
-            multiline: false,
+            multiline,
             editor: Rc::new(RefCell::new(editor)),
             geometry: Rc::new(TextGeometry::default()),
             focused: false,
@@ -164,9 +184,12 @@ impl TextEditField {
         )
     }
 
-    /// 数字 / 整数范围 / 只读都不接输入法。
+    /// 数字 / 整数范围 / 只读 / 密码都不接输入法。
     fn ime_disabled(&self) -> bool {
-        self.style.numeric_mode || self.style.integer_range.is_some() || self.style.read_only
+        self.style.numeric_mode
+            || self.style.integer_range.is_some()
+            || self.style.read_only
+            || self.style.password
     }
 
     /// 每帧同步输入法光标位置与数字模式的输入法开关。
@@ -255,6 +278,36 @@ impl TextEditField {
                 unsafe {
                     let _ = SetCapture(ctx.hwnd());
                 }
+                true
+            }
+            AppEvent::MouseButton {
+                button: MouseButton::Right,
+                pressed: false,
+                x,
+                y,
+            } => {
+                if self.geometry.on_scrollbar((*x, *y)) || !self.contains(*x, *y) {
+                    return false;
+                }
+                self.focus(false);
+                if let Some((cx, cy)) = self.geometry.clamped_content_position((*x, *y))
+                    && let Some(cursor) = self
+                        .geometry
+                        .layout
+                        .borrow()
+                        .as_ref()
+                        .map(|layout| layout.hit_test(&self.editor.borrow(), cx, cy))
+                {
+                    let mut editor = self.editor.borrow_mut();
+                    let selection = editor.cursor().selection();
+                    if selection.is_empty()
+                        || cursor.caret < selection.start
+                        || cursor.caret > selection.end
+                    {
+                        editor.set_cursor(Cursor::at(cursor.caret));
+                    }
+                }
+                self.show_context_menu(ctx);
                 true
             }
             AppEvent::MouseMoved { x, y } => {
@@ -471,6 +524,18 @@ impl TextEditField {
                 }
                 true
             }
+            0x5A if ctrl && shift => {
+                changed = self.editor.borrow_mut().redo();
+                true
+            }
+            0x5A if ctrl => {
+                changed = self.editor.borrow_mut().undo();
+                true
+            }
+            0x59 if ctrl => {
+                changed = self.editor.borrow_mut().redo();
+                true
+            }
             _ => false,
         };
         if changed {
@@ -628,6 +693,59 @@ impl TextEditField {
         }
         drop(editor);
         self.sync_changed();
+    }
+
+    fn show_context_menu(&mut self, ctx: &Context) {
+        let (can_undo, can_redo, can_cut) = {
+            let editor = self.editor.borrow();
+            (
+                editor.can_undo(),
+                editor.can_redo(),
+                editor.cursor().has_selection(),
+            )
+        };
+        let can_paste = clipboard::text(ctx.hwnd()).is_some();
+        let Some(action) = crate::text_menu::show(
+            ctx.hwnd(),
+            crate::text_menu::TextMenuState {
+                can_undo,
+                can_redo,
+                can_cut,
+                can_paste,
+            },
+        ) else {
+            return;
+        };
+        let changed = {
+            let mut editor = self.editor.borrow_mut();
+            match action {
+                crate::text_menu::TextMenuAction::Undo => editor.undo(),
+                crate::text_menu::TextMenuAction::Redo => editor.redo(),
+                crate::text_menu::TextMenuAction::Cut => match editor.cut() {
+                    Some(text) => {
+                        clipboard::set(ctx.hwnd(), &text);
+                        true
+                    }
+                    None => false,
+                },
+                crate::text_menu::TextMenuAction::Copy => {
+                    if let Some(text) = editor.copy() {
+                        clipboard::set(ctx.hwnd(), text);
+                    }
+                    false
+                }
+                crate::text_menu::TextMenuAction::Paste => {
+                    clipboard::text(ctx.hwnd()).is_some_and(|text| editor.insert(&text))
+                }
+                crate::text_menu::TextMenuAction::SelectAll => {
+                    editor.select_all();
+                    false
+                }
+            }
+        };
+        if changed {
+            self.after_edit();
+        }
     }
 
     fn after_edit(&mut self) {

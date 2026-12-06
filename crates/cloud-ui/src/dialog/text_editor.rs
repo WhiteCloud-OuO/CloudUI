@@ -23,10 +23,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     IDC_IBEAM, KillTimer, LoadCursorW, MSG, SetCursor, SetTimer, WM_CHAR, WM_IME_CHAR,
     WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR, WM_TIMER,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_TIMER,
 };
 
-use cloud_ui_render::{Document, Element, FontSlot};
+use cloud_ui_core::Rect;
+use cloud_ui_render::{Document, Element, FontSlot, ScrollTarget};
 use cloud_ui_text::{Cursor, Editor};
 
 use crate::auxiliary_window_template::AuxiliaryWindowTemplate;
@@ -67,8 +69,15 @@ pub(super) struct TextEditor {
     /// 上一条按键是否被 TSF 吃掉：随后的 WM_CHAR 要屏蔽。
     ime_key_eaten: bool,
     tsf: Option<TsfSession>,
+    /// 正在拖动的滚动条。
+    scroll_drag: Option<ScrollDrag>,
     scale: f32,
     margin: i32,
+}
+
+struct ScrollDrag {
+    target: ScrollTarget,
+    grab: f32,
 }
 
 struct TsfSession {
@@ -96,10 +105,15 @@ impl TextEditor {
             Editor::new(text)
                 .numeric(style.numeric_mode)
                 .integer_range(style.integer_range)
+                .password(style.password)
+                .max_length(style.max_length)
                 .read_only(style.read_only),
         ));
         editor.borrow_mut().select_all();
-        let ime_off = style.numeric_mode || style.integer_range.is_some() || style.read_only;
+        let ime_off = style.numeric_mode
+            || style.integer_range.is_some()
+            || style.read_only
+            || style.password;
         if ime_off {
             // 数字 / 整数范围 / 只读输入不要输入法：关掉这个窗口的输入上下文。
             unsafe {
@@ -132,6 +146,7 @@ impl TextEditor {
             commit_until: None,
             ime_key_eaten: false,
             tsf,
+            scroll_drag: None,
             scale,
             margin,
         };
@@ -218,6 +233,17 @@ impl TextEditor {
                 let Some(point) = self.logical_point(message.lParam.0) else {
                     return FilterAction::Pass;
                 };
+                if let Some(target) = self.scroll_target_at(point) {
+                    let grab = target.grab(point.0, point.1);
+                    target.handle.set(target.offset_for(point.0, point.1, grab));
+                    self.geometry.follow_caret.set(false);
+                    self.scroll_drag = Some(ScrollDrag { target, grab });
+                    unsafe {
+                        let _ = SetCapture(self.template.hwnd());
+                    }
+                    self.rebuild();
+                    return FilterAction::Consumed;
+                }
                 if !self.inside(point) {
                     return FilterAction::Pass;
                 }
@@ -229,6 +255,14 @@ impl TextEditor {
             }
             WM_MOUSEMOVE => {
                 let point = self.logical_point(message.lParam.0);
+                if let Some(drag) = &self.scroll_drag {
+                    if let Some(point) = point {
+                        let offset = drag.target.offset_for(point.0, point.1, drag.grab);
+                        drag.target.handle.set(offset);
+                        self.rebuild();
+                    }
+                    return FilterAction::Consumed;
+                }
                 if let (Some(drag), Some(point)) = (self.drag, point) {
                     self.extend_selection(drag, point);
                     return FilterAction::Consumed;
@@ -240,6 +274,12 @@ impl TextEditor {
                 }
             }
             WM_LBUTTONUP => {
+                if self.scroll_drag.take().is_some() {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    return FilterAction::Consumed;
+                }
                 if self.drag.take().is_some() {
                     unsafe {
                         let _ = ReleaseCapture();
@@ -254,6 +294,19 @@ impl TextEditor {
                 } else {
                     FilterAction::Pass
                 }
+            }
+            WM_RBUTTONUP => {
+                let Some(point) = self.logical_point(message.lParam.0) else {
+                    return FilterAction::Pass;
+                };
+                if self.scroll_target_at(point).is_some() {
+                    return FilterAction::Consumed;
+                }
+                if !self.inside(point) {
+                    return FilterAction::Pass;
+                }
+                self.show_context_menu(point);
+                FilterAction::Consumed
             }
             WM_MOUSEWHEEL => {
                 if self.scroll_wheel(message) {
@@ -470,6 +523,18 @@ impl TextEditor {
                         changed = editor.insert(&text);
                     }
                 }
+                0x5A if ctrl && shift => {
+                    handled = true;
+                    changed = editor.redo();
+                }
+                0x5A if ctrl => {
+                    handled = true;
+                    changed = editor.undo();
+                }
+                0x59 if ctrl => {
+                    handled = true;
+                    changed = editor.redo();
+                }
                 _ => {}
             }
         }
@@ -502,6 +567,77 @@ impl TextEditor {
         self.apply_tsf_events();
         self.rebuild();
         true
+    }
+
+    /// 右键：点在选区内保留选区，否则把光标挪到点击处，再弹编辑菜单。
+    fn show_context_menu(&mut self, point: (f32, f32)) {
+        let Some(cursor) = self.hit_cursor(point) else {
+            return;
+        };
+        {
+            let mut editor = self.editor.borrow_mut();
+            let selection = editor.cursor().selection();
+            if selection.is_empty()
+                || cursor.caret < selection.start
+                || cursor.caret > selection.end
+            {
+                editor.set_cursor(Cursor::at(cursor.caret));
+            }
+        }
+        let hwnd = self.template.hwnd();
+        let (can_undo, can_redo, can_cut) = {
+            let editor = self.editor.borrow();
+            (
+                editor.can_undo(),
+                editor.can_redo(),
+                editor.cursor().has_selection(),
+            )
+        };
+        let can_paste = clipboard::text(hwnd).is_some();
+        let Some(action) = crate::text_menu::show(
+            hwnd,
+            crate::text_menu::TextMenuState {
+                can_undo,
+                can_redo,
+                can_cut,
+                can_paste,
+            },
+        ) else {
+            self.rebuild();
+            return;
+        };
+        let changed = {
+            let mut editor = self.editor.borrow_mut();
+            match action {
+                crate::text_menu::TextMenuAction::Undo => editor.undo(),
+                crate::text_menu::TextMenuAction::Redo => editor.redo(),
+                crate::text_menu::TextMenuAction::Cut => match editor.cut() {
+                    Some(text) => {
+                        clipboard::set(hwnd, &text);
+                        true
+                    }
+                    None => false,
+                },
+                crate::text_menu::TextMenuAction::Copy => {
+                    if let Some(text) = editor.copy() {
+                        clipboard::set(hwnd, text);
+                    }
+                    false
+                }
+                crate::text_menu::TextMenuAction::Paste => {
+                    clipboard::text(hwnd).is_some_and(|text| editor.insert(&text))
+                }
+                crate::text_menu::TextMenuAction::SelectAll => {
+                    editor.select_all();
+                    false
+                }
+            }
+        };
+        if changed {
+            self.after_edit();
+        } else {
+            self.rebuild();
+        }
     }
 
     fn press(&mut self, point: (f32, f32), double: bool) {
@@ -796,6 +932,25 @@ impl TextEditor {
             }
         }
         changed
+    }
+
+    /// 点落在竖向 / 横向滚动条的轨道上时返回对应目标。
+    fn scroll_target_at(&self, point: (f32, f32)) -> Option<ScrollTarget> {
+        if !self.multiline {
+            return None;
+        }
+        let (x, y, width, height) = self.rect;
+        let mut targets = Vec::new();
+        text_edit::push_scroll_target(
+            &mut targets,
+            "",
+            Rect::new(x, y, width, height),
+            &self.geometry,
+            true,
+        );
+        targets
+            .into_iter()
+            .find(|target| target.hits_track(point.0, point.1))
     }
 
     fn inside(&self, point: (f32, f32)) -> bool {
