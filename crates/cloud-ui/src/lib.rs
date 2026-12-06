@@ -82,12 +82,12 @@ pub use render_settings::RenderSettings;
 pub use text_field::TextEditField;
 #[cfg(windows)]
 pub use view::{
-    ButtonStyle, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle, CheckBoxStyle, ComboBox,
-    ComboBoxStyle, DropDownButtonStyle, GridStyle, IconButtonStyle, LabelStyle, ListBoxState,
-    ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle,
-    RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
-    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
-    SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow, TableStyle, TextBlockStyle,
-    TextEditStyle, TextListState, Theme, TitleBarButtons, TitleBarIcons, TitleBarStyle, View,
-    Weekday, format_date_iso, format_month_zh, format_year_zh,
+    ButtonSlideRailStyle, ButtonStyle, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle,
+    CheckBoxStyle, ComboBox, ComboBoxStyle, DropDownButtonStyle, GridStyle, IconButtonStyle,
+    LabelStyle, ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION,
+    NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageMetrics,
+    ScrollablePageState, ScrollablePageStyle, SelfDrawingPanelContext, SelfDrawingPanelStyle,
+    SelfDrawingPanelStyledText, SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow,
+    TableStyle, TextBlockStyle, TextEditStyle, TextListState, Theme, TitleBarButtons,
+    TitleBarIcons, TitleBarStyle, View, Weekday, format_date_iso, format_month_zh, format_year_zh,
 };

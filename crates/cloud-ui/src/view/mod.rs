@@ -30,6 +30,7 @@ use cloud_ui_render::{
 use cloud_ui_text::TextType;
 
 mod active_panel;
+mod button_slide_rail;
 mod calendar;
 mod combo;
 mod list_box;
@@ -45,6 +46,7 @@ pub use active_panel::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH,
     DRAG_THRESHOLD, HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
 };
+pub use button_slide_rail::ButtonSlideRailStyle;
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
     format_year_zh,
@@ -910,6 +912,10 @@ enum Widget {
     NumericSlideRail {
         name: String,
         style: NumericSlideRailStyle,
+    },
+    ButtonSlideRail {
+        name: String,
+        style: ButtonSlideRailStyle,
     },
     DropDownButton {
         name: String,
@@ -2015,6 +2021,16 @@ impl View {
                 style,
                 self.scale,
             ),
+            Some(Widget::ButtonSlideRail { name, style }) => button_slide_rail::add(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
+            ),
             Some(Widget::DropDownButton {
                 name,
                 style,
@@ -2411,6 +2427,10 @@ impl Measure for MeasureAdapter<'_> {
             Widget::NumericSlideRail { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (SLIDE_RAIL_THUMB_SIZE / self.scale).min(constraints.max_height),
+            ),
+            Widget::ButtonSlideRail { style, .. } => Size::new(
+                style.width.min(constraints.max_width),
+                style.height.min(constraints.max_height),
             ),
             Widget::DropDownButton { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),

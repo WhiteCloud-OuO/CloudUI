@@ -227,6 +227,9 @@ pub enum AppEvent {
         value: bool,
     },
 
+    /// 按钮滑轨的某个文本项目被单击，`index` 是 `list` 下标。
+    ButtonSlideRailChanged { name: String, index: usize },
+
     /// 复选框被按下；`value` 是切换后的新值（在原来状态上取反）。
     CheckBoxChanged { name: String, value: bool },
 
@@ -2005,6 +2008,22 @@ unsafe extern "system" fn wndproc(
                                     Some((name.clone(), value))
                                 })
                         });
+                        let button_slide_rail = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "button_slide_rail_index")
+                                        .map(|(_, value)| value.clone())?;
+                                    let (control, index) = value.split_once('\u{1f}')?;
+                                    Some((control.to_owned(), index.parse::<usize>().ok()?))
+                                })
+                        });
                         if let Some((name, expanded)) = drop_down {
                             window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                             window.push(
@@ -2047,6 +2066,9 @@ unsafe extern "system" fn wndproc(
                                     value: !value,
                                 },
                             );
+                            window.pressed_region = None;
+                        } else if let Some((name, index)) = button_slide_rail {
+                            window.push(hwnd, AppEvent::ButtonSlideRailChanged { name, index });
                             window.pressed_region = None;
                         } else {
                             window.pressed_region = hit;

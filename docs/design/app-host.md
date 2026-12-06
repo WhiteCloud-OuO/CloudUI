@@ -86,6 +86,7 @@ pub trait Application {
 | `MouseButton { button, pressed, x, y }` | 左 / 右 / 中键按下或抬起 |
 | `RegionClicked(name)` | 左键在 `View` 的区域里触发；普通按钮按下并松开，单选 / 复选 / 开关 / 下拉按钮按下即派 |
 | `RadioButtonChanged { name, group, value }` | 原来未选中的单选按钮被按下 |
+| `ButtonSlideRailChanged { name, index }` | 按钮滑轨的某个文本项目被单击，`index` 是 `list` 下标 |
 | `CheckBoxChanged { name, value }` | 复选框被按下，`value` 是取反后的新值 |
 | `SwitchChanged { name, value }` | 开关被按下，`value` 是取反后的新值 |
 | `SlideRailChanged { name, value }` | 数值滑轨拖动中 / 松开时的 `i64` 新值 |

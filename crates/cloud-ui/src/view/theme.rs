@@ -7,9 +7,9 @@ use cloud_ui_render::{Color, FontSlot};
 use cloud_ui_text::TextType;
 
 use super::{
-    ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle,
-    NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageStyle, SwitchStyle,
-    TextEditStyle, TitleBarStyle,
+    ButtonSlideRailStyle, ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle,
+    LabelStyle, ListBoxStyle, NumericSlideRailStyle, PanelStyle, RadioButtonStyle,
+    ScrollablePageStyle, SwitchStyle, TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -187,6 +187,29 @@ impl Theme {
             width: 120.0,
             sliding_slot_color: self.border,
             slider_color: self.accent,
+        }
+    }
+
+    /// 按钮滑轨：主题只给颜色 / 字号 / 圆角，项目列表和选中项由页面填。
+    pub fn button_slide_rail(&self) -> ButtonSlideRailStyle {
+        ButtonSlideRailStyle {
+            list: Vec::new(),
+            selected: 0,
+            vertical: true,
+            width: 220.0,
+            height: 40.0,
+            item_size: 42.0,
+            padding: 4.0,
+            gap: 2.0,
+            radius: self.radius.min(14.0),
+            border: self.border,
+            border_width: 1.0,
+            background: self.surface,
+            thumb: Color::rgba(self.accent.r, self.accent.g, self.accent.b, 90),
+            thumb_inset: 3.0,
+            text_size: self.font_size,
+            text_color: self.muted,
+            selected_text_color: self.text,
         }
     }
 
