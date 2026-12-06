@@ -405,6 +405,21 @@ impl Context {
             .unwrap_or((0.0, 0.0))
     }
 
+    /// 整形一段文字（供编辑框使用）；没有渲染器时返回空结果。
+    pub fn shape_text(
+        &self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        style: &cloud_ui_text::LayoutStyle,
+    ) -> cloud_ui_text::ShapedText {
+        self.painter
+            .borrow_mut()
+            .as_mut()
+            .map(|painter| painter.shape_text(text, slot, size, Some(style.width), style.wrap))
+            .unwrap_or_default()
+    }
+
     /// 按字族名加载系统字体（字体预览用）；已加载或不可用时返回 `false`。
     pub fn load_font_family(&self, family: &str) -> bool {
         self.painter
@@ -2649,5 +2664,21 @@ fn blit(hdc: HDC, pixmap: &Pixmap, width: i32, height: i32) {
             DIB_RGB_COLORS,
             SRCCOPY,
         );
+    }
+}
+
+impl crate::view::TextShaper for &Context {
+    fn measure(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
+        (*self).measure_text(text, slot, size)
+    }
+
+    fn shape(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        style: &cloud_ui_text::LayoutStyle,
+    ) -> cloud_ui_text::ShapedText {
+        (*self).shape_text(text, slot, size, style)
     }
 }

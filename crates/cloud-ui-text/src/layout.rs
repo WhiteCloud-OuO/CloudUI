@@ -175,7 +175,7 @@ pub fn layout_shaped(
 }
 
 /// 兼容路径：按 grapheme 切成一行行，每个 grapheme 一个字形簇。
-fn grapheme_shape(
+pub fn grapheme_shape(
     text: &str,
     style: &LayoutStyle,
     measure: &mut impl FnMut(&str) -> f32,

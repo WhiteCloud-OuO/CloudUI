@@ -35,6 +35,7 @@ mod combo;
 mod list_box;
 mod scrollable_page;
 mod self_drawing_panel;
+mod shaper;
 pub mod text_edit;
 mod text_list;
 mod theme;
@@ -55,6 +56,7 @@ pub use self_drawing_panel::{
     SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
     SelfDrawingPanelText,
 };
+pub use shaper::{MeasureShaper, TextShaper};
 pub use text_edit::TextEditStyle;
 pub use text_list::TextListState;
 pub use theme::Theme;
@@ -1703,10 +1705,15 @@ impl View {
     }
 
     /// 量文字并生成 Document。`measure` 一般传 `Painter::measure_text` 的闭包。
-    pub fn build<F>(&mut self, mut measure: F) -> Document
+    pub fn build<F>(&mut self, measure: F) -> Document
     where
         F: FnMut(&str, FontSlot, f32) -> (f32, f32),
     {
+        self.build_with_shaper(MeasureShaper::new(measure))
+    }
+
+    /// 用带整形能力的 shaper 生成 Document；需要连字 / 字形簇时走这里。
+    pub fn build_with_shaper<S: TextShaper>(&mut self, mut shaper: S) -> Document {
         self.pages.clear();
         let constraints = Constraints {
             min_width: 0.0,
@@ -1718,7 +1725,7 @@ impl View {
             let mut adapter = MeasureAdapter {
                 widgets: &self.widgets,
                 tree: &self.tree,
-                measure: &mut measure,
+                shaper: &mut shaper,
                 scale: self.scale,
             };
             layout(&self.tree, constraints, &mut adapter)
@@ -1751,7 +1758,7 @@ impl View {
                 &mut target,
                 &mut document.regions,
                 &mut document.scroll_targets,
-                &mut measure,
+                &mut shaper,
                 &mut pages,
             );
         }
@@ -1789,18 +1796,16 @@ impl View {
 
     /// 递归生成元素；可滚动页面会另起一层坐标并把子元素塞进裁剪面板。
     #[allow(clippy::too_many_arguments)]
-    fn emit<F>(
+    fn emit(
         &self,
         id: NodeId,
         result: &LayoutResult,
         target: &mut Target<'_>,
         regions: &mut Vec<Region>,
         scroll_targets: &mut Vec<ScrollTarget>,
-        measure: &mut F,
+        shaper: &mut dyn TextShaper,
         pages: &mut HashMap<String, ScrollablePageMetrics>,
-    ) where
-        F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-    {
+    ) {
         let Some(rect) = result.rect(id) else {
             return;
         };
@@ -1861,7 +1866,7 @@ impl View {
                             &mut child_target,
                             regions,
                             scroll_targets,
-                            measure,
+                            shaper,
                             pages,
                         );
                     }
@@ -1904,7 +1909,7 @@ impl View {
                 draw,
                 self.pointer,
                 self.scale,
-                measure,
+                &mut |text, slot, size| shaper.measure(text, slot, size),
             ),
             Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
             Some(Widget::TextBlock { text, style }) => {
@@ -1919,7 +1924,7 @@ impl View {
                 name,
                 text,
                 style,
-                measure,
+                &mut |text, slot, size| shaper.measure(text, slot, size),
             ),
             Some(Widget::RadioButton {
                 name,
@@ -1997,7 +2002,7 @@ impl View {
                 geometry.as_ref(),
                 *focused,
                 *caret_visible,
-                measure,
+                &mut |text, slot, size| shaper.measure(text, slot, size),
                 self.scale,
             ),
             Some(Widget::ListBox {
@@ -2023,7 +2028,7 @@ impl View {
                     },
                     pointer,
                     state.clone(),
-                    measure,
+                    &mut |text, slot, size| shaper.measure(text, slot, size),
                 );
                 if let Some(Element::ListBox(list)) = target.elements.last() {
                     push_scroll_targets(
@@ -2057,7 +2062,7 @@ impl View {
                     drawn,
                     clip,
                     self.pointer,
-                    measure,
+                    &mut |text, slot, size| shaper.measure(text, slot, size),
                 );
                 if let Some(Element::ListBox(list)) = target.elements.last() {
                     let area = (
@@ -2096,7 +2101,7 @@ impl View {
                     *focused,
                     *caret_visible,
                     self.scale,
-                    measure,
+                    &mut |text, slot, size| shaper.measure(text, slot, size),
                 );
                 text_edit::push_scroll_target(scroll_targets, name, rect, geometry, *multiline);
                 push_region(
@@ -2172,7 +2177,7 @@ impl View {
                             &mut child_target,
                             regions,
                             scroll_targets,
-                            measure,
+                            shaper,
                             pages,
                         );
                     }
@@ -2190,7 +2195,7 @@ impl View {
                 target,
                 regions,
                 scroll_targets,
-                measure,
+                shaper,
                 pages,
             );
         }
@@ -2258,24 +2263,21 @@ fn push_scroll_targets(
     }
 }
 
-struct MeasureAdapter<'a, F> {
+struct MeasureAdapter<'a> {
     widgets: &'a HashMap<NodeId, Widget>,
     tree: &'a PageTree,
-    measure: &'a mut F,
+    shaper: &'a mut dyn TextShaper,
     scale: f32,
 }
 
-impl<F> Measure for MeasureAdapter<'_, F>
-where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+impl Measure for MeasureAdapter<'_> {
     fn measure(&mut self, node: NodeId, constraints: Constraints) -> Size {
         let Some(widget) = self.widgets.get(&node) else {
             return Size::ZERO;
         };
         match widget {
             Widget::Label { text, style } => {
-                let (width, height) = (self.measure)(text, style.slot, style.size);
+                let (width, height) = self.shaper.measure(text, style.slot, style.size);
                 Size::new(
                     width.min(constraints.max_width),
                     height.min(constraints.max_height),
@@ -2283,7 +2285,7 @@ where
             }
             Widget::TextBlock { text, style } => {
                 if !style.auto_text_wrapping && style.max_lines == 0 {
-                    let (width, height) = (self.measure)(text, style.slot, style.size);
+                    let (width, height) = self.shaper.measure(text, style.slot, style.size);
                     return Size::new(
                         width.min(constraints.max_width),
                         height.min(constraints.max_height),
@@ -2299,8 +2301,9 @@ where
                 } else {
                     f32::INFINITY
                 };
-                let (_, line_height) = (self.measure)("国", style.slot, style.size);
-                let mut measure_line = |line: &str| (self.measure)(line, style.slot, style.size).0;
+                let (_, line_height) = self.shaper.measure("国", style.slot, style.size);
+                let mut measure_line =
+                    |line: &str| self.shaper.measure(line, style.slot, style.size).0;
                 let lines = cloud_ui_render::wrap_text_limited(
                     text,
                     wrap_width,
@@ -2315,7 +2318,7 @@ where
                     wrap_width
                 } else {
                     let mut measure_line =
-                        |line: &str| (self.measure)(line, style.slot, style.size).0;
+                        |line: &str| self.shaper.measure(line, style.slot, style.size).0;
                     lines
                         .iter()
                         .map(|line| measure_line(line))
@@ -2327,7 +2330,7 @@ where
                 )
             }
             Widget::Button { text, style, .. } => {
-                let (width, height) = (self.measure)(text, style.slot, style.size);
+                let (width, height) = self.shaper.measure(text, style.slot, style.size);
                 Size::new(
                     (width + style.padding_x * 2.0).min(constraints.max_width),
                     style.height.min(constraints.max_height).max(height),
@@ -2366,10 +2369,19 @@ where
                 sort,
                 style,
                 ..
-            } => text_list::measure(items, query, *sort, style, constraints, self.measure),
+            } => text_list::measure(
+                items,
+                query,
+                *sort,
+                style,
+                constraints,
+                &mut |text, slot, size| self.shaper.measure(text, slot, size),
+            ),
             Widget::SelfDrawnTextEdit {
                 style, multiline, ..
-            } => text_edit::measure(style, constraints, *multiline, self.measure),
+            } => text_edit::measure(style, constraints, *multiline, &mut |text, slot, size| {
+                self.shaper.measure(text, slot, size)
+            }),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,
