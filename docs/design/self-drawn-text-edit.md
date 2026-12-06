@@ -187,7 +187,11 @@ trait ImeBridge {
 
 窗口层：
 
-- `self-drawn-text` 开启时创建 `TsfContext`（复用 `text_edit/tsf.rs` 的线程管理器）；
+- 先看当前输入法，再选后端：
+  - **微软拼音**：它的 TSF 组字在目前的 Windows 上不工作（微软自带的 UI-less 宿主也吃不到键），
+    改走 **IMM32 兼容层**（`WM_IME_COMPOSITION`）；输入法切换时按
+    `WM_INPUTLANGCHANGE` 重新选择后端；
+  - 其他（云朵输入法等）：创建 `TsfContext`（复用 `text_edit/tsf.rs` 的线程管理器）；
 - 有自绘编辑框焦点时 `SetFocus` 到该文档，失去焦点时收回；
 - `WM_KEYDOWN` / `WM_KEYUP` 先给 `ITfKeystrokeMgr`，被吃掉就不派 `AppEvent::Key`，
   紧跟的 `WM_CHAR` 一并屏蔽；
@@ -197,10 +201,15 @@ trait ImeBridge {
 - `GetText` 要按 TSF 约定把 `acpend = -1` 当成「到文本末尾」，否则输入法读不到上下文；
 - 光标矩形缓存必须用**屏幕坐标**，窗口移动后客户区位置不变也要重新上报。
 
-排查开关：设置 `CLOUDUI_IME_DEBUG=1` 后，定位 / 文本存储调用会写到
-`%TEMP%\cloudui-ime.<pid>.log`（每个进程一个文件，避免多实例混在一起）。
+IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上一版组合串，
+`ImeCommit` / `ImeCancel` 时替换 / 删除），组合串参与排版，后面的文字会后移，
+不会和组合串叠在一起。
 
-组合串因此直接以正文形式进入编辑框（组合期间不做独立 preedit 渲染），
+排查开关：设置 `CLOUDUI_IME_DEBUG=1` 后，定位 / 文本存储 / 后端选择会写到
+`%TEMP%\cloudui-ime.<pid>.log`（每个进程一个文件，避免多实例混在一起）；
+`CLOUDUI_NO_TSF=1` 可强制走 IMM32 做对照。
+
+两条后端都把组合串当正文：TSF 由输入法直接改文本存储，IMM32 由 `AppLayout` 插入，
 提交时输入法替换组合区间，不会出现「组合串和提交文本重叠」。
 
 ## 7. 渲染

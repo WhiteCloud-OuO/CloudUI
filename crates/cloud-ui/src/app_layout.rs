@@ -273,6 +273,8 @@ struct TextEditState {
     multiline: bool,
     last_external: String,
     numeric: bool,
+    /// IMM32 组合串在正文里的字节范围（组合串当正文插入，避免压住后面的字）。
+    preedit: Option<std::ops::Range<usize>>,
 }
 
 #[cfg(feature = "self-drawn-text")]
@@ -298,18 +300,20 @@ impl LayoutState {
                 multiline,
                 last_external: text.to_owned(),
                 numeric,
+                preedit: None,
             }
         });
         entry.style = style.clone();
         entry.multiline = multiline;
         if entry.numeric != numeric {
             entry.numeric = numeric;
+            entry.preedit = None;
             let mut fresh =
                 cloud_ui_text::Editor::new(entry.last_external.as_str()).numeric(numeric);
             fresh.set_text(text);
             entry.editor = std::rc::Rc::new(std::cell::RefCell::new(fresh));
             entry.last_external = text.to_owned();
-        } else if entry.last_external != text {
+        } else if entry.last_external != text && entry.preedit.is_none() {
             entry.editor.borrow_mut().set_text(text);
             entry.last_external = text.to_owned();
         }
@@ -1771,14 +1775,44 @@ impl AppLayout {
                     _ => consumed = false,
                 },
                 AppEvent::ImePreedit(text) => {
-                    editor.set_preedit(text.clone(), None);
+                    // IMM32 交给我们的组合串：先删掉上一版组合串，再当正文插到光标处。
+                    // 这样组合串会参与排版，后面的字不会和它重叠。
+                    let state = self
+                        .state
+                        .text_edits
+                        .get_mut(&name)
+                        .expect("焦点编辑框一定存在");
+                    if let Some(range) = state.preedit.take() {
+                        editor.set_cursor(cloud_ui_text::Cursor::span(range.start, range.end));
+                        editor.delete();
+                    }
+                    if text.is_empty() {
+                        changed = true;
+                    } else {
+                        let at = editor.cursor().caret;
+                        if editor.insert(text) {
+                            let end = editor.cursor().caret;
+                            state.preedit = Some(at..end);
+                            changed = true;
+                        }
+                    }
                     self.state.events.push(LayoutEvent::TextPreedit {
                         name: name.clone(),
                         text: text.clone(),
                     });
                 }
                 AppEvent::ImeCommit(text) => {
-                    changed = editor.insert(text);
+                    // 组合串被最终文本替换。
+                    if let Some(state) = self.state.text_edits.get_mut(&name)
+                        && let Some(range) = state.preedit.take()
+                    {
+                        editor.set_cursor(cloud_ui_text::Cursor::span(range.start, range.end));
+                        editor.delete();
+                        editor.set_cursor(cloud_ui_text::Cursor::at(range.start));
+                    }
+                    if !text.is_empty() {
+                        changed = editor.insert(text) || changed;
+                    }
                 }
                 AppEvent::ImeStore {
                     name: target,
@@ -1787,6 +1821,9 @@ impl AppLayout {
                     caret,
                 } if *target == name => {
                     changed = editor.set_text(text);
+                    if let Some(state) = self.state.text_edits.get_mut(&name) {
+                        state.preedit = None;
+                    }
                     let anchor = crate::text_tsf::utf16_to_byte(text, *anchor);
                     let caret = crate::text_tsf::utf16_to_byte(text, *caret);
                     editor.set_cursor(cloud_ui_text::Cursor::span(anchor, caret));
@@ -1802,7 +1839,13 @@ impl AppLayout {
                     editor.set_cursor(cloud_ui_text::Cursor::span(anchor, caret));
                 }
                 AppEvent::ImeCancel => {
-                    editor.cancel_preedit();
+                    // 取消组合：删掉当正文插进去的组合串。
+                    if let Some(state) = self.state.text_edits.get_mut(&name)
+                        && let Some(range) = state.preedit.take()
+                    {
+                        editor.set_cursor(cloud_ui_text::Cursor::span(range.start, range.end));
+                        changed = editor.delete();
+                    }
                 }
                 _ => consumed = false,
             }
@@ -5877,8 +5920,10 @@ mod tests {
         ));
         {
             let editor = layout.state.text_edits["input"].editor.borrow();
-            assert_eq!(editor.text(), "ab");
-            assert_eq!(editor.preedit().map(|p| p.text.as_str()), Some("ni"));
+            // IMM32 组合串当正文插入：文本参与排版，光标在组合串末尾。
+            assert_eq!(editor.text(), "abni");
+            assert_eq!(editor.cursor().caret, 4);
+            assert!(editor.preedit().is_none());
         }
         assert!(layout.handle_self_drawn_text(
             false,
@@ -5896,6 +5941,51 @@ mod tests {
             event,
             LayoutEvent::TextChanged { name, text } if name == "input" && text == "ab你"
         )));
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn ime_preedit_updates_replace_the_previous_composition() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "ab" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        for (preedit, expected) in [("n", "abn"), ("ni", "abni"), ("nih", "abnih")] {
+            assert!(layout.handle_self_drawn_text(
+                false,
+                false,
+                None,
+                (0.0, 0.0),
+                &AppEvent::ImePreedit(preedit.to_owned())
+            ));
+            let editor = layout.state.text_edits["input"].editor.borrow();
+            assert_eq!(editor.text(), expected);
+            assert_eq!(editor.cursor().caret, expected.len());
+            assert!(editor.preedit().is_none());
+        }
+        // 取消组合：整段组合串删掉，回到原文。
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::ImeCancel
+        ));
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert_eq!(editor.text(), "ab");
     }
 
     #[cfg(feature = "self-drawn-text")]

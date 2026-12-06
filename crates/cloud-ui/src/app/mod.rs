@@ -62,11 +62,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
+    WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER,
+    WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 #[cfg(all(windows, feature = "self-drawn-text"))]
@@ -829,15 +829,38 @@ fn create_window(
     Ok((hwnd, window))
 }
 
+/// 微软拼音的 TSF 组字在当前 Windows 上不工作（微软自带的 uiless 宿主也吃不到键），
+/// 退回 IMM32 兼容层：组合串 / 候选窗 / 提交都由系统桥接。
+#[cfg(all(windows, feature = "self-drawn-text"))]
+const MICROSOFT_PINYIN_CLSID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x81D4E9C9_1D3B_41BC_9E6C_4B40BF79E35E);
+
+/// 当前输入法是否应该走 IMM32（而不是 TSF 文本存储）。
+#[cfg(all(windows, feature = "self-drawn-text"))]
+fn ime_uses_imm32() -> bool {
+    if std::env::var_os("CLOUDUI_NO_TSF").is_some() {
+        return true;
+    }
+    crate::text_edit::tsf::active_profile_clsid() == Some(MICROSOFT_PINYIN_CLSID)
+}
+
 /// 为自绘编辑框建 TSF 会话；失败只告警，退回 IMM32。
 #[cfg(all(windows, feature = "self-drawn-text"))]
 fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
+    if ime_uses_imm32() {
+        crate::text_tsf::debug_log(|| "当前输入法走 IMM32（跳过 TSF）".to_owned());
+        return None;
+    }
     let store = ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
     let store_unknown: windows::core::IUnknown = store.to_interface();
     match crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown) {
         Ok(context) => {
             crate::text_tsf::debug_log(|| {
-                format!("自绘编辑框 TSF 会话已创建 hwnd={}", hwnd.0 as isize)
+                format!(
+                    "自绘编辑框 TSF 会话已创建 hwnd={} 当前输入法 {}",
+                    hwnd.0 as isize,
+                    crate::text_edit::tsf::active_profile()
+                )
             });
             Some(SelfDrawnTsf {
                 context,
@@ -1207,6 +1230,24 @@ impl AppWindow {
         self.redraw(hwnd);
     }
 
+    /// 输入法切换后重新选择后端（TSF 文本存储 / IMM32 兼容层）。
+    #[cfg(all(windows, feature = "self-drawn-text"))]
+    fn sync_ime_backend(&mut self, hwnd: HWND) {
+        let want_tsf = !ime_uses_imm32();
+        if want_tsf == self.tsf.is_some() {
+            return;
+        }
+        if want_tsf {
+            self.tsf = self_drawn_tsf(hwnd);
+        } else {
+            self.tsf = None;
+        }
+        self.self_drawn_focus = false;
+        self.ime_caret_applied = None;
+        crate::text_tsf::debug_log(|| format!("IME 后端切换：TSF={want_tsf}"));
+        self.redraw(hwnd);
+    }
+
     /// 把文本存储里输入法做过的修改转成应用事件。
     #[cfg(not(all(windows, feature = "self-drawn-text")))]
     fn drain_tsf_events(&mut self, _hwnd: HWND) {}
@@ -1405,6 +1446,10 @@ impl AppWindow {
         #[cfg(all(windows, feature = "self-drawn-text"))]
         {
             let has_focus = self.ime_caret.is_some();
+            if has_focus && !self.self_drawn_focus {
+                // 编辑框刚拿到焦点：输入法可能已经换了，重新选后端。
+                self.sync_ime_backend(hwnd);
+            }
             if has_focus != self.self_drawn_focus {
                 self.self_drawn_focus = has_focus;
                 crate::text_tsf::debug_log(|| format!("TSF 焦点切换：自绘编辑框焦点 {has_focus}"));
@@ -2654,6 +2699,8 @@ unsafe extern "system" fn wndproc(
                     .flatten()
                     .filter(|text| !text.is_empty());
                 if let Some(text) = result {
+                    #[cfg(feature = "self-drawn-text")]
+                    crate::text_tsf::debug_log(|| format!("IMM32 提交 {text:?}"));
                     with_window(hwnd, |window| {
                         window.push(hwnd, AppEvent::ImeCommit(text));
                         // IME 通常还会补一个 WM_IME_CHAR / WM_CHAR；短暂屏蔽避免重复。
@@ -2661,6 +2708,8 @@ unsafe extern "system" fn wndproc(
                     });
                 } else if flags & GCS_COMPSTR.0 != 0 {
                     let text = composition_string(himc, GCS_COMPSTR).unwrap_or_default();
+                    #[cfg(feature = "self-drawn-text")]
+                    crate::text_tsf::debug_log(|| format!("IMM32 组合 {text:?}"));
                     with_window(hwnd, |window| window.push(hwnd, AppEvent::ImePreedit(text)));
                 }
                 unsafe {
@@ -2722,12 +2771,21 @@ unsafe extern "system" fn wndproc(
                 unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
         }
+        WM_INPUTLANGCHANGE => {
+            #[cfg(all(windows, feature = "self-drawn-text"))]
+            with_window(hwnd, |window| window.sync_ime_backend(hwnd));
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let focused = message == WM_SETFOCUS;
             #[cfg(all(windows, feature = "self-drawn-text"))]
             crate::text_tsf::debug_log(|| format!("窗口焦点：{focused} hwnd={}", hwnd.0 as isize));
             #[cfg(all(windows, feature = "self-drawn-text"))]
             with_window(hwnd, |window| {
+                if focused {
+                    // 切走再切回来时输入法可能已经变了，重新选后端。
+                    window.sync_ime_backend(hwnd);
+                }
                 if let Some(tsf) = &window.tsf {
                     if focused {
                         tsf.context.focus();
@@ -3002,6 +3060,14 @@ fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bo
             wparam.0
         )
     });
+    if !eaten && message == WM_KEYDOWN {
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "未吃键，当前输入法 {}",
+                crate::text_edit::tsf::active_profile()
+            )
+        });
+    }
     if eaten {
         with_window(hwnd, |window| window.drain_tsf_events(hwnd));
     }
