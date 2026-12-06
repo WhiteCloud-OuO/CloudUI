@@ -1824,9 +1824,8 @@ impl AppLayout {
                     if let Some(state) = self.state.text_edits.get_mut(&name) {
                         state.preedit = None;
                     }
-                    let anchor = crate::text_tsf::utf16_to_byte(text, *anchor);
-                    let caret = crate::text_tsf::utf16_to_byte(text, *caret);
-                    editor.set_cursor(cloud_ui_text::Cursor::span(anchor, caret));
+                    // 事件里的偏移已经是 UTF-8 字节，直接用。
+                    editor.set_cursor(cloud_ui_text::Cursor::span(*anchor, *caret));
                 }
                 AppEvent::ImeSelection {
                     name: target,
@@ -1834,8 +1833,9 @@ impl AppLayout {
                     caret,
                 } if *target == name => {
                     let text = editor.text().to_owned();
-                    let anchor = crate::text_tsf::utf16_to_byte(&text, *anchor);
-                    let caret = crate::text_tsf::utf16_to_byte(&text, *caret);
+                    let max = text.len();
+                    let anchor = (*anchor).min(max);
+                    let caret = (*caret).min(max);
                     editor.set_cursor(cloud_ui_text::Cursor::span(anchor, caret));
                 }
                 AppEvent::ImeCancel => {
@@ -5986,6 +5986,44 @@ mod tests {
         ));
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.text(), "ab");
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn tsf_store_offsets_are_bytes_not_utf16() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "云朵" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("input".to_owned()),
+        );
+        // “云你好朵”：光标在“你”之后，字节偏移 3+6=9。
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::ImeStore {
+                name: "input".to_owned(),
+                text: "云你好朵".to_owned(),
+                anchor: 9,
+                caret: 9,
+            },
+        ));
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert_eq!(editor.text(), "云你好朵");
+        assert_eq!(editor.cursor().caret, 9, "偏移按字节解释，不能再当 UTF-16");
     }
 
     #[cfg(feature = "self-drawn-text")]

@@ -848,6 +848,8 @@ fn ime_uses_imm32() -> bool {
 #[cfg(all(windows, feature = "self-drawn-text"))]
 fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
     if ime_uses_imm32() {
+        // 即使走 IMM32 也要监听输入法切换，切回云朵时才能立刻建 TSF。
+        crate::text_edit::tsf::watch_profile_changes();
         crate::text_tsf::debug_log(|| "当前输入法走 IMM32（跳过 TSF）".to_owned());
         return None;
     }
@@ -1445,6 +1447,9 @@ impl AppWindow {
         self.apply_ime_caret(hwnd);
         #[cfg(all(windows, feature = "self-drawn-text"))]
         {
+            if crate::text_edit::tsf::take_profile_changed() {
+                self.sync_ime_backend(hwnd);
+            }
             let has_focus = self.ime_caret.is_some();
             if has_focus && !self.self_drawn_focus {
                 // 编辑框刚拿到焦点：输入法可能已经换了，重新选后端。

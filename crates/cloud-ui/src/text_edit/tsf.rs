@@ -12,18 +12,48 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Controls::RichEdit::ITextServices;
 use windows::Win32::UI::TextServices::{
-    CLSID_TF_InputProcessorProfiles, CLSID_TF_ThreadMgr, GUID_TFCAT_TIP_KEYBOARD, ITfContext,
-    ITfDocumentMgr, ITfInputProcessorProfileMgr, ITfKeystrokeMgr, ITfThreadMgr,
+    CLSID_TF_InputProcessorProfiles, CLSID_TF_ThreadMgr, GUID_TFCAT_TIP_KEYBOARD,
+    ITfActiveLanguageProfileNotifySink, ITfActiveLanguageProfileNotifySink_Impl, ITfContext,
+    ITfDocumentMgr, ITfInputProcessorProfileMgr, ITfKeystrokeMgr, ITfSource, ITfThreadMgr,
     TF_INPUTPROCESSORPROFILE, TF_POPF_ALL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
-use windows::core::{BOOL, Error, Interface, Result};
+use windows::core::{BOOL, Error, GUID, Interface, Result, implement};
 
 use super::text_store::{self, TextStoreHandle};
 
 thread_local! {
     /// UI 线程的 TSF 管理器；按需初始化，失败后不反复重试。
     static THREAD: RefCell<Option<Rc<TsfThread>>> = const { RefCell::new(None) };
+    /// 输入法 profile 切换过（由 TSF 通知置位）。
+    static PROFILE_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 监听线程级输入法切换；IMM32 后端也用得上（切回 TSF 输入法要立刻换回来）。
+#[cfg_attr(not(feature = "self-drawn-text"), allow(dead_code))]
+pub(crate) fn watch_profile_changes() {
+    let _ = TsfThread::get();
+}
+
+/// 这一次拿到切换通知后清掉标记。
+#[cfg_attr(not(feature = "self-drawn-text"), allow(dead_code))]
+pub(crate) fn take_profile_changed() -> bool {
+    PROFILE_CHANGED.with(|flag| flag.replace(false))
+}
+
+#[implement(ITfActiveLanguageProfileNotifySink)]
+struct ActiveProfileSink;
+
+impl ITfActiveLanguageProfileNotifySink_Impl for ActiveProfileSink_Impl {
+    fn OnActivated(
+        &self,
+        _clsid: *const GUID,
+        _guidprofile: *const GUID,
+        _activated: BOOL,
+    ) -> Result<()> {
+        PROFILE_CHANGED.with(|flag| flag.set(true));
+        Ok(())
+    }
 }
 
 /// 诊断日志：`CLOUDUI_IME_DEBUG` 设置时写到 `%TEMP%\cloudui-ime.<pid>.log`。
@@ -48,6 +78,8 @@ struct TsfThread {
     thread_mgr: ITfThreadMgr,
     keystroke: ITfKeystrokeMgr,
     client_id: u32,
+    /// 输入法 profile 切换监听；必须一直持有。
+    _profile_sink: ITfActiveLanguageProfileNotifySink,
 }
 
 impl TsfThread {
@@ -75,10 +107,15 @@ impl TsfThread {
             unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)? };
         let client_id = unsafe { thread_mgr.Activate()? };
         let keystroke: ITfKeystrokeMgr = thread_mgr.cast()?;
+        let profile_sink: ITfActiveLanguageProfileNotifySink = ActiveProfileSink.into();
+        let source: ITfSource = thread_mgr.cast()?;
+        let _ =
+            unsafe { source.AdviseSink(&ITfActiveLanguageProfileNotifySink::IID, &profile_sink) };
         Ok(Self {
             thread_mgr,
             keystroke,
             client_id,
+            _profile_sink: profile_sink,
         })
     }
 

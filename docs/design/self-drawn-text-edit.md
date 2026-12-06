@@ -189,13 +189,15 @@ trait ImeBridge {
 
 - 先看当前输入法，再选后端：
   - **微软拼音**：它的 TSF 组字在目前的 Windows 上不工作（微软自带的 UI-less 宿主也吃不到键），
-    改走 **IMM32 兼容层**（`WM_IME_COMPOSITION`）；输入法切换时按
-    `WM_INPUTLANGCHANGE` 重新选择后端；
+    改走 **IMM32 兼容层**（`WM_IME_COMPOSITION`）；
   - 其他（云朵输入法等）：创建 `TsfContext`（复用 `text_edit/tsf.rs` 的线程管理器）；
+- 输入法切换用 `ITfActiveLanguageProfileNotifySink` 监听（IMM32 后端也监听），
+  收到后立刻重选后端；`WM_INPUTLANGCHANGE` / 编辑框重新获得焦点也会复查一次；
 - 有自绘编辑框焦点时 `SetFocus` 到该文档，失去焦点时收回；
 - `WM_KEYDOWN` / `WM_KEYUP` 先给 `ITfKeystrokeMgr`，被吃掉就不派 `AppEvent::Key`，
   紧跟的 `WM_CHAR` 一并屏蔽；
 - 文本存储改写后抛 `AppEvent::ImeStore` / `AppEvent::ImeSelection`，`AppLayout` 整段回写 `Editor`；
+  事件里的偏移**已经是 UTF-8 字节**，不要再按 UTF-16 换算（否则中文会把光标推到末尾）；
 - 输入法常在上一次按键返回后才异步改文本存储，所以**每帧**都收一次事件，
   并在 `SetText` 后主动 `InvalidateRect` 触发下一帧；
 - `GetText` 要按 TSF 约定把 `acpend = -1` 当成「到文本末尾」，否则输入法读不到上下文；
