@@ -41,6 +41,7 @@ use cloud_ui_core::{Edges, GridTrack, NodeId, Rect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
 use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
 use crate::view::{
@@ -1592,7 +1593,7 @@ impl AppLayout {
     }
 
     /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
-    fn press_text_edit(&mut self, point: (f32, f32)) {
+    fn press_text_edit(&mut self, point: (f32, f32), owner: Option<HWND>) {
         let found = self
             .state
             .text_edits
@@ -1619,6 +1620,11 @@ impl AppLayout {
             return;
         };
         geometry.follow_caret.set(true);
+        if let Some(owner) = owner {
+            unsafe {
+                let _ = SetCapture(owner);
+            }
+        }
         let Some((x, y)) = geometry.clamped_content_position(point) else {
             return;
         };
@@ -1763,9 +1769,14 @@ impl AppLayout {
         {
             let window = (*x + offset.0, *y + offset.1);
             if *pressed {
-                self.press_text_edit(window);
+                self.press_text_edit(window, owner);
             } else {
-                self.state.text_drag = None;
+                let dragging = self.state.text_drag.take().is_some();
+                if dragging {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                }
             }
             return false;
         }
@@ -1816,10 +1827,15 @@ impl AppLayout {
             self.sync_text_store();
             return false;
         }
-        if let AppEvent::Focused(false) = event
-            && let Some(name) = self.state.focused_text.clone()
-        {
-            self.collapse_selection_on_blur(&name);
+        if let AppEvent::Focused(false) = event {
+            if self.state.text_drag.take().is_some() {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
+            if let Some(name) = self.state.focused_text.clone() {
+                self.collapse_selection_on_blur(&name);
+            }
         }
 
         let Some(name) = self.state.focused_text.clone() else {
@@ -6205,7 +6221,7 @@ mod tests {
         let content = layout.state.text_edits["input"].geometry.content.get();
         let point = (content.x + 2.0, content.y + 2.0);
         for _ in 0..3 {
-            layout.press_text_edit(point);
+            layout.press_text_edit(point, None);
         }
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.cursor().selection(), 0..4);
@@ -6225,7 +6241,7 @@ mod tests {
         layout.host_size = (400.0, 200.0);
         panel_view(&mut layout, &serde_json::json!({}));
         let content = layout.state.text_edits["input"].geometry.content.get();
-        layout.press_text_edit((content.x + 2.0, content.y + 2.0));
+        layout.press_text_edit((content.x + 2.0, content.y + 2.0), None);
         assert!(layout.state.text_edits["input"].geometry.scroll.get() == 0.0);
         let outside = AppEvent::MouseMoved {
             x: content.x + 2.0,

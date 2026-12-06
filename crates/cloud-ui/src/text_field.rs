@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cloud_ui_text::{Cursor, Editor};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
 use crate::app::{AppEvent, Context, CursorKind, MouseButton};
 use crate::clipboard;
@@ -218,6 +219,11 @@ impl TextEditField {
     /// 处理一条窗口事件；返回 `true` 表示已被输入框消费。
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) -> bool {
         if let AppEvent::Focused(false) = event {
+            if self.drag.take().is_some() {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
             self.blur();
             return false;
         }
@@ -229,7 +235,11 @@ impl TextEditField {
                 y,
             } => {
                 if !*pressed {
-                    self.drag = None;
+                    if self.drag.take().is_some() {
+                        unsafe {
+                            let _ = ReleaseCapture();
+                        }
+                    }
                     return false;
                 }
                 if self.geometry.on_scrollbar((*x, *y)) {
@@ -242,6 +252,9 @@ impl TextEditField {
                     return false;
                 }
                 self.press(ctx, (*x, *y));
+                unsafe {
+                    let _ = SetCapture(ctx.hwnd());
+                }
                 true
             }
             AppEvent::MouseMoved { x, y } => {
@@ -269,7 +282,6 @@ impl TextEditField {
                 false
             }
             AppEvent::MouseLeft => {
-                self.drag = None;
                 ctx.set_cursor(None);
                 false
             }

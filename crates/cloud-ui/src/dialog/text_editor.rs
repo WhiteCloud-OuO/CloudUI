@@ -17,8 +17,8 @@ use windows::Win32::UI::Input::Ime::{
     ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
-    VK_RETURN, VK_RIGHT, VK_SHIFT,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_END,
+    VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDC_IBEAM, KillTimer, LoadCursorW, MSG, SetCursor, SetTimer, WM_CHAR, WM_IME_CHAR,
@@ -222,6 +222,9 @@ impl TextEditor {
                     return FilterAction::Pass;
                 }
                 self.press(point, message.message == WM_LBUTTONDBLCLK);
+                unsafe {
+                    let _ = SetCapture(self.template.hwnd());
+                }
                 FilterAction::Consumed
             }
             WM_MOUSEMOVE => {
@@ -238,6 +241,9 @@ impl TextEditor {
             }
             WM_LBUTTONUP => {
                 if self.drag.take().is_some() {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
                     return FilterAction::Consumed;
                 }
                 if self
