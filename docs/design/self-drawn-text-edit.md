@@ -225,6 +225,8 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 - 文字 / 选区 / 光标的绘制区在边框内再留一个**圆角半径**的内边距，四边都不会贴住边框；
 - 选区背景用 `selection_background`，选区内的文字用独立的 `selection_color`，
   选区外的文字仍用 `text_color`；
+- 多行编辑框的行间额外间距用 `line_spacing`（单位物理像素，缺省 6），
+  渲染时按 `View` 的 DPI 换算成点；行步长 = 行高 + 间距，光标 / 选区高度仍是行高；
 - `opacity` 对整个编辑框生效（`0.0` - `1.0`，JSON 属性名也�� `opacity`）。
 
 鼠标指针进入编辑框时窗口壳切换成 I 型光标（`CursorKind::IBeam`），离开恢复。

@@ -94,6 +94,9 @@ pub struct TextEditStyle {
     /// 自动换行；多行编辑框设为 `false` 时内容超宽会出现底部水平滚动条。
     pub auto_line_wrap: bool,
 
+    /// 多行编辑框的行间额外间距，单位**物理像素**（缺省 6）；按窗口 DPI 换算成点。
+    pub line_spacing: u16,
+
     /// 失去焦点时是否保留选中的文本；`false`（默认）= 取消选中，只留光标。
     pub keep_selection_on_blur: bool,
 
@@ -119,6 +122,7 @@ impl Default for TextEditStyle {
             numeric_mode: false,
             integer_range: None,
             auto_line_wrap: true,
+            line_spacing: 6,
             keep_selection_on_blur: false,
             opacity: 255,
         }
@@ -157,6 +161,7 @@ pub(crate) fn add_self_drawn<F>(
     multiline: bool,
     focused: bool,
     caret_visible: bool,
+    scale: f32,
     measure: &mut F,
 ) where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
@@ -189,12 +194,15 @@ pub(crate) fn add_self_drawn<F>(
     let editor = editor.borrow();
     let display = editor.display_text();
     let line_height = style.size * 1.35;
+    // 行间距单位是物理像素，换成点再交给布局。
+    let line_gap = style.line_spacing as f32 / scale.max(f32::EPSILON);
     let layout = cloud_ui_text::layout(
         &editor,
         LayoutStyle {
             width: content.width,
             wrap: multiline && style.auto_line_wrap,
             line_height,
+            line_gap,
         },
         |text| measure(text, style.font, style.size).0,
     );
@@ -642,6 +650,52 @@ mod tests {
         assert_eq!(color_of("a"), Some(Color::rgb(10, 20, 30)));
         assert_eq!(color_of("b"), Some(Color::rgb(200, 210, 220)));
         assert_eq!(color_of("c"), Some(Color::rgb(10, 20, 30)));
+    }
+
+    #[test]
+    fn line_spacing_is_a_physical_pixel_gap() {
+        let mut view = crate::view::View::new(200.0, 120.0);
+        // 150% DPI：6 物理像素 = 4 点。
+        view.set_dpi(144);
+        let editor = Rc::new(RefCell::new(Editor::new("a\nb")));
+        let geometry = Rc::new(TextGeometry::default());
+        let style = TextEditStyle {
+            line_spacing: 6,
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            geometry,
+            style,
+            false,
+            false,
+            true,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("自绘编辑框面板");
+        let ys: Vec<f32> = panel
+            .children
+            .iter()
+            .filter_map(|element| match element {
+                cloud_ui_render::Element::Text { y, text, .. } if !text.is_empty() => Some(*y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ys.len(), 2, "两行文本");
+        let line_height = 14.0 * 1.35;
+        assert!(
+            (ys[1] - ys[0] - (line_height + 4.0)).abs() < 0.01,
+            "行步长 = 行高 + 6 物理像素（150% DPI 下 4 点）"
+        );
     }
 
     #[test]

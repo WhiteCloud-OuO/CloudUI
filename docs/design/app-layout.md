@@ -124,6 +124,7 @@ run_native(options, App { layout, ... })?;
 | `selection_background` | 主题高亮色 | 选中文本的背景色，`#AARRGGBB` 或 `#RRGGBB` |
 | `selection_color` | 白色 | 选中文本的字色，`#AARRGGBB` 或 `#RRGGBB` |
 | `opacity` | `1.0` | 整个编辑框（边框 / 背景 / 文字 / 光标）的不透明度，`0.0` - `1.0` |
+| `line_spacing` | `6` | 多行编辑框的行间额外间距，**物理像素**；按窗口 DPI 换算成点 |
 | `radio_button` | `name` | 单选按钮；`group` / `index` 分组，`value` 是 bool 或 bool 绑定 |
 | `check_box` | `name` | 复选框；`value` 是 bool 或 bool 绑定 |
 | `switch` | `name` | 开关；`value` 是 bool 或 bool 绑定 |

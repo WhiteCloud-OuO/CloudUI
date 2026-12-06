@@ -517,6 +517,7 @@ enum Node {
         selection_background: Option<Color>,
         selection_color: Option<Color>,
         opacity: u8,
+        line_spacing: u16,
     },
     TextBox {
         name: String,
@@ -527,6 +528,7 @@ enum Node {
         selection_background: Option<Color>,
         selection_color: Option<Color>,
         opacity: u8,
+        line_spacing: u16,
     },
     RadioButton {
         name: String,
@@ -2752,6 +2754,7 @@ fn build_node(
             selection_background,
             selection_color,
             opacity,
+            line_spacing,
         } => {
             let mut style = TextEditStyle {
                 numeric_mode: *numeric_mode,
@@ -2761,6 +2764,7 @@ fn build_node(
             style.selection_background = *selection_background;
             style.selection_color = *selection_color;
             style.opacity = *opacity;
+            style.line_spacing = *line_spacing;
             #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
@@ -2790,6 +2794,7 @@ fn build_node(
             selection_background,
             selection_color,
             opacity,
+            line_spacing,
         } => {
             let mut style = theme.text_box(*height);
             if let Some(auto_wrap) = auto_wrap {
@@ -2799,6 +2804,7 @@ fn build_node(
             style.selection_background = *selection_background;
             style.selection_color = *selection_color;
             style.opacity = *opacity;
+            style.line_spacing = *line_spacing;
             #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
@@ -3721,6 +3727,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "selection_background",
             "selection_color",
             "opacity",
+            "line_spacing",
         ]),
         "text_box" => Some(&[
             "type",
@@ -3732,6 +3739,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "selection_background",
             "selection_color",
             "opacity",
+            "line_spacing",
         ]),
         "list_box" => Some(&["type", "name", "height", "items", "selected"]),
         "scrollable_page" => Some(&[
@@ -3849,6 +3857,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 selection_background: color_attr(object, "selection_background")?,
                 selection_color: color_attr(object, "selection_color")?,
                 opacity: opacity_attr(object)?,
+                line_spacing: line_spacing_attr(object)?,
             })
         }
         "text_box" => {
@@ -3876,6 +3885,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 selection_background: color_attr(object, "selection_background")?,
                 selection_color: color_attr(object, "selection_color")?,
                 opacity: opacity_attr(object)?,
+                line_spacing: line_spacing_attr(object)?,
             })
         }
         "text_block" => {
@@ -4624,6 +4634,17 @@ fn opacity_attr(object: &serde_json::Map<String, Value>) -> Result<u8, LayoutErr
     };
     let opacity = number(value, "opacity")?;
     Ok((opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// 多行编辑框行间距（物理像素）；缺省 6。
+fn line_spacing_attr(object: &serde_json::Map<String, Value>) -> Result<u16, LayoutError> {
+    let Some(value) = object.get("line_spacing") else {
+        return Ok(6);
+    };
+    let value = value
+        .as_u64()
+        .ok_or_else(|| LayoutError::new("line_spacing 必须是非负整数（物理像素）"))?;
+    Ok(value.min(u16::MAX as u64) as u16)
 }
 
 /// 解析 `#AARRGGBB` / `#RRGGBB`（`#` 可省）。
@@ -6130,7 +6151,8 @@ mod tests {
                       "keep_selection_on_blur": true,
                       "selection_background": "#11223344",
                       "selection_color": "#FFEEDDCC",
-                      "opacity": 0.5 },
+                      "opacity": 0.5,
+                      "line_spacing": 10 },
                     { "type": "text_button", "name": "other", "text": "x" }
                 ] }
             }"##,
@@ -6169,6 +6191,7 @@ mod tests {
             Some(Color::rgb(0xEE, 0xDD, 0xCC))
         );
         assert_eq!(state.style.opacity, 128);
+        assert_eq!(state.style.line_spacing, 10);
     }
 
     #[cfg(feature = "self-drawn-text")]

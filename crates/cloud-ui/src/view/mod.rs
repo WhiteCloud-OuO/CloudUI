@@ -2089,6 +2089,7 @@ impl View {
                     *multiline,
                     *focused,
                     *caret_visible,
+                    self.scale,
                     measure,
                 );
                 push_region(
@@ -3019,6 +3020,7 @@ fn add_drop_down_button<F>(
         numeric_mode: false,
         integer_range: None,
         auto_line_wrap: false,
+        line_spacing: 6,
         keep_selection_on_blur: false,
         opacity: 255,
     };

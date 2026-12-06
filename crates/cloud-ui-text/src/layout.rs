@@ -16,6 +16,8 @@ pub struct LayoutStyle {
     pub wrap: bool,
     /// 行高（点）。
     pub line_height: f32,
+    /// 行与行之间的额外间距（点）；单行忽略。
+    pub line_gap: f32,
 }
 
 /// 一行文字在显示文本里的范围。
@@ -74,6 +76,8 @@ pub fn layout(
     let display = editor.display_text();
     let text = display.as_ref();
     let line_height = style.line_height.max(1.0);
+    let line_gap = style.line_gap.max(0.0);
+    let line_step = line_height + line_gap;
     let width = style.width.max(1.0);
     let mut lines = Vec::new();
     let mut line_start = 0;
@@ -100,7 +104,7 @@ pub fn layout(
     for (index, grapheme) in text.grapheme_indices(true) {
         if grapheme == "\n" {
             push_line(&mut lines, text, line_start, index, line_y, &mut measure);
-            line_y += line_height;
+            line_y += line_step;
             line_start = index + grapheme.len();
             line_width = 0.0;
             last_break = None;
@@ -112,7 +116,7 @@ pub fn layout(
                 .filter(|(at, _)| *at > line_start)
                 .unwrap_or((index, line_width));
             push_line(&mut lines, text, line_start, break_at, line_y, &mut measure);
-            line_y += line_height;
+            line_y += line_step;
             line_start = break_at;
             line_width = measure(&text[line_start..index]);
             last_break = None;
@@ -179,7 +183,9 @@ pub fn layout(
     }
 
     let content_width = lines.iter().map(|line| line.width).fold(0.0, f32::max);
-    let content_height = (lines.len() as f32 * line_height).max(line_height);
+    // 行间距只加在行之间，最后一行后面不再多留。
+    let gaps = lines.len().saturating_sub(1) as f32;
+    let content_height = (lines.len() as f32 * line_height + gaps * line_gap).max(line_height);
     TextLayout {
         lines,
         stops,
@@ -217,7 +223,14 @@ impl TextLayout {
     /// 把内容坐标 `(x, y)` 换成编辑器光标；超出编辑框时夹到首 / 尾。
     pub fn hit_test(&self, editor: &Editor, x: f32, y: f32) -> Cursor {
         let line_height = self.caret.height.max(1.0);
-        let index = ((y / line_height).floor().max(0.0) as usize).min(self.lines.len() - 1);
+        // 有行间距时，两行 y 之差就是实际行步长。
+        let step = self
+            .lines
+            .get(1)
+            .map(|line| line.y - self.lines[0].y)
+            .filter(|step| *step > 0.0)
+            .unwrap_or(line_height);
+        let index = ((y / step).floor().max(0.0) as usize).min(self.lines.len() - 1);
         let row = &self.stops[index];
         let local = x.max(0.0);
         let mut previous_x = 0.0;
@@ -277,7 +290,29 @@ mod tests {
             width,
             wrap,
             line_height: 20.0,
+            line_gap: 0.0,
         }
+    }
+
+    /// 行间距只加在行之间：行步长 = 行高 + 间距，光标高度仍是行高。
+    #[test]
+    fn line_gap_adds_space_between_lines_and_hit_test_follows_it() {
+        let editor = Editor::new("abcdef");
+        let layout = layout(
+            &editor,
+            LayoutStyle {
+                width: 35.0,
+                wrap: true,
+                line_height: 20.0,
+                line_gap: 6.0,
+            },
+            measure,
+        );
+        assert_eq!(layout.lines[1].y, 26.0);
+        assert_eq!(layout.caret.height, 20.0);
+        assert_eq!(layout.content_height, 46.0);
+        // 第二行（y 26..46）里 x=10 落在第 4 个字符前。
+        assert_eq!(layout.hit_test(&editor, 10.0, 40.0).caret, 4);
     }
 
     #[test]
