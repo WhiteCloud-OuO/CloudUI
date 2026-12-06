@@ -32,9 +32,9 @@ pub(crate) struct HintStyle {
 
 impl Default for HintStyle {
     fn default() -> Self {
-        // 0xFF888888。
+        // 0xFF333333。
         Self {
-            shape_color: Color::rgb(0x88, 0x88, 0x88),
+            shape_color: Color::rgb(0x33, 0x33, 0x33),
         }
     }
 }
