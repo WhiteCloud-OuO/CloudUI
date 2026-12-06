@@ -5961,6 +5961,80 @@ mod tests {
     }
 
     #[test]
+    fn title_bar_hover_colors_are_per_button() {
+        let style = TitleBarStyle {
+            minimize_hover_background: Color::rgb(1, 2, 3),
+            minimize_hover_icon: Color::rgb(4, 5, 6),
+            maximize_hover_background: Color::rgb(7, 8, 9),
+            maximize_hover_icon: Color::rgb(10, 11, 12),
+            close_hover_background: Color::rgb(13, 14, 15),
+            close_hover_icon: Color::rgb(16, 17, 18),
+            ..TitleBarStyle::default()
+        };
+        let build = |pointer: Option<(f32, f32)>| {
+            let mut view = View::new(410.0, 100.0);
+            view.title_bar("t", style, false, TitleBarButtons::default());
+            if let Some((x, y)) = pointer {
+                view.pointer(x, y);
+            }
+            view.build(measure)
+        };
+        let regions = build(None).regions;
+        let center = |name: &str| {
+            let region = regions.iter().find(|region| region.name == name).unwrap();
+            match region.shape {
+                HitShape::RoundRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } => (x + width * 0.5, y + height * 0.5),
+                _ => panic!("标题栏按钮应是圆角矩形"),
+            }
+        };
+
+        let document = build(Some(center(MINIMIZE_ACTION)));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Rect { color, .. } if *color == style.minimize_hover_background
+        )));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::WindowIcon {
+                color,
+                glyph: WindowGlyph::Minimize,
+                ..
+            } if *color == style.minimize_hover_icon
+        )));
+
+        let document = build(Some(center(MAXIMIZE_ACTION)));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Rect { color, .. } if *color == style.maximize_hover_background
+        )));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::WindowIcon {
+                color,
+                glyph: WindowGlyph::Maximize,
+                ..
+            } if *color == style.maximize_hover_icon
+        )));
+
+        let document = build(Some(center(CLOSE_ACTION)));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Rect { color, .. } if *color == style.close_hover_background
+        )));
+        // 关闭按钮用 SVG，悬停色写进根节点的 `color`。
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Svg { source, .. } if source.contains("#101112")
+        )));
+    }
+
+    #[test]
     fn hit_surface_regions_come_after_page_controls() {
         let mut view = View::new(200.0, 200.0);
         view.button("under", "下", ButtonStyle::default());

@@ -98,7 +98,15 @@ pub struct TitleBarStyle {
 
     pub icon: IconButtonStyle,
 
-    /// 关闭按钮悬停时的底色 / 图标色（其余按钮用 `icon` 里的悬停色）。
+    /// 最小化按钮悬停时的底色 / 图标色。
+    pub minimize_hover_background: Color,
+    pub minimize_hover_icon: Color,
+
+    /// 最大化 / 还原按钮悬停时的底色 / 图标色。
+    pub maximize_hover_background: Color,
+    pub maximize_hover_icon: Color,
+
+    /// 关闭按钮悬停时的底色 / 图标色。
     pub close_hover_background: Color,
     pub close_hover_icon: Color,
 
@@ -134,6 +142,10 @@ impl Default for TitleBarStyle {
             },
             gap: 4.0,
             icon,
+            minimize_hover_background: icon.hover_background,
+            minimize_hover_icon: icon.hover_icon,
+            maximize_hover_background: icon.hover_background,
+            maximize_hover_icon: icon.hover_icon,
             close_hover_background: Color::rgb(196, 43, 28),
             close_hover_icon: Color::rgb(255, 255, 255),
             pixel_icons: true,
@@ -161,15 +173,29 @@ impl View {
             slot: FontSlot::Candidate,
             color: style.title_color,
         };
+        let minimize = IconButtonStyle {
+            hover_background: style.minimize_hover_background,
+            hover_icon: style.minimize_hover_icon,
+            ..style.icon
+        };
+        let maximize = IconButtonStyle {
+            hover_background: style.maximize_hover_background,
+            hover_icon: style.maximize_hover_icon,
+            ..style.icon
+        };
         let close = IconButtonStyle {
             anti_alias: true,
             hover_background: style.close_hover_background,
             hover_icon: style.close_hover_icon,
             ..style.icon
         };
-        let crisp = IconButtonStyle {
+        let crisp_minimize = IconButtonStyle {
             anti_alias: false,
-            ..style.icon
+            ..minimize
+        };
+        let crisp_maximize = IconButtonStyle {
+            anti_alias: false,
+            ..maximize
         };
         let id = self.container(
             NodeKind::Stem,
@@ -187,9 +213,13 @@ impl View {
                 ui.flex_spacer();
                 if buttons.show_minimize {
                     if style.pixel_icons {
-                        ui.window_icon_button(MINIMIZE_ACTION, WindowGlyph::Minimize, crisp);
+                        ui.window_icon_button(
+                            MINIMIZE_ACTION,
+                            WindowGlyph::Minimize,
+                            crisp_minimize,
+                        );
                     } else {
-                        ui.icon_button(MINIMIZE_ACTION, icons.minimize, crisp);
+                        ui.icon_button(MINIMIZE_ACTION, icons.minimize, crisp_minimize);
                     }
                 }
                 if buttons.show_maximize {
@@ -201,7 +231,7 @@ impl View {
                             } else {
                                 WindowGlyph::Maximize
                             },
-                            crisp,
+                            crisp_maximize,
                         );
                     } else {
                         ui.icon_button(
@@ -211,7 +241,7 @@ impl View {
                             } else {
                                 icons.maximize
                             },
-                            crisp,
+                            crisp_maximize,
                         );
                     }
                 }

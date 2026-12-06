@@ -359,6 +359,10 @@ impl Theme {
             },
             close_hover_background: Color::rgb(196, 43, 28),
             close_hover_icon: Color::rgb(255, 255, 255),
+            minimize_hover_background: self.surface_alt,
+            minimize_hover_icon: self.text,
+            maximize_hover_background: self.surface_alt,
+            maximize_hover_icon: self.text,
             ..TitleBarStyle::default()
         }
     }

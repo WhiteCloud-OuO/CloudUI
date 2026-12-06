@@ -17,11 +17,16 @@ const PAGES: [(&str, &str); 8] = [
 pub(crate) struct SettingsDemo {
     layout: AppLayout,
     page: usize,
+    pointer: Option<(f32, f32)>,
 }
 
 impl SettingsDemo {
     pub(crate) fn new(layout: AppLayout) -> Self {
-        Self { layout, page: 0 }
+        Self {
+            layout,
+            page: 0,
+            pointer: None,
+        }
     }
 
     fn data(&self) -> serde_json::Value {
@@ -45,13 +50,16 @@ impl SettingsDemo {
 
 impl Application for SettingsDemo {
     fn update(&mut self, ctx: &mut Context) {
-        if ctx
-            .events()
-            .iter()
-            .any(|event| matches!(event, AppEvent::Key { vk, pressed: true } if *vk == 0x1B))
-        {
-            ctx.close();
-            return;
+        for event in ctx.events() {
+            match event {
+                AppEvent::Key { vk, pressed: true } if *vk == 0x1B => {
+                    ctx.close();
+                    return;
+                }
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseLeft => self.pointer = None,
+                _ => {}
+            }
         }
         for event in self.layout.update(ctx) {
             if let LayoutEvent::ButtonSlideRailSelectedIndexChanged {
@@ -71,6 +79,9 @@ impl Application for SettingsDemo {
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
         self.layout
             .build(&mut view, &theme, &data, ctx.is_maximized());
         view.build_with_shaper(ctx)

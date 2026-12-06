@@ -124,6 +124,9 @@ pub trait Application {
 - 最小化 / 最大化 / 还原缺省使用**设备像素字形**：线宽统一为 `round(1.2 × DPI/96)` 个像素，
   不经过 SVG 等比缩放，避免「最小化 2px、最大化 1px」；
 - 关闭按钮始终使用 SVG；`currentColor` 跟随主题，其它填充色保持源色；
+- 三个按钮各自有独立的悬停背景 / 前景色（`TitleBarStyle` 的
+  `minimize_hover_*` / `maximize_hover_*` / `close_hover_*`）；`AppLayout` 的
+  `window.*_hover_*_color` 会覆盖主题值，不写就跟随主题；
 - 设置 `WindowOptions::caption_height` 后，标题栏高度内**没有命中区域**的地方 `WM_NCHITTEST`
   回 `HTCAPTION`（可拖动、双击最大化 / 还原）；落在 `Document.regions` 上的地方回 `HTCLIENT`，
   按钮才能收到点击；标题栏以下照旧 `HTCLIENT`；

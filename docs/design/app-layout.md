@@ -80,8 +80,18 @@ run_native(options, App { layout, ... })?;
 | `show_maximize` | **必填** | 是否显示最大化 / 还原按钮 |
 | `show_minimize` | **必填** | 是否显示最小化按钮 |
 | `allow_resize` | **必填** | 是否允许鼠标拖拽窗口边缘改变尺寸 |
+| `close_hover_back_color` | 主题（红） | 关闭按钮悬停背景色 |
+| `close_hover_fore_color` | 主题（白） | 关闭按钮悬停时 `╳` 图标颜色 |
+| `minimize_hover_back_color` | 主题（淡灰） | 最小化按钮悬停背景色 |
+| `minimize_hover_fore_color` | 主题（黑） | 最小化按钮悬停时 `—` 图标颜色 |
+| `maximize_hover_back_color` | 主题（淡灰） | 最大化 / 还原按钮悬停背景色 |
+| `maximize_hover_fore_color` | 主题（黑） | 最大化 / 还原按钮悬停时 `□` 图标颜色 |
 
 四个 `show_*` / `allow_resize` 字段缺失或不是布尔值会直接报 `LayoutError`，不会静默兜底。
+
+六个 `*_hover_*_color` 都是可选颜色，值支持 `#RRGGBB` / `#AARRGGBB`；缺省用当前主题
+（`Theme::title_bar()`）。QuickColorBox 示例用的是浅色主题，缺省效果即关闭按钮红底白字、
+最小化 / 最大化按钮淡灰底黑字。`*_fore_color` 用于绘制内置字形或 SVG 里的 `╳` / `—` / `□`。
 
 `window()` 会把它们转成 `WindowOptions`；其余窗口选项（托盘、蒙版、渲染设置）仍由 Rust 侧设置。
 

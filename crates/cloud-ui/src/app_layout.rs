@@ -576,6 +576,13 @@ struct WindowSpec {
     show_maximize: bool,
     show_minimize: bool,
     allow_resize: bool,
+    /// 标题栏按钮悬停色；`None` = 使用主题值。
+    close_hover_back_color: Option<Color>,
+    close_hover_fore_color: Option<Color>,
+    minimize_hover_back_color: Option<Color>,
+    minimize_hover_fore_color: Option<Color>,
+    maximize_hover_back_color: Option<Color>,
+    maximize_hover_fore_color: Option<Color>,
 }
 
 /// JSON 里的尺寸值：固定点 / 百分比 / 自动 / `{{path}}` 数据绑定。
@@ -3341,9 +3348,28 @@ impl AppLayout {
         let host_width = host.0;
         view.background_rounded(theme.background, radius);
         if self.window.title_bar {
+            let mut title_style = theme.title_bar();
+            if let Some(color) = self.window.minimize_hover_back_color {
+                title_style.minimize_hover_background = color;
+            }
+            if let Some(color) = self.window.minimize_hover_fore_color {
+                title_style.minimize_hover_icon = color;
+            }
+            if let Some(color) = self.window.maximize_hover_back_color {
+                title_style.maximize_hover_background = color;
+            }
+            if let Some(color) = self.window.maximize_hover_fore_color {
+                title_style.maximize_hover_icon = color;
+            }
+            if let Some(color) = self.window.close_hover_back_color {
+                title_style.close_hover_background = color;
+            }
+            if let Some(color) = self.window.close_hover_fore_color {
+                title_style.close_hover_icon = color;
+            }
             view.title_bar(
                 &self.window.title,
-                theme.title_bar(),
+                title_style,
                 maximized,
                 TitleBarButtons {
                     show_minimize: self.window.show_minimize,
@@ -4586,6 +4612,12 @@ fn default_window() -> WindowSpec {
         show_maximize: true,
         show_minimize: true,
         allow_resize: true,
+        close_hover_back_color: None,
+        close_hover_fore_color: None,
+        minimize_hover_back_color: None,
+        minimize_hover_fore_color: None,
+        maximize_hover_back_color: None,
+        maximize_hover_fore_color: None,
     }
 }
 
@@ -4606,6 +4638,12 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
             "show_maximize",
             "show_minimize",
             "allow_resize",
+            "close_hover_back_color",
+            "close_hover_fore_color",
+            "minimize_hover_back_color",
+            "minimize_hover_fore_color",
+            "maximize_hover_back_color",
+            "maximize_hover_fore_color",
         ],
     )?;
     let title = object
@@ -4651,6 +4689,12 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
         show_maximize: required_bool(object, "show_maximize", "window.show_maximize")?,
         show_minimize: required_bool(object, "show_minimize", "window.show_minimize")?,
         allow_resize: required_bool(object, "allow_resize", "window.allow_resize")?,
+        close_hover_back_color: color_attr(object, "close_hover_back_color")?,
+        close_hover_fore_color: color_attr(object, "close_hover_fore_color")?,
+        minimize_hover_back_color: color_attr(object, "minimize_hover_back_color")?,
+        minimize_hover_fore_color: color_attr(object, "minimize_hover_fore_color")?,
+        maximize_hover_back_color: color_attr(object, "maximize_hover_back_color")?,
+        maximize_hover_fore_color: color_attr(object, "maximize_hover_fore_color")?,
     })
 }
 
@@ -6326,6 +6370,92 @@ mod tests {
         assert!(options.show_maximize);
         assert!(options.show_minimize);
         assert!(options.allow_resize);
+    }
+
+    #[test]
+    fn window_button_hover_colors_parse_and_reach_title_bar() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "window": {
+                    "title": "T",
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true,
+                    "close_hover_back_color": "#112233",
+                    "close_hover_fore_color": "#445566",
+                    "minimize_hover_back_color": "#778899",
+                    "minimize_hover_fore_color": "#aabbcc",
+                    "maximize_hover_back_color": "#ddeeff",
+                    "maximize_hover_fore_color": "#010203"
+                },
+                "page": { "children": [] }
+            }"##,
+        )
+        .expect("窗口悬停色布局");
+        assert_eq!(
+            layout.window.close_hover_back_color,
+            Some(Color::rgb(0x11, 0x22, 0x33))
+        );
+        assert_eq!(
+            layout.window.close_hover_fore_color,
+            Some(Color::rgb(0x44, 0x55, 0x66))
+        );
+        assert_eq!(
+            layout.window.minimize_hover_back_color,
+            Some(Color::rgb(0x77, 0x88, 0x99))
+        );
+        assert_eq!(
+            layout.window.minimize_hover_fore_color,
+            Some(Color::rgb(0xaa, 0xbb, 0xcc))
+        );
+        assert_eq!(
+            layout.window.maximize_hover_back_color,
+            Some(Color::rgb(0xdd, 0xee, 0xff))
+        );
+        assert_eq!(
+            layout.window.maximize_hover_fore_color,
+            Some(Color::rgb(0x01, 0x02, 0x03))
+        );
+
+        // 指针停在关闭按钮上时，AppLayout 把 JSON 颜色写进标题栏。
+        let mut view = View::new(400.0, 200.0);
+        view.pointer(375.0, 18.0);
+        layout.build(&mut view, &Theme::dark(), &serde_json::json!({}), false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Rect { color, .. }
+                if *color == Color::rgb(0x11, 0x22, 0x33)
+        )));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Svg { source, .. } if source.contains("#445566")
+        )));
+    }
+
+    #[test]
+    fn window_button_hover_colors_default_to_theme() {
+        let layout = AppLayout::parse(
+            r#"{
+                "window": {
+                    "title": "T",
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect("窗口缺省悬停色");
+        assert!(layout.window.close_hover_back_color.is_none());
+        assert!(layout.window.close_hover_fore_color.is_none());
+        assert!(layout.window.minimize_hover_back_color.is_none());
+        assert!(layout.window.minimize_hover_fore_color.is_none());
+        assert!(layout.window.maximize_hover_back_color.is_none());
+        assert!(layout.window.maximize_hover_fore_color.is_none());
     }
 
     #[test]
