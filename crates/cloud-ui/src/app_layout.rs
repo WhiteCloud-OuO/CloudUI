@@ -231,6 +231,12 @@ struct LayoutState {
     calendars: HashMap<String, CalendarBox>,
     /// 按钮滑轨的选中项：控件名 → 状态。
     rails: HashMap<String, ButtonSlideRailState>,
+    /// `hint_box` 的辅助窗口状态：控件名 → 状态。
+    hints: HashMap<String, crate::hint_box::HintBox>,
+    /// 最近一帧的 `view::Theme`，`hint_box` 辅助窗口配色用。
+    theme: Option<Theme>,
+    /// 指针位置（内容点）；`hint_box` 判断悬停用。
+    pointer: Option<(f32, f32)>,
     /// 列表行的 `RegionClicked` 名字 → (列表名, 行下标)。
     actions: HashMap<String, (String, usize)>,
     /// ActivePanel 子页面实例与几何状态。
@@ -923,6 +929,13 @@ enum Node {
         visible: BoolSpec,
         children: Vec<ParsedNode>,
     },
+    /// 圆形提示图标 + 悬停提示小窗。
+    HintBox {
+        name: String,
+        text: String,
+        /// 边框、点和竖线的颜色；缺省 `#FF333333`。
+        shape_color: Option<Color>,
+    },
     ComboBox {
         name: String,
         items: Vec<String>,
@@ -1297,6 +1310,7 @@ fn prefix_node(node: &mut ParsedNode, prefix: &str) {
         | Node::Switch { name: value, .. }
         | Node::NumericSlideRail { name: value, .. }
         | Node::ButtonSlideRail { name: value, .. }
+        | Node::HintBox { name: value, .. }
         | Node::DropDownButton { name: value, .. }
         | Node::Custom { name: value }
         | Node::ListBox { name: value, .. }
@@ -1596,6 +1610,7 @@ impl AppLayout {
         for event in ctx.events() {
             self.handle(ctx, event);
         }
+        self.sync_hint_boxes(ctx);
         // 事件里刚启动的动画要立刻安排下一帧，否则要等下一次输入 / 重绘才会动。
         if self.has_panel_animation() {
             ctx.request_redraw();
@@ -1611,6 +1626,36 @@ impl AppLayout {
             }
         }
         self.take_events()
+    }
+
+    /// 推进 `hint_box` 的悬停 / 淡入淡出；有动画时持续重绘。
+    fn sync_hint_boxes(&mut self, ctx: &Context) {
+        let Some(theme) = self.state.theme else {
+            return;
+        };
+        let pointer = self.state.pointer;
+        let hovered = pointer.and_then(|point| {
+            self.state
+                .hints
+                .iter()
+                .find(|(_, hint)| hint.hovered_at(ctx, point))
+                .map(|(name, _)| name.clone())
+        });
+        if let Some(name) = &hovered {
+            for (other, hint) in &mut self.state.hints {
+                if other != name {
+                    hint.close();
+                }
+            }
+        }
+        let mut animating = false;
+        for (name, hint) in &mut self.state.hints {
+            hint.update(ctx, hovered.as_deref() == Some(name), theme);
+            animating |= hint.animating();
+        }
+        if animating {
+            ctx.request_redraw();
+        }
     }
 
     /// 递归找当前获得焦点的自绘编辑框光标区域（窗口坐标）。
@@ -1800,6 +1845,11 @@ impl AppLayout {
     fn handle_at(&mut self, ctx: &Context, event: &AppEvent, offset: (f32, f32), set_cursor: bool) {
         let translated = translate_event(event, -offset.0, -offset.1);
         let event = translated.as_ref().unwrap_or(event);
+        match event {
+            AppEvent::MouseMoved { x, y } => self.state.pointer = Some((*x, *y)),
+            AppEvent::MouseLeft => self.state.pointer = None,
+            _ => {}
+        }
         if let AppEvent::ButtonSlideRailWheel { name, delta } = event {
             self.wheel_button_slide_rail(name, *delta);
         }
@@ -3334,6 +3384,7 @@ impl AppLayout {
     /// `list_box`、`scrollable_page`、ComboBox、CalendarBox 的跨帧状态保存在 `AppLayout` 里。
     /// 绑定校验失败时 debug 构建会断言，release 只记录 `tracing::error!`。
     pub fn build(&mut self, view: &mut View, theme: &Theme, data: &Value, maximized: bool) {
+        self.state.theme = Some(*theme);
         if let Err(errors) = self.validate_data(data) {
             for error in &errors {
                 tracing::error!(%error, "布局绑定校验失败");
@@ -3529,6 +3580,9 @@ impl Drop for AppLayout {
         }
         for calendar in self.state.calendars.values_mut() {
             calendar.set_enabled(false);
+        }
+        for hint in self.state.hints.values_mut() {
+            hint.close();
         }
     }
 }
@@ -3803,6 +3857,20 @@ fn build_node(
                 style.normal_item_color = *color;
             }
             view.button_slide_rail(name, style)
+        }
+        Node::HintBox {
+            name,
+            text,
+            shape_color,
+        } => {
+            let text = resolve(text, data);
+            let hint = state
+                .hints
+                .entry(name.clone())
+                .or_insert_with(|| crate::hint_box::HintBox::new(name.clone(), text.clone()));
+            hint.set_text(text);
+            let shape_color = shape_color.unwrap_or(Color::rgb(0x33, 0x33, 0x33));
+            crate::hint_box::build_icon(view, name, shape_color)
         }
         Node::DropDownButton {
             name,
@@ -4550,6 +4618,9 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
         }
         Node::CalendarBox { .. } => {}
         Node::ButtonSlideRail { .. } => {}
+        Node::HintBox { name, text, .. } => {
+            collect_text_bindings(text, format!("hint_box {name}"), bindings);
+        }
         Node::Table(table) => {
             for (index, cell) in table.header.iter().enumerate() {
                 collect_text_bindings(&cell.text, format!("table.header[{index}]"), bindings);
@@ -4585,6 +4656,7 @@ fn validate_unique_names(node: &ParsedNode) -> Result<(), LayoutError> {
             | Node::ComboBox { name, .. }
             | Node::CalendarBox { name, .. }
             | Node::ButtonSlideRail { name, .. }
+            | Node::HintBox { name, .. }
             | Node::ActivePanel(ActivePanelSpec { name, .. })
             | Node::Custom { name } => Some(name),
             _ => None,
@@ -4869,6 +4941,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "selected_item_color",
             "normal_item_color",
         ]),
+        "hint_box" => Some(&["type", "name", "text", "shape_color"]),
         "drop_down_button" | "dropdown_button" => {
             Some(&["type", "name", "text", "width", "editable", "expanded"])
         }
@@ -5002,6 +5075,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "switch" => parse_switch(object),
         "numeric_slide_rail" | "slide_rail" => parse_slide_rail(object),
         "button_slide_rail" => parse_button_slide_rail(object),
+        "hint_box" => parse_hint_box(object),
         "drop_down_button" | "dropdown_button" => parse_drop_down_button(object),
         "flex_spacer" => Ok(Node::FlexSpacer),
         "custom" => {
@@ -5010,7 +5084,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         }
         "spacer" => Ok(Node::Spacer),
         other => Err(LayoutError::new(format!(
-            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / numeric_slide_rail / drop_down_button / list_box / scrollable_page / combo_box / calendar_box / table / active_panel / flex_spacer / custom / spacer）"
+            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / numeric_slide_rail / button_slide_rail / hint_box / drop_down_button / list_box / scrollable_page / combo_box / calendar_box / table / active_panel / flex_spacer / custom / spacer）"
         ))),
     }?;
     Ok(ParsedNode { attrs, node })
@@ -5559,6 +5633,20 @@ fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, Lay
         maximum,
         value,
         enabled,
+    })
+}
+
+fn parse_hint_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let text = object
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| LayoutError::new("hint_box 缺 text"))?
+        .to_owned();
+    Ok(Node::HintBox {
+        name,
+        text,
+        shape_color: color_attr(object, "shape_color")?,
     })
 }
 
@@ -9075,6 +9163,34 @@ mod tests {
         )
         .expect_err("visible 写错");
         assert!(error.to_string().contains("visible"));
+    }
+
+    #[test]
+    fn hint_box_builds_icon_and_hit_region() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "scroll": false, "children": [
+                    { "type": "hint_box", "name": "hint", "text": "这是注解" }
+                ] }
+            }"#,
+        )
+        .expect("hint_box 布局");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        assert!(document.regions.iter().any(|region| region.name == "hint"));
+        assert!(layout.state.hints.contains_key("hint"));
+    }
+
+    #[test]
+    fn hint_box_requires_text() {
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "hint_box", "name": "hint" }
+                ] }
+            }"#,
+        )
+        .expect_err("hint_box 缺 text");
+        assert!(error.to_string().contains("hint_box"));
     }
 
     #[test]

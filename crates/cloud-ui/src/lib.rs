@@ -30,6 +30,8 @@ mod current;
 #[cfg(windows)]
 pub mod dialog;
 #[cfg(windows)]
+mod hint_box;
+#[cfg(windows)]
 pub mod independent_window_template;
 #[cfg(windows)]
 pub mod layered;

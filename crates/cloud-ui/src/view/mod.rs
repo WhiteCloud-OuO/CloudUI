@@ -1074,6 +1074,11 @@ impl View {
         self.scale = (dpi.max(48) as f32) / 96.0;
     }
 
+    /// 当前 DPI 缩放（96 DPI = 1.0）；按物理像素定尺寸的控件用。
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     /// 当前指针位置（点）；列表盒用它算行悬停。
     pub fn pointer(&mut self, x: f32, y: f32) {
         self.pointer = Some((x, y));
