@@ -245,7 +245,11 @@ impl TextEditor {
                 if !self.inside(point) {
                     return FilterAction::Pass;
                 }
-                self.press(point, message.message == WM_LBUTTONDBLCLK);
+                self.press(
+                    point,
+                    message.message == WM_LBUTTONDBLCLK,
+                    key_down(VK_SHIFT),
+                );
                 unsafe {
                     let _ = SetCapture(self.template.hwnd());
                 }
@@ -642,7 +646,7 @@ impl TextEditor {
         }
     }
 
-    fn press(&mut self, point: (f32, f32), double: bool) {
+    fn press(&mut self, point: (f32, f32), double: bool, shift: bool) {
         let Some(cursor) = self.hit_cursor(point) else {
             return;
         };
@@ -656,10 +660,13 @@ impl TextEditor {
         } else {
             1
         };
-        self.click_count = count;
+        self.click_count = if shift { 0 } else { count };
         {
             let mut editor = self.editor.borrow_mut();
-            if count >= 3 {
+            if shift {
+                let anchor = editor.cursor().anchor;
+                editor.set_cursor(Cursor::span(anchor, cursor.caret));
+            } else if count >= 3 {
                 editor.select_all();
             } else {
                 editor.set_cursor(cursor);
@@ -669,7 +676,9 @@ impl TextEditor {
                 }
             }
         }
-        self.drag = if count >= 2 {
+        self.drag = if shift {
+            Some(self.editor.borrow().cursor().anchor)
+        } else if count >= 2 {
             None
         } else {
             Some(self.editor.borrow().cursor().caret)

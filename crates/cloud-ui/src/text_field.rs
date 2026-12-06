@@ -588,11 +588,15 @@ impl TextEditField {
         } else {
             1
         };
-        self.click_count = count;
+        let shift_extend = ctx.shift_down() && self.focused;
+        self.click_count = if shift_extend { 0 } else { count };
         self.focused = true;
         {
             let mut editor = self.editor.borrow_mut();
-            if count >= 3 {
+            if shift_extend {
+                let anchor = editor.cursor().anchor;
+                editor.set_cursor(Cursor::span(anchor, cursor.caret));
+            } else if count >= 3 {
                 editor.select_all();
             } else {
                 editor.set_cursor(cursor);
@@ -602,7 +606,9 @@ impl TextEditField {
                 }
             }
         }
-        self.drag = if count >= 2 {
+        self.drag = if shift_extend {
+            Some(self.editor.borrow().cursor().anchor)
+        } else if count >= 2 {
             None
         } else {
             Some(self.editor.borrow().cursor().caret)

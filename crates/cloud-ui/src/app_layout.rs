@@ -1711,7 +1711,7 @@ impl AppLayout {
     }
 
     /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
-    fn press_text_edit(&mut self, point: (f32, f32), owner: Option<HWND>) {
+    fn press_text_edit(&mut self, point: (f32, f32), owner: Option<HWND>, shift: bool) {
         let found = self
             .state
             .text_edits
@@ -1733,6 +1733,7 @@ impl AppLayout {
             self.state.text_drag = None;
             return;
         };
+        let was_focused = self.state.focused_text.as_deref() == Some(name.as_str());
         self.focus_text(&name);
         let Some((editor, geometry)) = self.text_edit_target(&name) else {
             return;
@@ -1769,10 +1770,13 @@ impl AppLayout {
         } else {
             1
         };
-        self.state.text_click_count = count;
+        let shift_extend = shift && was_focused;
         {
             let mut editor = editor.borrow_mut();
-            if count >= 3 {
+            if shift_extend {
+                let anchor = editor.cursor().anchor;
+                editor.set_cursor(cloud_ui_text::Cursor::span(anchor, cursor.caret));
+            } else if count >= 3 {
                 editor.select_all();
             } else {
                 editor.set_cursor(cursor);
@@ -1782,7 +1786,10 @@ impl AppLayout {
                 }
             }
         }
-        self.state.text_drag = if count >= 2 {
+        self.state.text_click_count = if shift_extend { 0 } else { count };
+        self.state.text_drag = if shift_extend {
+            Some((name.clone(), editor.borrow().cursor().anchor))
+        } else if count >= 2 {
             None
         } else {
             Some((name.clone(), editor.borrow().cursor().caret))
@@ -1898,7 +1905,7 @@ impl AppLayout {
         {
             let window = (*x + offset.0, *y + offset.1);
             if *pressed {
-                self.press_text_edit(window, owner);
+                self.press_text_edit(window, owner, shift);
             } else {
                 let dragging = self.state.text_drag.take().is_some();
                 if dragging {
@@ -6597,8 +6604,31 @@ mod tests {
         let content = layout.state.text_edits["input"].geometry.content.get();
         let point = (content.x + 2.0, content.y + 2.0);
         for _ in 0..3 {
-            layout.press_text_edit(point, None);
+            layout.press_text_edit(point, None, false);
         }
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert_eq!(editor.cursor().selection(), 0..4);
+    }
+
+    #[test]
+    fn shift_click_extends_text_selection() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abcd" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let content = layout.state.text_edits["input"].geometry.content.get();
+        layout.press_text_edit((content.x + 1.0, content.y + 2.0), None, false);
+        layout.press_text_edit(
+            (content.x + content.width - 1.0, content.y + 2.0),
+            None,
+            true,
+        );
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.cursor().selection(), 0..4);
     }
@@ -6617,7 +6647,7 @@ mod tests {
         layout.host_size = (400.0, 200.0);
         panel_view(&mut layout, &serde_json::json!({}));
         let content = layout.state.text_edits["input"].geometry.content.get();
-        layout.press_text_edit((content.x + 2.0, content.y + 2.0), None);
+        layout.press_text_edit((content.x + 2.0, content.y + 2.0), None, false);
         assert!(layout.state.text_edits["input"].geometry.scroll.get() == 0.0);
         let outside = AppEvent::MouseMoved {
             x: content.x + 2.0,
