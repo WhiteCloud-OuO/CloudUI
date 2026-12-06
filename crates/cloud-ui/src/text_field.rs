@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use cloud_ui_text::{Cursor, Editor};
 
-use crate::app::{AppEvent, Context, MouseButton};
+use crate::app::{AppEvent, Context, CursorKind, MouseButton};
 use crate::clipboard;
 use crate::view::View;
 use crate::view::text_edit::{TextEditStyle, TextGeometry};
@@ -218,6 +218,9 @@ impl TextEditField {
                     self.drag = None;
                     return false;
                 }
+                if self.geometry.on_scrollbar((*x, *y)) {
+                    return false;
+                }
                 if !self.contains(*x, *y) {
                     if self.focused {
                         self.blur();
@@ -228,11 +231,20 @@ impl TextEditField {
                 true
             }
             AppEvent::MouseMoved { x, y } => {
+                if self.geometry.on_scrollbar((*x, *y)) {
+                    ctx.set_cursor(None);
+                    return false;
+                }
                 if let Some(anchor) = self.drag
                     && self.contains(*x, *y)
                 {
                     self.extend(anchor, (*x, *y));
                     return true;
+                }
+                if self.contains(*x, *y) {
+                    ctx.set_cursor(Some(CursorKind::IBeam));
+                } else {
+                    ctx.set_cursor(None);
                 }
                 false
             }
@@ -245,6 +257,7 @@ impl TextEditField {
             }
             AppEvent::MouseLeft => {
                 self.drag = None;
+                ctx.set_cursor(None);
                 false
             }
             AppEvent::Focused(true) => {

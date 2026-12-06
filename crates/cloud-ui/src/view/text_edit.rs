@@ -94,6 +94,17 @@ impl TextGeometry {
             point.1.clamp(rect.y, rect.y + rect.height) - rect.y + self.scroll.get(),
         ))
     }
+
+    /// 点是否落在滚动条上（拖动滑块时不要顺便移动光标）。
+    pub fn on_scrollbar(&self, point: (f32, f32)) -> bool {
+        let contains = |rect: Rect| {
+            point.0 >= rect.x
+                && point.0 < rect.x + rect.width
+                && point.1 >= rect.y
+                && point.1 < rect.y + rect.height
+        };
+        contains(self.scrollbar.get()) || contains(self.scrollbar_h.get())
+    }
 }
 
 /// 文本编辑框的绘制参数（点）。
@@ -395,23 +406,21 @@ fn add_self_drawn_impl<F>(
     } else {
         0.0
     };
-    let max_scroll_x = if multiline {
-        (layout.content_width - viewport_width).max(0.0)
-    } else {
-        0.0
-    };
+    let max_scroll_x = (layout.content_width - viewport_width).max(0.0);
     geometry.scroll_max.set(max_scroll);
     geometry.scroll_max_x.set(max_scroll_x);
     let follow = geometry.follow_caret.replace(false);
     let mut scroll = geometry.scroll.get().clamp(0.0, max_scroll);
     let mut scroll_x = geometry.scroll_x.get().clamp(0.0, max_scroll_x);
-    if multiline && follow {
-        let caret_top = layout.caret.y;
-        let caret_bottom = caret_top + layout.caret.height;
-        if caret_top < scroll {
-            scroll = caret_top;
-        } else if caret_bottom > scroll + viewport_height {
-            scroll = caret_bottom - viewport_height;
+    if follow {
+        if multiline {
+            let caret_top = layout.caret.y;
+            let caret_bottom = caret_top + layout.caret.height;
+            if caret_top < scroll {
+                scroll = caret_top;
+            } else if caret_bottom > scroll + viewport_height {
+                scroll = caret_bottom - viewport_height;
+            }
         }
         let caret_left = layout.caret.x;
         let caret_right = caret_left + 2.0;
@@ -426,11 +435,7 @@ fn add_self_drawn_impl<F>(
     } else {
         0.0
     };
-    scroll_x = if multiline {
-        scroll_x.clamp(0.0, max_scroll_x)
-    } else {
-        0.0
-    };
+    scroll_x = scroll_x.clamp(0.0, max_scroll_x);
     geometry.scroll.set(scroll);
     geometry.scroll_x.set(scroll_x);
     geometry.rect.set(rect);
@@ -987,6 +992,37 @@ mod tests {
             .find(|target| target.name == "input" && target.axis == ScrollAxis::Horizontal)
             .expect("关闭自动换行时应登记横向滚动");
         assert!((target.handle.get() - scroll_x).abs() < 0.01);
+    }
+
+    #[test]
+    fn single_line_scrolls_horizontally_to_caret() {
+        let mut view = crate::view::View::new(200.0, 60.0);
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut editor = Editor::new(text);
+        editor.set_cursor(cloud_ui_text::Cursor::at(text.len()));
+        let editor = Rc::new(RefCell::new(editor));
+        let geometry = Rc::new(TextGeometry::default());
+        geometry.follow_caret.set(true);
+        let style = TextEditStyle {
+            height: 34.0,
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            Rc::clone(&geometry),
+            style,
+            true,
+            true,
+            false,
+        );
+        let _ =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(geometry.scroll_max_x.get() > 0.0);
+        assert!(
+            geometry.scroll_x.get() > 0.0,
+            "单行文本光标在末尾时应横向滚动"
+        );
     }
 
     #[test]

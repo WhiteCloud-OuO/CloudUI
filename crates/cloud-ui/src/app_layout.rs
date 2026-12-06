@@ -1317,12 +1317,10 @@ impl AppLayout {
 
     /// 指针是否落在某个自绘编辑框里（含子页面）。
     fn has_text_edit_at(&self, point: (f32, f32)) -> bool {
-        if self
-            .state
-            .text_edits
-            .values()
-            .any(|state| contains(state.geometry.rect.get(), point.0, point.1))
-        {
+        if self.state.text_edits.values().any(|state| {
+            let geometry = &state.geometry;
+            contains(geometry.rect.get(), point.0, point.1) && !geometry.on_scrollbar(point)
+        }) {
             return true;
         }
         self.state.panels.values().any(|panel| {
@@ -1574,7 +1572,10 @@ impl AppLayout {
             .state
             .text_edits
             .iter()
-            .find(|(_, state)| contains(state.geometry.rect.get(), point.0, point.1))
+            .find(|(_, state)| {
+                contains(state.geometry.rect.get(), point.0, point.1)
+                    && !state.geometry.on_scrollbar(point)
+            })
             .map(|(name, _)| name.clone());
         let Some(name) = found else {
             if let Some(previous) = self.state.focused_text.take() {
