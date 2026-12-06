@@ -118,8 +118,11 @@ pub struct WindowOptions {
     /// 初始客户区尺寸（点）。
     pub size: (f32, f32),
 
-    /// 最小客户区尺寸（点）；`None` = 不限制。
-    pub min_size: Option<(f32, f32)>,
+    /// 最小客户区宽度（点）；`None` = 用创建时的 `size.0`。
+    pub minimum_width: Option<f32>,
+
+    /// 最小客户区高度（点）；`None` = 用创建时的 `size.1`。
+    pub minimum_height: Option<f32>,
 
     /// 是否显示标题栏关闭按钮；缺省 true。
     pub show_close: bool,
@@ -172,7 +175,8 @@ impl Default for WindowOptions {
         Self {
             title: "Cloud UI".to_owned(),
             size: (800.0, 600.0),
-            min_size: Some((320.0, 240.0)),
+            minimum_width: None,
+            minimum_height: None,
             show_close: true,
             show_maximize: true,
             show_minimize: true,
@@ -187,6 +191,25 @@ impl Default for WindowOptions {
             mask: None,
             render_settings: RenderSettings::default(),
         }
+    }
+}
+
+impl WindowOptions {
+    /// 实际生效的最小客户区尺寸（点）：哪一维没设就用创建时的 `size`。
+    pub fn minimum_size(&self) -> (f32, f32) {
+        (
+            self.minimum_width.unwrap_or(self.size.0),
+            self.minimum_height.unwrap_or(self.size.1),
+        )
+    }
+
+    /// 实际创建的客户区尺寸：不小于最小尺寸。
+    pub fn initial_size(&self) -> (f32, f32) {
+        let (minimum_width, minimum_height) = self.minimum_size();
+        (
+            self.size.0.max(minimum_width),
+            self.size.1.max(minimum_height),
+        )
     }
 }
 
@@ -709,8 +732,9 @@ fn create_window(
         .unwrap_or_else(|| unsafe { GetDpiForSystem() })
         .max(96);
     let scale = dpi as f32 / 96.0;
-    let content_width = (options.size.0 * scale).round().max(1.0) as i32;
-    let content_height = (options.size.1 * scale).round().max(1.0) as i32;
+    let (initial_width, initial_height) = options.initial_size();
+    let content_width = (initial_width * scale).round().max(1.0) as i32;
+    let content_height = (initial_height * scale).round().max(1.0) as i32;
     let shadow_margin = if shadow {
         (Shadow::panel().margin() * scale).round() as i32
     } else {
@@ -788,7 +812,7 @@ fn create_window(
         painter,
         events: Vec::new(),
         dpi,
-        min_size: options.min_size,
+        minimum_size: options.minimum_size(),
         regions: Vec::new(),
         pressed_region: None,
         shadow,
@@ -898,7 +922,8 @@ struct AppWindow {
     painter: SharedPainter,
     events: Vec<AppEvent>,
     dpi: u32,
-    min_size: Option<(f32, f32)>,
+    /// 最小客户区尺寸（点）；哪一维没显式设置就用创建时的 `size`。
+    minimum_size: (f32, f32),
     regions: Vec<Region>,
     pressed_region: Option<String>,
     shadow: bool,
@@ -1647,15 +1672,15 @@ impl AppWindow {
         self.sync_mask(hwnd);
     }
 
-    fn min_track_size(&self) -> Option<(i32, i32)> {
-        let (width, height) = self.min_size?;
+    fn min_track_size(&self) -> (i32, i32) {
+        let (width, height) = self.minimum_size;
         let scale = self.dpi as f32 / 96.0;
         // 无边框窗口的阴影白边也算进窗口矩形里，不然「最小客户区」会少一圈。
         let margin = self.shadow_margin * 2;
-        Some((
+        (
             (width * scale).round() as i32 + margin,
             (height * scale).round() as i32 + margin,
-        ))
+        )
     }
 }
 
@@ -1752,11 +1777,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_GETMINMAXINFO => {
             with_window(hwnd, |window| {
-                if let Some((width, height)) = window.min_track_size() {
-                    let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
-                    info.ptMinTrackSize.x = width;
-                    info.ptMinTrackSize.y = height;
-                }
+                let (width, height) = window.min_track_size();
+                let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                info.ptMinTrackSize.x = width;
+                info.ptMinTrackSize.y = height;
                 if window.caption_height.is_some() {
                     // WS_POPUP 默认最大化到整屏；按当前显示器工作区排，别盖任务栏。
                     let work = monitor::work_area_of_window(hwnd);
@@ -1799,9 +1823,8 @@ unsafe extern "system" fn wndproc(
                 let _ = TrackMouseEvent(&mut track);
             }
             if let Some(drag) = with_window_value(hwnd, |window| window.resize_drag).flatten() {
-                let min = with_window_value(hwnd, |window| window.min_track_size())
-                    .flatten()
-                    .unwrap_or((1, 1));
+                let min =
+                    with_window_value(hwnd, |window| window.min_track_size()).unwrap_or((1, 1));
                 resize_window(hwnd, &drag, min);
                 return LRESULT(0);
             }
@@ -2972,6 +2995,39 @@ mod tests {
         assert_eq!(resize_cursor_kind(HTBOTTOMLEFT), Some(CursorKind::SizeNesw));
         assert_eq!(resize_cursor_kind(HTCLIENT), None);
         assert_eq!(resize_cursor_kind(HTCAPTION), None);
+    }
+
+    #[test]
+    fn window_minimum_size_defaults_to_initial_size() {
+        let options = WindowOptions {
+            size: (480.0, 320.0),
+            ..WindowOptions::default()
+        };
+        assert_eq!(options.minimum_size(), (480.0, 320.0));
+        assert_eq!(options.initial_size(), (480.0, 320.0));
+    }
+
+    #[test]
+    fn window_minimum_size_can_be_set_per_axis() {
+        let options = WindowOptions {
+            size: (480.0, 320.0),
+            minimum_width: Some(360.0),
+            minimum_height: None,
+            ..WindowOptions::default()
+        };
+        assert_eq!(options.minimum_size(), (360.0, 320.0));
+        assert_eq!(options.initial_size(), (480.0, 320.0));
+    }
+
+    #[test]
+    fn window_initial_size_is_never_below_minimum() {
+        let options = WindowOptions {
+            size: (300.0, 200.0),
+            minimum_width: Some(540.0),
+            minimum_height: Some(580.0),
+            ..WindowOptions::default()
+        };
+        assert_eq!(options.initial_size(), (540.0, 580.0));
     }
 
     #[test]

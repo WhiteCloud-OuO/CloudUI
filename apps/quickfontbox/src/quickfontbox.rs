@@ -249,7 +249,8 @@ impl QuickFontBox {
             WindowOptions {
                 title: POPUP_LABEL.to_owned(),
                 size: (popup_width(ctx), popup_height(ctx)),
-                min_size: None,
+                minimum_width: None,
+                minimum_height: None,
                 allow_resize: false,
                 top_most: true,
                 movable: false,

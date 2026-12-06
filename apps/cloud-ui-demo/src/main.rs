@@ -35,7 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let layout = AppLayout::parse(include_str!("demo.json"))?;
     let mut options = layout.window();
-    options.min_size = Some((420.0, 360.0));
+    options.minimum_width = Some(420.0);
+    options.minimum_height = Some(360.0);
     options.tray = Some(TrayOptions::new("Cloud UI Demo").menu(vec![
         TrayMenuItem::new("show", "显示窗口"),
         TrayMenuItem::new("hide", "隐藏到托盘"),

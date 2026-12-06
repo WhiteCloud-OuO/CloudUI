@@ -30,7 +30,8 @@ impl Child {
 
     pub(crate) fn window_options(&self) -> WindowOptions {
         let mut options = self.layout.window();
-        options.min_size = Some((360.0, 220.0));
+        options.minimum_width = Some(360.0);
+        options.minimum_height = Some(220.0);
         options
     }
 

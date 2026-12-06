@@ -50,6 +50,8 @@ run_native(options, App { layout, ... })?;
   "window": {
     "title": "CloudUI Hello",
     "size": [520, 260],
+    "minimum_width": 420,
+    "minimum_height": 220,
     "title_bar": true,
     "caption_height": 36,
     "corner_radius": 12,
@@ -73,6 +75,8 @@ run_native(options, App { layout, ... })?;
 |---|---|---|
 | `title` | `"CloudUI"` | 窗口标题；也是自绘标题栏文字 |
 | `size` | `[800, 600]` | 初始客户区尺寸（点） |
+| `minimum_width` | 创建时的 `size[0]` | 最小客户区宽（点）；`null` 或缺省 = 用创建宽度 |
+| `minimum_height` | 创建时的 `size[1]` | 最小客户区高（点）；`null` 或缺省 = 用创建高度 |
 | `title_bar` | `true` | 是否画自绘标题栏 |
 | `caption_height` | 标题栏开启时 36 | 标题栏拖动区高度（点） |
 | `corner_radius` | 12 | 窗口圆角（点） |
@@ -94,6 +98,10 @@ run_native(options, App { layout, ... })?;
 最小化 / 最大化按钮淡灰底黑字。`*_fore_color` 用于绘制内置字形或 SVG 里的 `╳` / `—` / `□`。
 
 `window()` 会把它们转成 `WindowOptions`；其余窗口选项（托盘、蒙版、渲染设置）仍由 Rust 侧设置。
+
+`minimum_width` / `minimum_height` 各自独立：哪一维省略或写 `null`，就用窗口创建时的对应
+`size` 维度作为最小值；两维都省略时窗口**创建出来就是最小尺寸状态**，只能放大、不能缩小。
+写了比初始尺寸更大的最小值时，创建尺寸会先抬到最小值再建窗口。
 
 ## 3. 节点
 

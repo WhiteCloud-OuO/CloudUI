@@ -576,6 +576,9 @@ struct WindowSpec {
     show_maximize: bool,
     show_minimize: bool,
     allow_resize: bool,
+    /// 最小客户区宽 / 高；`None` = 用创建时的 `size`。
+    minimum_width: Option<f32>,
+    minimum_height: Option<f32>,
     /// 标题栏按钮悬停色；`None` = 使用主题值。
     close_hover_back_color: Option<Color>,
     close_hover_fore_color: Option<Color>,
@@ -1564,6 +1567,8 @@ impl AppLayout {
         let mut options = WindowOptions {
             title: self.window.title.clone(),
             size: self.window.size,
+            minimum_width: self.window.minimum_width,
+            minimum_height: self.window.minimum_height,
             caption_height: self.window.caption_height,
             corner_radius: self.window.corner_radius,
             show_close: self.window.show_close,
@@ -4612,6 +4617,8 @@ fn default_window() -> WindowSpec {
         show_maximize: true,
         show_minimize: true,
         allow_resize: true,
+        minimum_width: None,
+        minimum_height: None,
         close_hover_back_color: None,
         close_hover_fore_color: None,
         minimize_hover_back_color: None,
@@ -4619,6 +4626,24 @@ fn default_window() -> WindowSpec {
         maximize_hover_back_color: None,
         maximize_hover_fore_color: None,
     }
+}
+
+/// 窗口可选的尺寸属性：缺省或 `null` 表示空；写了必须是正数。
+fn window_size_attr(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<f32>, LayoutError> {
+    let Some(value) = object.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let size = number(value, &format!("window.{key}"))?;
+    if size <= 0.0 {
+        return Err(LayoutError::new(format!("window.{key} 必须是正数")));
+    }
+    Ok(Some(size))
 }
 
 fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
@@ -4638,6 +4663,8 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
             "show_maximize",
             "show_minimize",
             "allow_resize",
+            "minimum_width",
+            "minimum_height",
             "close_hover_back_color",
             "close_hover_fore_color",
             "minimize_hover_back_color",
@@ -4689,6 +4716,8 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
         show_maximize: required_bool(object, "show_maximize", "window.show_maximize")?,
         show_minimize: required_bool(object, "show_minimize", "window.show_minimize")?,
         allow_resize: required_bool(object, "allow_resize", "window.allow_resize")?,
+        minimum_width: window_size_attr(object, "minimum_width")?,
+        minimum_height: window_size_attr(object, "minimum_height")?,
         close_hover_back_color: color_attr(object, "close_hover_back_color")?,
         close_hover_fore_color: color_attr(object, "close_hover_fore_color")?,
         minimize_hover_back_color: color_attr(object, "minimize_hover_back_color")?,
@@ -6456,6 +6485,68 @@ mod tests {
         assert!(layout.window.minimize_hover_fore_color.is_none());
         assert!(layout.window.maximize_hover_back_color.is_none());
         assert!(layout.window.maximize_hover_fore_color.is_none());
+    }
+
+    #[test]
+    fn window_minimum_size_parses_and_defaults_to_initial_size() {
+        let layout = AppLayout::parse(
+            r#"{
+                "window": {
+                    "size": [960, 680],
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true,
+                    "minimum_width": 540,
+                    "minimum_height": 580
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect("窗口最小尺寸布局");
+        let options = layout.window();
+        assert_eq!(options.minimum_width, Some(540.0));
+        assert_eq!(options.minimum_height, Some(580.0));
+        assert_eq!(options.minimum_size(), (540.0, 580.0));
+        assert_eq!(options.initial_size(), (960.0, 680.0));
+
+        let layout = AppLayout::parse(
+            r#"{
+                "window": {
+                    "size": [960, 680],
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true,
+                    "minimum_width": null,
+                    "minimum_height": null
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect("窗口最小尺寸为空");
+        let options = layout.window();
+        assert_eq!(options.minimum_width, None);
+        assert_eq!(options.minimum_height, None);
+        assert_eq!(options.minimum_size(), (960.0, 680.0));
+    }
+
+    #[test]
+    fn window_minimum_size_must_be_positive() {
+        let error = AppLayout::parse(
+            r#"{
+                "window": {
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true,
+                    "minimum_width": 0
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect_err("最小宽度为 0");
+        assert!(error.to_string().contains("window.minimum_width"));
     }
 
     #[test]

@@ -328,7 +328,8 @@ impl QuickColorBox {
         let options = WindowOptions {
             title: "选择颜色".to_owned(),
             size: (popup_width(), popup_height(self.use_opacity)),
-            min_size: None,
+            minimum_width: None,
+            minimum_height: None,
             allow_resize: false,
             top_most: true,
             movable: false,

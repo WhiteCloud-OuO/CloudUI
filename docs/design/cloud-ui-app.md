@@ -22,7 +22,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`；
 - `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、`region_screen_rect(name)`、`shadow_margin()`；
 - `AppEvent`：尺寸 / 移动 / 鼠标 / 滚轮 / 键盘 / 字符 / 焦点 / 文本编辑 / 托盘 / 各控件事件；
-- `WindowOptions`：尺寸、最小尺寸、窗口按钮显示开关、缩放开关、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
+- `WindowOptions`：尺寸、每一维的最小尺寸（缺省用创建时的宽 / 高）、窗口按钮显示开关、缩放开关、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
 
 每个窗口一份 `AppWindow`，按 HWND 存在线程本地表里；`Context::open_window` 可以再开一个普通窗口，共用同一个消息循环。
 

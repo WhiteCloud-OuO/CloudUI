@@ -620,7 +620,8 @@ impl CalendarBox {
         let options = WindowOptions {
             title: self.name.clone(),
             size: (self.style.width(), self.style.height()),
-            min_size: None,
+            minimum_width: None,
+            minimum_height: None,
             allow_resize: false,
             top_most: true,
             no_activate: true,

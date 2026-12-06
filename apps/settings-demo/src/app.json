@@ -3,6 +3,8 @@
   "window": {
     "title": "CloudIME 设置（Cloud UI 原型）",
     "size": [960, 680],
+    "minimum_width": 540,
+    "minimum_height": 580,
     "show_close": true,
     "show_maximize": true,
     "show_minimize": true,

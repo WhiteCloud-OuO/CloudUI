@@ -15,7 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let layout = AppLayout::parse(include_str!("app.json"))?;
     let mut options = layout.window();
-    options.min_size = Some((560.0, 400.0));
+    options.minimum_width = Some(560.0);
+    options.minimum_height = Some(400.0);
     run_native(options, app::App::new(layout))?;
     Ok(())
 }

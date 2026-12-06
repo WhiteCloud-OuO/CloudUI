@@ -46,7 +46,7 @@ pub trait Application {
 |---|---|---|
 | `title` | `"Cloud UI"` | 窗口标题（自绘标题栏与托盘提示缺省也用它） |
 | `size` | `(800, 600)` | 初始客户区尺寸（点） |
-| `min_size` | `Some((320, 240))` | 最小客户区尺寸；`None` = 不限 |
+| `minimum_width` / `minimum_height` | `None` | 最小客户区宽 / 高（点）；`None` = 用创建时的 `size` 对应维度，创建尺寸不会小于最小值 |
 | `show_close` | `true` | 是否显示标题栏关闭按钮 |
 | `show_maximize` | `true` | 是否显示标题栏最大化 / 还原按钮 |
 | `show_minimize` | `true` | 是否显示标题栏最小化按钮 |

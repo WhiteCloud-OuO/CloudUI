@@ -180,7 +180,8 @@ impl Demo {
             WindowOptions {
                 title: "选择文本".to_owned(),
                 size: (popup_width, popup_height),
-                min_size: None,
+                minimum_width: None,
+                minimum_height: None,
                 // 无标题栏的下拉列表；置顶才会压在分层主窗口上面，且不允许用户拖动。
                 allow_resize: false,
                 top_most: true,

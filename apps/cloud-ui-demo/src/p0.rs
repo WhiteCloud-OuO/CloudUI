@@ -71,7 +71,8 @@ impl P0Demo {
     /// P0 窗口的窗口选项；布局文件管标题 / 尺寸 / 边框，最小尺寸归后端。
     pub(crate) fn window_options(&self) -> WindowOptions {
         let mut options = self.layout.window();
-        options.min_size = Some((560.0, 480.0));
+        options.minimum_width = Some(560.0);
+        options.minimum_height = Some(480.0);
         options
     }
 
