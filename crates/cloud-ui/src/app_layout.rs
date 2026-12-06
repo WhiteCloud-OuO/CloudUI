@@ -6412,6 +6412,24 @@ mod tests {
     }
 
     #[test]
+    fn text_box_defaults_to_rich_text_and_accepts_emoji() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_box", "name": "notes", "text": "" }
+                ] }
+            }"#,
+        )
+        .expect("text box layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let state = &layout.state.text_edits["notes"];
+        assert_eq!(state.style.text_type, TextType::RichText);
+        assert!(state.editor.borrow_mut().insert("😀"));
+        assert_eq!(state.editor.borrow().text(), "😀");
+    }
+
+    #[test]
     fn text_edit_text_type_parses_and_validates() {
         let cases = [
             (0, TextType::PureText),

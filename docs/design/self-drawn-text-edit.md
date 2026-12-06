@@ -235,6 +235,8 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
   编辑框每帧的重绘只在离屏层里发生，不会直接改窗口位图；
 - 边框四边统一 `border_width`（左右不再额外多 2 点）；
 - 文字 / 选区 / 光标的绘制区在边框内再留一个**圆角半径**的内边距，四边都不会贴住边框；
+- 单行 `text_edit` 的总高度跟随所选字体：字体行高 + 上下各一份「边框宽度 + 圆角半径」；
+  多行 `text_box` 仍用显式 `height` 作总高度；
 - 选区背景用 `selection_background`，选区内的文字用独立的 `selection_color`，
   选区外的文字仍用 `text_color`；
 - 多行编辑框的行间额外间距用 `line_spacing`（单位物理像素，缺省 6），
@@ -272,7 +274,7 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 
 `placeholder` 在正文和组合串都为空时画一段浅色提示；`max_length` 按 grapheme 截断输入与粘贴。
 JSON `text_edit` 支持 `text_type`、`read_only`、`integer_range`、`placeholder`、`max_length`；
-`text_box` 支持 `read_only`、`placeholder`、`max_length`，文本类型固定为纯文本。
+`text_box` 支持 `read_only`、`placeholder`、`max_length`，文本类型固定为富文本（接受 emoji）。
 
 对话框里的多行输入可以拖动竖向 / 横向滚动条（滚轮仍可用），拖动后同样停止光标跟随。
 

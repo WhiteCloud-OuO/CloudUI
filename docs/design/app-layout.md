@@ -138,6 +138,9 @@ run_native(options, App { layout, ... })?;
 | `flex_spacer` | — | 把同一行后续控件推到右侧 |
 | `spacer` | — | `width` / `height` 缺省 0 |
 
+单行 `text_edit` 的总高度由所选字体的行高决定：行高 + 上下各一份「边框宽度 + 圆角半径」；
+`text_box` 仍用 `height` 指定总高度，文本类型固定为富文本（接受 emoji）。
+
 样式（颜色、字号、圆角、按钮底色）来自应用当前的 `view::Theme`；JSON 只管结构与内容，
 所以同一份界面可以直接跑深色 / 浅色主题。`value` / `expanded` / `auto_wrap` /
 `scrollable_page.height` 这类 bool / 数字字段既可以直接写值，也可以写 `{{path}}` 从每帧

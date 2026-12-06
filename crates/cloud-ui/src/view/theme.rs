@@ -293,10 +293,11 @@ impl Theme {
         }
     }
 
-    /// 多行文本编辑框（固定高度）。
+    /// 多行文本编辑框（固定高度）；产品语义是富文本，接受 emoji。
     pub fn text_box(&self, height: f32) -> TextEditStyle {
         TextEditStyle {
             height,
+            text_type: TextType::RichText,
             ..self.text_edit()
         }
     }

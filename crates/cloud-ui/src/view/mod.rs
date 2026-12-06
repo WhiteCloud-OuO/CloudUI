@@ -2367,7 +2367,9 @@ where
                 style,
                 ..
             } => text_list::measure(items, query, *sort, style, constraints, self.measure),
-            Widget::SelfDrawnTextEdit { style, .. } => text_edit::measure(style, constraints),
+            Widget::SelfDrawnTextEdit {
+                style, multiline, ..
+            } => text_edit::measure(style, constraints, *multiline, self.measure),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,

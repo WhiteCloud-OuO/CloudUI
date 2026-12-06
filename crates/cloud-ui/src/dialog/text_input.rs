@@ -196,6 +196,11 @@ fn build_layout(
     };
     style.font = font;
     style.size = text_size;
+    if !allow_multiline {
+        // 单行高度跟随所选字体：字体行高 + 上下各一份「边框 + 圆角」间隙。
+        let line_height = painter.measure_text("国", font, text_size).1;
+        style.height = line_height + (style.border_width.max(0.0) + style.radius.max(0.0)) * 2.0;
+    }
     let content_top = title_bar.height + layout::PADDING;
     let (body, desc_height) = layout::body(
         painter,

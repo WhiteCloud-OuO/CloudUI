@@ -110,6 +110,10 @@ impl TextGeometry {
 /// 文本编辑框的绘制参数（点）。
 #[derive(Debug, Clone)]
 pub struct TextEditStyle {
+    /// 编辑框总高度（点）。
+    ///
+    /// 单行 `text_edit` 忽略它：高度 = 字体行高 + 上下各一份「边框 + 圆角」间隙；
+    /// 多行 `text_box` / `TextEditField::new_multiline` 用它作总高度。
     pub height: f32,
     pub radius: f32,
 
@@ -201,14 +205,36 @@ impl TextEditStyle {
     }
 }
 
-pub(crate) fn measure(
+/// 单行编辑框的正文行高（点）：取实际字体的行高。
+fn single_line_height<F>(style: &TextEditStyle, measure: &mut F) -> f32
+where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    let (_, font_height) = measure("国", style.font, style.size);
+    font_height.max(style.size.max(1.0))
+}
+
+/// 边框 + 圆角：文字四周各留这么多间隙（原间隙规则不变）。
+fn control_gap(style: &TextEditStyle) -> f32 {
+    style.border_width.max(0.0) + style.radius.max(0.0)
+}
+
+pub(crate) fn measure<F>(
     style: &TextEditStyle,
     constraints: cloud_ui_core::Constraints,
-) -> cloud_ui_core::Size {
-    cloud_ui_core::Size::new(
-        constraints.max_width,
-        style.height.min(constraints.max_height),
-    )
+    multiline: bool,
+    measure: &mut F,
+) -> cloud_ui_core::Size
+where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    // 单行高度 = 字体行高 + 上下间隙；多行仍用显式 `height`。
+    let height = if multiline {
+        style.height
+    } else {
+        single_line_height(style, measure) + control_gap(style) * 2.0
+    };
+    cloud_ui_core::Size::new(constraints.max_width, height.min(constraints.max_height))
 }
 
 /// 自绘单行编辑框：背景、边框、选区、文字、光标全部写成文档元素。
@@ -372,7 +398,11 @@ fn add_self_drawn_impl<F>(
 
     let editor = editor.borrow();
     let display = editor.display_text();
-    let line_height = style.size * 1.35;
+    let line_height = if multiline {
+        style.size * 1.35
+    } else {
+        single_line_height(style, measure)
+    };
     // 行间距单位是物理像素，换成点再交给布局。
     let line_gap = style.line_spacing as f32 / scale.max(f32::EPSILON);
     let mut layout = cloud_ui_text::layout(
@@ -707,7 +737,12 @@ impl super::View {
     ) -> cloud_ui_core::NodeId {
         let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::Control);
         node.width = cloud_ui_core::SizeSpec::Auto;
-        node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
+        // 单行高度交给测量（字体行高 + 上下间隙）；多行沿用显式 `height`。
+        node.height = if multiline {
+            cloud_ui_core::SizeSpec::Fixed(style.height)
+        } else {
+            cloud_ui_core::SizeSpec::Auto
+        };
         self.push(
             node,
             super::Widget::SelfDrawnTextEdit {
@@ -739,6 +774,31 @@ mod tests {
                 _ => None,
             })
             .expect("文字内容面板")
+    }
+
+    #[test]
+    fn single_line_height_follows_font_line_height_and_keeps_the_gap() {
+        let style = TextEditStyle {
+            size: 10.0,
+            radius: 2.0,
+            border_width: 1.0,
+            height: 99.0,
+            ..TextEditStyle::default()
+        };
+        let constraints = cloud_ui_core::Constraints {
+            min_width: 0.0,
+            max_width: 100.0,
+            min_height: 0.0,
+            max_height: 100.0,
+        };
+        let mut measure_text = |_: &str, _: FontSlot, size: f32| (size, size * 1.5);
+        let single = measure(&style, constraints, false, &mut measure_text);
+        assert!(
+            (single.height - (15.0 + (1.0 + 2.0) * 2.0)).abs() < 0.01,
+            "单行高度 = 字体行高 + 上下边框/圆角间隙"
+        );
+        let multiline = measure(&style, constraints, true, &mut measure_text);
+        assert!((multiline.height - 99.0).abs() < 0.01, "多行仍用显式高度");
     }
 
     #[test]
