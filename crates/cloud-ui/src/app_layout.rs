@@ -935,8 +935,8 @@ enum Node {
         hint_text: String,
         /// 提示文本颜色；缺省用主题正文色。
         text_color: Option<Color>,
-        /// 提示文本字族；缺省用槽位默认字族。
-        text_font: Option<String>,
+        /// 提示文本字体（名称 / 字号 / 字型）；缺省用槽位默认字体与 13 点常规。
+        text_font: Option<crate::hint_box::HintFont>,
         /// 边框、点和竖线的颜色；缺省 `#FF333333`。
         shape_color: Option<Color>,
     },
@@ -5656,6 +5656,48 @@ fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, Lay
     })
 }
 
+fn parse_hint_font(value: &Value) -> Result<crate::hint_box::HintFont, LayoutError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| LayoutError::new("hint_text_font 必须是对象 { name, size, style }"))?;
+    allow_fields(
+        object,
+        "hint_text_font",
+        &["name", "family", "size", "style"],
+    )?;
+    let name = object
+        .get("name")
+        .or_else(|| object.get("family"))
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| LayoutError::new("hint_text_font.name 必须是字符串"))
+        })
+        .transpose()?
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned);
+    let size = object
+        .get("size")
+        .map(|value| number(value, "hint_text_font.size"))
+        .transpose()?
+        .unwrap_or(13.0);
+    if size <= 0.0 {
+        return Err(LayoutError::new("hint_text_font.size 必须是正数"));
+    }
+    let style = match object.get("style") {
+        None => crate::hint_box::HintFontStyle::Normal,
+        Some(value) => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| LayoutError::new("hint_text_font.style 必须是字符串"))?;
+            crate::hint_box::HintFontStyle::parse(text).ok_or_else(|| {
+                LayoutError::new("hint_text_font.style 只能是 normal / bold / italic / bold_italic")
+            })?
+        }
+    };
+    Ok(crate::hint_box::HintFont { name, size, style })
+}
+
 fn parse_hint_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
     let hint_text = object
@@ -5664,15 +5706,10 @@ fn parse_hint_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layou
         .and_then(Value::as_str)
         .ok_or_else(|| LayoutError::new("hint_box 缺 hint_text"))?
         .to_owned();
-    let text_font = match object.get("hint_text_font") {
-        None => None,
-        Some(value) => {
-            let family = value
-                .as_str()
-                .ok_or_else(|| LayoutError::new("hint_text_font 必须是字符串"))?;
-            (!family.trim().is_empty()).then(|| family.to_owned())
-        }
-    };
+    let text_font = object
+        .get("hint_text_font")
+        .map(parse_hint_font)
+        .transpose()?;
     Ok(Node::HintBox {
         name,
         hint_text,
@@ -9207,7 +9244,7 @@ mod tests {
                         "name": "hint",
                         "hint_text": "这是注解",
                         "hint_text_color": "#FF112233",
-                        "hint_text_font": "Microsoft YaHei"
+                        "hint_text_font": { "name": "Microsoft YaHei", "size": 14, "style": "bold" }
                     }
                 ] }
             }"##,
@@ -9216,6 +9253,24 @@ mod tests {
         let document = build_document(&mut layout, 400.0, 200.0);
         assert!(document.regions.iter().any(|region| region.name == "hint"));
         assert!(layout.state.hints.contains_key("hint"));
+    }
+
+    #[test]
+    fn hint_box_font_style_must_be_known() {
+        let error = AppLayout::parse(
+            r##"{
+                "page": { "children": [
+                    {
+                        "type": "hint_box",
+                        "name": "hint",
+                        "hint_text": "注解",
+                        "hint_text_font": { "name": "Microsoft YaHei", "size": 13, "style": "thin" }
+                    }
+                ] }
+            }"##,
+        )
+        .expect_err("未知字型");
+        assert!(error.to_string().contains("hint_text_font.style"));
     }
 
     #[test]

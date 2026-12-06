@@ -232,7 +232,7 @@ run_native(options, App { layout, ... })?;
 { "type": "switch", "name": "enabled", "value": "{{enabled}}" }
 { "type": "numeric_slide_rail", "name": "volume", "width": 160, "minimum": 0, "maximum": 100, "value": "{{volume}}" }
 { "type": "button_slide_rail", "name": "nav", "list": ["输入", "候选", "词库"], "selected": 0, "width": "100%", "height": 44 }
-{ "type": "hint_box", "name": "hint", "hint_text": "字段的详细说明，鼠标悬停时显示" }
+{ "type": "hint_box", "name": "hint", "hint_text": "字段的详细说明，鼠标悬停时显示", "hint_text_font": { "name": "Microsoft YaHei", "size": 14, "style": "normal" } }
 { "type": "drop_down_button", "name": "menu", "text": "{{menu_text}}", "expanded": "{{menu_open}}" }
 { "type": "flex_spacer" }
 { "type": "spacer", "height": 12 }
@@ -267,7 +267,7 @@ run_native(options, App { layout, ... })?;
 | `switch` | `name` | 开关；`value` 是 bool 或 bool 绑定 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字 |
 | `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
-| `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` / `hint_text_font` 可覆盖提示文本颜色与字族；`shape_color` 可选，缺省 `#FF333333` |
+| `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` 覆盖提示文本颜色；`hint_text_font` 是字体对象 `{ name, size, style }`（`style`：`normal` / `bold` / `italic` / `bold_italic`）；`shape_color` 可选，缺省 `#FF333333` |
 | `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`expanded` 可绑定 bool |
 | `flex_spacer` | — | 把同一行后续控件推到右侧 |
 | `spacer` | — | `width` / `height` 缺省 0 |

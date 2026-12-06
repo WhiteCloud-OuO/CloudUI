@@ -109,12 +109,71 @@ pub fn build_icon(view: &mut View, name: &str, shape_color: Color) -> cloud_ui_c
     id
 }
 
+/// 提示文本的字体：名称、字号、字型。
+#[derive(Debug, Clone, PartialEq)]
+pub struct HintFont {
+    /// 字体名称；`None` 用槽位默认字族。
+    pub name: Option<String>,
+    /// 字号（点）。
+    pub size: f32,
+    /// 字型。
+    pub style: HintFontStyle,
+}
+
+impl Default for HintFont {
+    fn default() -> Self {
+        Self {
+            name: None,
+            size: POPUP_TEXT_SIZE,
+            style: HintFontStyle::Normal,
+        }
+    }
+}
+
+impl HintFont {
+    fn weight(&self) -> u16 {
+        match self.style {
+            HintFontStyle::Bold | HintFontStyle::BoldItalic => 700,
+            HintFontStyle::Normal | HintFontStyle::Italic => 400,
+        }
+    }
+
+    fn italic(&self) -> bool {
+        matches!(
+            self.style,
+            HintFontStyle::Italic | HintFontStyle::BoldItalic
+        )
+    }
+}
+
+/// 字型：常规 / 粗体 / 斜体 / 粗斜体。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HintFontStyle {
+    #[default]
+    Normal,
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+impl HintFontStyle {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "normal" | "regular" => Some(Self::Normal),
+            "bold" => Some(Self::Bold),
+            "italic" => Some(Self::Italic),
+            "bold_italic" | "bold italic" | "bold-italic" | "bolditalic" => Some(Self::BoldItalic),
+            _ => None,
+        }
+    }
+}
+
 /// 一个 `hint_box` 的跨帧状态：辅助窗口与淡入淡出。
 pub struct HintBox {
     name: String,
     text: String,
     text_color: Option<Color>,
-    text_font: Option<String>,
+    text_font: Option<HintFont>,
     tooltip: Option<Tooltip>,
 }
 
@@ -133,8 +192,8 @@ impl HintBox {
         self.text = text;
     }
 
-    /// 提示文本的颜色 / 字族；`None` 分别用主题正文色和槽位默认字族。
-    pub fn set_text_style(&mut self, color: Option<Color>, font: Option<String>) {
+    /// 提示文本的颜色 / 字体；`None` 分别用主题正文色和槽位默认字体。
+    pub fn set_text_style(&mut self, color: Option<Color>, font: Option<HintFont>) {
         self.text_color = color;
         self.text_font = font;
     }
@@ -184,10 +243,10 @@ impl HintBox {
     fn open(&mut self, ctx: &Context, theme: Theme) {
         let text_color = self.text_color.unwrap_or(theme.text);
         let font = self.text_font.clone();
-        if let Some(font) = &font {
-            let _ = ctx.load_font_family(font);
+        if let Some(name) = font.as_ref().and_then(|font| font.name.as_ref()) {
+            let _ = ctx.load_font_family(name);
         }
-        let (width, height) = popup_size(ctx, &self.text, font.as_deref());
+        let (width, height) = popup_size(ctx, &self.text, font.as_ref());
         let Some(window) = ctx.open_window(
             popup_options(width, height),
             HintPopup::new(self.text.clone(), theme, text_color, font),
@@ -369,13 +428,14 @@ fn set_window_position(window: WindowId, x: i32, y: i32) {
 }
 
 /// 按提示文本与字体估算辅助窗口尺寸（点）：宽度取最长行，高度按换行后的行数算。
-fn popup_size(ctx: &Context, text: &str, font: Option<&str>) -> (f32, f32) {
+fn popup_size(ctx: &Context, text: &str, font: Option<&HintFont>) -> (f32, f32) {
+    let size = font.map_or(POPUP_TEXT_SIZE, |font| font.size.max(1.0));
+    let family = font.and_then(|font| font.name.as_deref());
     let measure = |value: &str| {
-        ctx.measure_text_family(value, FontSlot::Candidate, POPUP_TEXT_SIZE, font, true)
+        ctx.measure_text_family(value, FontSlot::Candidate, size, family, true)
             .0
     };
-    let (_, line_height) =
-        ctx.measure_text_family("国", FontSlot::Candidate, POPUP_TEXT_SIZE, font, true);
+    let (_, line_height) = ctx.measure_text_family("国", FontSlot::Candidate, size, family, true);
     let max_content = POPUP_MAX_WIDTH - POPUP_PADDING * 2.0;
     let mut lines = 0usize;
     let mut widest = 0.0_f32;
@@ -467,11 +527,11 @@ struct HintPopup {
     text: String,
     theme: Theme,
     text_color: Color,
-    font: Option<String>,
+    font: Option<HintFont>,
 }
 
 impl HintPopup {
-    fn new(text: String, theme: Theme, text_color: Color, font: Option<String>) -> Self {
+    fn new(text: String, theme: Theme, text_color: Color, font: Option<HintFont>) -> Self {
         Self {
             text,
             theme,
@@ -485,8 +545,9 @@ impl Application for HintPopup {
     fn update(&mut self, _ctx: &mut Context) {}
 
     fn view(&mut self, ctx: &Context) -> Document {
-        if let Some(font) = &self.font {
-            let _ = ctx.load_font_family(font);
+        let font = self.font.clone().unwrap_or_default();
+        if let Some(name) = &font.name {
+            let _ = ctx.load_font_family(name);
         }
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
@@ -501,11 +562,13 @@ impl Application for HintPopup {
                 let text = ui.text_block(
                     self.text.clone(),
                     TextBlockStyle {
-                        size: 13.0,
+                        size: font.size.max(1.0),
                         slot: FontSlot::Candidate,
-                        family: self.font.clone(),
+                        family: font.name.clone(),
+                        weight: font.weight(),
+                        italic: font.italic(),
                         color: self.text_color,
-                        line_spacing: 2.0,
+                        line_spacing: POPUP_LINE_SPACING,
                         auto_text_wrapping: true,
                         max_lines: 0,
                         ellipsis: false,

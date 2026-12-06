@@ -2720,6 +2720,8 @@ mod tests {
                             size: 10.0,
                             slot: FontSlot::Candidate,
                             family: None,
+                            weight: 400,
+                            italic: false,
                             line_spacing: 2.0,
                             color: Color::rgb(0x33, 0x33, 0x33),
                             text: "第一行\n第二行".to_owned(),

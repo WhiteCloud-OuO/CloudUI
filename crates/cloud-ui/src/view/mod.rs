@@ -111,6 +111,10 @@ pub struct TextBlockStyle {
     pub slot: FontSlot,
     /// 字族覆盖；`None` 用 `slot` 的默认字族。
     pub family: Option<String>,
+    /// 字重（100–900）。
+    pub weight: u16,
+    /// 是否斜体。
+    pub italic: bool,
     pub color: Color,
     /// 行与行之间额外留多少（点，可为负）。
     pub line_spacing: f32,
@@ -128,6 +132,8 @@ impl Default for TextBlockStyle {
             size: 14.0,
             slot: FontSlot::Candidate,
             family: None,
+            weight: 400,
+            italic: false,
             color: Color::rgb(236, 236, 242),
             line_spacing: 2.0,
             auto_text_wrapping: false,
@@ -2614,6 +2620,8 @@ fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &T
         size: style.size,
         slot: style.slot,
         family: style.family.clone(),
+        weight: style.weight,
+        italic: style.italic,
         line_spacing: style.line_spacing,
         color: style.color,
         text: text.to_owned(),

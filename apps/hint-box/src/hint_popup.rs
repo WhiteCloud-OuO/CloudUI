@@ -73,6 +73,8 @@ impl Application for HintPopup {
                         size: 13.0,
                         slot: FontSlot::Candidate,
                         family: None,
+                        weight: 400,
+                        italic: false,
                         color: theme.text,
                         line_spacing: 2.0,
                         auto_text_wrapping: true,

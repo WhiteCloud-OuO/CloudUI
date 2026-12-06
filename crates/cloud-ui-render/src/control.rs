@@ -77,6 +77,10 @@ pub struct TextBlock {
     pub slot: FontSlot,
     /// 字族覆盖；`None` 用 `slot` 的默认字族。
     pub family: Option<String>,
+    /// 字重（100–900）。
+    pub weight: u16,
+    /// 是否斜体。
+    pub italic: bool,
     /// 行与行之间额外留多少（点，可为负）。
     pub line_spacing: f32,
     pub color: Color,
@@ -115,7 +119,9 @@ impl TextBlock {
             self.color,
             theme.text_gamma,
         )
-        .with_family(family.as_ref());
+        .with_family(family.as_ref())
+        .with_weight(self.weight);
+        let style = if self.italic { style.italic() } else { style };
         let x = margin + (origin.0 + self.x) * scale;
         let mut y = margin + (origin.1 + self.y) * scale;
         let line_height = FontSpec::with_size(self.size).line_height;
