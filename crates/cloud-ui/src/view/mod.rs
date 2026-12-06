@@ -56,7 +56,7 @@ pub use self_drawing_panel::{
     SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
     SelfDrawingPanelText,
 };
-pub use shaper::{MeasureShaper, TextShaper};
+pub use shaper::{MeasureShaper, PainterShaper, TextShaper};
 pub use text_edit::TextEditStyle;
 pub use text_list::TextListState;
 pub use theme::Theme;
@@ -2002,7 +2002,7 @@ impl View {
                 geometry.as_ref(),
                 *focused,
                 *caret_visible,
-                &mut |text, slot, size| shaper.measure(text, slot, size),
+                shaper,
                 self.scale,
             ),
             Some(Widget::ListBox {
@@ -2101,7 +2101,7 @@ impl View {
                     *focused,
                     *caret_visible,
                     self.scale,
-                    &mut |text, slot, size| shaper.measure(text, slot, size),
+                    shaper,
                 );
                 text_edit::push_scroll_target(scroll_targets, name, rect, geometry, *multiline);
                 push_region(
@@ -2379,9 +2379,7 @@ impl Measure for MeasureAdapter<'_> {
             ),
             Widget::SelfDrawnTextEdit {
                 style, multiline, ..
-            } => text_edit::measure(style, constraints, *multiline, &mut |text, slot, size| {
-                self.shaper.measure(text, slot, size)
-            }),
+            } => text_edit::measure(style, constraints, *multiline, self.shaper),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,
@@ -2972,7 +2970,7 @@ fn add_numeric_slide_rail(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_drop_down_button<F>(
+fn add_drop_down_button(
     elements: &mut Vec<Element>,
     regions: &mut Vec<Region>,
     rect: Rect,
@@ -2984,11 +2982,9 @@ fn add_drop_down_button<F>(
     geometry: Option<&Rc<text_edit::TextGeometry>>,
     focused: bool,
     caret_visible: bool,
-    measure: &mut F,
+    shaper: &mut dyn TextShaper,
     scale: f32,
-) where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+) {
     let width = snap_length((style.width / scale).max(2.0 / scale), scale);
     let height = snap_length((style.height / scale).max(2.0 / scale), scale);
     let x = snap_local(rect.x, drawn.0, scale);
@@ -3055,7 +3051,7 @@ fn add_drop_down_button<F>(
             focused,
             caret_visible,
             scale,
-            measure,
+            shaper,
         );
         edit_area = Some(cloud_ui_render::HitRect::new(
             text_left,
@@ -3064,8 +3060,8 @@ fn add_drop_down_button<F>(
             edit_height,
         ));
     } else {
-        let label = ellipsize(&style.text, text_width, style.size, measure);
-        let (_, text_height) = measure(&label, FontSlot::Candidate, style.size);
+        let label = ellipsize(&style.text, text_width, style.size, shaper);
+        let (_, text_height) = shaper.measure(&label, FontSlot::Candidate, style.size);
         elements.push(Element::Text {
             x: text_left,
             y: y + (edit_height - text_height).max(0.0) * 0.5,
@@ -3124,20 +3120,18 @@ fn add_drop_down_button<F>(
 }
 
 /// 按可用宽度截断文本，末尾补省略号。
-fn ellipsize<F>(text: &str, max_width: f32, size: f32, measure: &mut F) -> String
-where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
-    let width = |text: &str, measure: &mut F| measure(text, FontSlot::Candidate, size).0;
-    if width(text, measure) <= max_width {
+fn ellipsize(text: &str, max_width: f32, size: f32, shaper: &mut dyn TextShaper) -> String {
+    let width =
+        |text: &str, shaper: &mut dyn TextShaper| shaper.measure(text, FontSlot::Candidate, size).0;
+    if width(text, shaper) <= max_width {
         return text.to_owned();
     }
     let ellipsis = "…";
-    let ellipsis_width = width(ellipsis, measure);
+    let ellipsis_width = width(ellipsis, shaper);
     let mut result = String::new();
     for ch in text.chars() {
         result.push(ch);
-        if width(&result, measure) + ellipsis_width > max_width {
+        if width(&result, shaper) + ellipsis_width > max_width {
             result.pop();
             break;
         }

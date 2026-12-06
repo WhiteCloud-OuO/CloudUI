@@ -3,6 +3,8 @@
 use cloud_ui_render::FontSlot;
 use cloud_ui_text::{LayoutStyle, ShapedText, grapheme_shape};
 
+use crate::painter::Painter;
+
 /// 一段文字的测量与整形入口。
 ///
 /// `measure` 用于普通控件；`shape` 给编辑框，返回字形簇（含连字 / 上下文替换）。
@@ -34,5 +36,21 @@ where
     fn shape(&mut self, text: &str, slot: FontSlot, size: f32, style: &LayoutStyle) -> ShapedText {
         let mut measure = |text: &str| (self.measure)(text, slot, size).0;
         grapheme_shape(text, style, &mut measure)
+    }
+}
+
+/// 直接用 `Painter` 的测量 / 整形实现（对话框等没有 `Context` 的地方用）。
+pub struct PainterShaper<'a> {
+    pub painter: &'a mut Painter,
+}
+
+impl TextShaper for PainterShaper<'_> {
+    fn measure(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
+        self.painter.measure_text(text, slot, size)
+    }
+
+    fn shape(&mut self, text: &str, slot: FontSlot, size: f32, style: &LayoutStyle) -> ShapedText {
+        self.painter
+            .shape_text(text, slot, size, Some(style.width), style.wrap)
     }
 }

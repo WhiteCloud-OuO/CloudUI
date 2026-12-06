@@ -10,6 +10,8 @@ use cloud_ui_core::Rect;
 use cloud_ui_render::{Color, Element, FontSlot, ScrollAxis, ScrollHandle, ScrollTarget};
 use cloud_ui_text::{Editor, LayoutStyle, TextLayout, TextType};
 
+use super::TextShaper;
+
 /// 多行编辑框竖向滚动条宽度（点）。
 const SCROLLBAR_WIDTH: f32 = 6.0;
 /// 文字区与滚动条之间的间隙（点）。
@@ -206,11 +208,8 @@ impl TextEditStyle {
 }
 
 /// 单行编辑框的正文行高（点）：取实际字体的行高。
-fn single_line_height<F>(style: &TextEditStyle, measure: &mut F) -> f32
-where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
-    let (_, font_height) = measure("国", style.font, style.size);
+fn single_line_height(style: &TextEditStyle, shaper: &mut dyn TextShaper) -> f32 {
+    let (_, font_height) = shaper.measure("国", style.font, style.size);
     font_height.max(style.size.max(1.0))
 }
 
@@ -219,27 +218,24 @@ fn control_gap(style: &TextEditStyle) -> f32 {
     style.border_width.max(0.0) + style.radius.max(0.0)
 }
 
-pub(crate) fn measure<F>(
+pub(crate) fn measure(
     style: &TextEditStyle,
     constraints: cloud_ui_core::Constraints,
     multiline: bool,
-    measure: &mut F,
-) -> cloud_ui_core::Size
-where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+    shaper: &mut dyn TextShaper,
+) -> cloud_ui_core::Size {
     // 单行高度 = 字体行高 + 上下间隙；多行仍用显式 `height`。
     let height = if multiline {
         style.height
     } else {
-        single_line_height(style, measure) + control_gap(style) * 2.0
+        single_line_height(style, shaper) + control_gap(style) * 2.0
     };
     cloud_ui_core::Size::new(constraints.max_width, height.min(constraints.max_height))
 }
 
 /// 自绘单行编辑框：背景、边框、选区、文字、光标全部写成文档元素。
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_self_drawn<F>(
+pub(crate) fn add_self_drawn(
     elements: &mut Vec<Element>,
     rect: cloud_ui_core::Rect,
     local: cloud_ui_core::Rect,
@@ -250,10 +246,8 @@ pub(crate) fn add_self_drawn<F>(
     focused: bool,
     caret_visible: bool,
     scale: f32,
-    measure: &mut F,
-) where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+    shaper: &mut dyn TextShaper,
+) {
     add_self_drawn_impl(
         elements,
         rect,
@@ -265,7 +259,7 @@ pub(crate) fn add_self_drawn<F>(
         focused,
         caret_visible,
         scale,
-        measure,
+        shaper,
         true,
     );
 }
@@ -323,7 +317,7 @@ pub(crate) fn push_scroll_target(
 
 /// 只画文字 / 选区 / 光标（背景和边框由调用方画），用于下拉按钮这类复合控件。
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_self_drawn_content<F>(
+pub(crate) fn add_self_drawn_content(
     elements: &mut Vec<Element>,
     rect: cloud_ui_core::Rect,
     local: cloud_ui_core::Rect,
@@ -334,10 +328,8 @@ pub(crate) fn add_self_drawn_content<F>(
     focused: bool,
     caret_visible: bool,
     scale: f32,
-    measure: &mut F,
-) where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+    shaper: &mut dyn TextShaper,
+) {
     add_self_drawn_impl(
         elements,
         rect,
@@ -349,13 +341,13 @@ pub(crate) fn add_self_drawn_content<F>(
         focused,
         caret_visible,
         scale,
-        measure,
+        shaper,
         false,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_self_drawn_impl<F>(
+fn add_self_drawn_impl(
     elements: &mut Vec<Element>,
     rect: cloud_ui_core::Rect,
     local: cloud_ui_core::Rect,
@@ -366,11 +358,9 @@ fn add_self_drawn_impl<F>(
     focused: bool,
     caret_visible: bool,
     scale: f32,
-    measure: &mut F,
+    shaper: &mut dyn TextShaper,
     chrome: bool,
-) where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+) {
     let border = style.border.unwrap_or(Color::rgb(62, 62, 72));
     let fill = style.fill.unwrap_or(Color::rgb(24, 24, 30));
     let text_color = style.text_color.unwrap_or(Color::rgb(230, 230, 235));
@@ -401,11 +391,11 @@ fn add_self_drawn_impl<F>(
     let line_height = if multiline {
         style.size * 1.35
     } else {
-        single_line_height(style, measure)
+        single_line_height(style, shaper)
     };
     // 行间距单位是物理像素，换成点再交给布局。
     let line_gap = style.line_spacing as f32 / scale.max(f32::EPSILON);
-    let mut layout = cloud_ui_text::layout(
+    let mut layout = cloud_ui_text::layout_shaped(
         &editor,
         LayoutStyle {
             width: content.width,
@@ -413,7 +403,7 @@ fn add_self_drawn_impl<F>(
             line_height,
             line_gap,
         },
-        |text| measure(text, style.font, style.size).0,
+        |text, layout_style| shaper.shape(text, style.font, style.size, layout_style),
     );
     // 横向溢出（关闭自动换行时）先给底部滚动条让出一条；再判断竖向溢出。
     let mut scrollable_h = false;
@@ -426,7 +416,7 @@ fn add_self_drawn_impl<F>(
     if multiline && layout.content_height > content.height + 0.5 {
         scrollable = true;
         content.width = (content.width - SCROLLBAR_WIDTH - SCROLLBAR_GAP).max(1.0);
-        layout = cloud_ui_text::layout(
+        layout = cloud_ui_text::layout_shaped(
             &editor,
             LayoutStyle {
                 width: content.width,
@@ -434,7 +424,7 @@ fn add_self_drawn_impl<F>(
                 line_height,
                 line_gap,
             },
-            |text| measure(text, style.font, style.size).0,
+            |text, layout_style| shaper.shape(text, style.font, style.size, layout_style),
         );
     }
     let viewport_height = content.height;
@@ -559,7 +549,7 @@ fn add_self_drawn_impl<F>(
     let mut caret_x = layout.caret.x;
     if let Some(preedit) = editor.preedit() {
         let y = top_inner + layout.caret.y - scroll;
-        let width = measure(&preedit.text, style.font, style.size).0;
+        let width = shaper.measure(&preedit.text, style.font, style.size).0;
         children.push(Element::Text {
             x: caret_x - scroll_x,
             y,
@@ -791,14 +781,69 @@ mod tests {
             min_height: 0.0,
             max_height: 100.0,
         };
-        let mut measure_text = |_: &str, _: FontSlot, size: f32| (size, size * 1.5);
-        let single = measure(&style, constraints, false, &mut measure_text);
+        let measure_text = |_: &str, _: FontSlot, size: f32| (size, size * 1.5);
+        let mut shaper = crate::view::MeasureShaper::new(measure_text);
+        let single = measure(&style, constraints, false, &mut shaper);
         assert!(
             (single.height - (15.0 + (1.0 + 2.0) * 2.0)).abs() < 0.01,
             "单行高度 = 字体行高 + 上下边框/圆角间隙"
         );
-        let multiline = measure(&style, constraints, true, &mut measure_text);
+        let multiline = measure(&style, constraints, true, &mut shaper);
         assert!((multiline.height - 99.0).abs() < 0.01, "多行仍用显式高度");
+    }
+
+    struct LigatureShaper;
+
+    impl TextShaper for LigatureShaper {
+        fn measure(&mut self, text: &str, _: FontSlot, size: f32) -> (f32, f32) {
+            (text.chars().count() as f32 * size * 0.5, size * 1.25)
+        }
+
+        fn shape(
+            &mut self,
+            text: &str,
+            _: FontSlot,
+            _: f32,
+            _: &LayoutStyle,
+        ) -> cloud_ui_text::ShapedText {
+            cloud_ui_text::ShapedText {
+                lines: vec![cloud_ui_text::ShapedLine {
+                    start: 0,
+                    end: text.len(),
+                    y: 0.0,
+                    width: 20.0,
+                    glyphs: vec![cloud_ui_text::ShapedGlyph {
+                        start: 0,
+                        end: text.len(),
+                        x: 0.0,
+                        width: 20.0,
+                    }],
+                }],
+            }
+        }
+    }
+
+    #[test]
+    fn self_drawn_text_edit_uses_shaped_clusters() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let editor = Rc::new(RefCell::new(Editor::new("->")));
+        editor.borrow_mut().set_cursor(cloud_ui_text::Cursor::at(1));
+        let geometry = Rc::new(TextGeometry::default());
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            Rc::clone(&geometry),
+            TextEditStyle::default(),
+            true,
+            true,
+            false,
+        );
+        view.build_with_shaper(LigatureShaper);
+
+        let layout = geometry.layout.borrow();
+        let layout = layout.as_ref().expect("layout");
+        assert_eq!(layout.clusters[0], vec![0, 2]);
+        assert!((layout.caret_rect_at(1).expect("caret").x - 10.0).abs() < 0.01);
     }
 
     #[test]

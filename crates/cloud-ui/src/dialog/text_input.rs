@@ -20,7 +20,7 @@ use super::text_editor::{self, TextEditor};
 use crate::current;
 use crate::painter::Painter;
 use crate::view::text_edit::TextGeometry;
-use crate::view::{TextEditStyle, Theme};
+use crate::view::{PainterShaper, TextEditStyle, Theme};
 
 /// 多行编辑框高度（点）。
 const MULTILINE_HEIGHT: f32 = 110.0;
@@ -234,17 +234,20 @@ fn build_layout(
         layout::WIDTH - layout::PADDING * 2.0,
         style.height,
     );
-    text_editor::push_elements(
-        &mut elements,
-        input_rect,
-        editor,
-        geometry,
-        &style,
-        allow_multiline,
-        caret_visible,
-        scale,
-        &mut |text, slot, size| painter.measure_text(text, slot, size),
-    );
+    {
+        let mut shaper = PainterShaper { painter };
+        text_editor::push_elements(
+            &mut elements,
+            input_rect,
+            editor,
+            geometry,
+            &style,
+            allow_multiline,
+            caret_visible,
+            scale,
+            &mut shaper,
+        );
+    }
     let input = (
         input_rect.x,
         input_rect.y,

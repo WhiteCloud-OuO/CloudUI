@@ -28,12 +28,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use cloud_ui_core::Rect;
-use cloud_ui_render::{Document, Element, FontSlot, ScrollTarget};
+use cloud_ui_render::{Document, Element, ScrollTarget};
 use cloud_ui_text::{Cursor, Editor};
 
 use crate::auxiliary_window_template::AuxiliaryWindowTemplate;
 use crate::clipboard;
 use crate::dialog::blocking::FilterAction;
+use crate::view::TextShaper;
 use crate::view::text_edit::{self, TextEditStyle, TextGeometry};
 
 /// 光标闪烁计时器。
@@ -1054,9 +1055,8 @@ pub(super) fn push_elements(
     multiline: bool,
     caret_visible: bool,
     scale: f32,
-    measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
+    shaper: &mut dyn TextShaper,
 ) {
-    let mut measure_fn = |text: &str, slot: FontSlot, size: f32| measure(text, slot, size);
     text_edit::add_self_drawn(
         elements,
         rect,
@@ -1068,6 +1068,6 @@ pub(super) fn push_elements(
         true,
         caret_visible,
         scale,
-        &mut measure_fn,
+        shaper,
     );
 }
