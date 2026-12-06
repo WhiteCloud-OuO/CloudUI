@@ -657,7 +657,6 @@ impl ComboBox {
             owner: ctx.hwnd(),
             shared: Rc::clone(&self.shared),
             style: list_style,
-            theme: self.style.theme,
             scroll: self.scroll.clone(),
             pointer: None,
         };
@@ -821,7 +820,6 @@ struct ComboList {
     owner: HWND,
     shared: Rc<RefCell<Shared>>,
     style: TextListStyle,
-    theme: Theme,
     scroll: ScrollHandle,
     pointer: Option<(f32, f32)>,
 }
@@ -867,7 +865,8 @@ impl Application for ComboList {
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
-        view.background(self.style.fill.unwrap_or(self.theme.background));
+        // 列表自己会画圆角填充和边框；窗口不再铺一层方形背景，避免缩放后
+        // 在底部两个角露出第二层圆角。
         if let Some((x, y)) = self.pointer {
             view.pointer(x, y);
         }
