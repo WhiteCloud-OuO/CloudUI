@@ -10,10 +10,15 @@ pub(crate) const HINT_TEXT: &str =
     "hint box 的提示信息：鼠标停在 hint 上时显示这个辅助窗口，移出后淡出销毁。";
 
 /// 辅助窗口尺寸（点）。
-const POPUP_WIDTH: f32 = 240.0;
-const POPUP_HEIGHT: f32 = 72.0;
+pub(crate) const POPUP_WIDTH: f32 = 240.0;
+pub(crate) const POPUP_HEIGHT: f32 = 72.0;
 const POPUP_PADDING: f32 = 10.0;
 const POPUP_RADIUS: f32 = 8.0;
+
+/// 辅助窗口内容尺寸（点）。
+pub(crate) fn content_size() -> (f32, f32) {
+    (POPUP_WIDTH, POPUP_HEIGHT)
+}
 
 /// 辅助窗口的创建参数。
 pub(crate) fn options() -> WindowOptions {

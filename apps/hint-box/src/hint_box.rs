@@ -6,8 +6,8 @@
 
 use std::time::{Duration, Instant};
 
-use cloud_ui::{AppEvent, Context, WindowId};
-use windows::Win32::Foundation::{HWND, POINT};
+use cloud_ui::{AppEvent, Context, WindowId, monitor};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
@@ -37,6 +37,8 @@ struct Tooltip {
     window: WindowId,
     opacity: f32,
     fade: Option<Fade>,
+    /// 最近一次摆到的窗口左上角（屏幕物理像素）；用来避免每帧重复 `SetWindowPos`。
+    position: Option<(i32, i32)>,
 }
 
 impl Tooltip {
@@ -92,6 +94,7 @@ impl HintBox {
             self.start_fade(0.0);
         }
         self.advance();
+        self.reposition(ctx);
     }
 
     /// 还有窗口动画时，主窗口用 `Document.animating` 让窗口壳继续出帧。
@@ -108,7 +111,10 @@ impl HintBox {
         ) else {
             return;
         };
-        place_popup(ctx, window);
+        let position = popup_position(ctx, window);
+        if let Some((x, y)) = position {
+            set_window_position(window, x, y);
+        }
         window.set_opacity(0.0);
         self.tooltip = Some(Tooltip {
             window,
@@ -118,7 +124,23 @@ impl HintBox {
                 from: 0.0,
                 to: 1.0,
             }),
+            position,
         });
+    }
+
+    /// 窗口移动 / 尺寸变化后重新贴到 hint 旁边；位置没变就不动窗口。
+    fn reposition(&mut self, ctx: &Context) {
+        let Some(tooltip) = &mut self.tooltip else {
+            return;
+        };
+        let Some(position) = popup_position(ctx, tooltip.window) else {
+            return;
+        };
+        if tooltip.position == Some(position) {
+            return;
+        }
+        set_window_position(tooltip.window, position.0, position.1);
+        tooltip.position = Some(position);
     }
 
     fn start_fade(&mut self, to: f32) {
@@ -152,19 +174,60 @@ impl HintBox {
     }
 }
 
-/// 把辅助窗口摆到 hint 正下方；位置按屏幕物理像素计算。
-fn place_popup(ctx: &Context, window: WindowId) {
-    let Some((left, top, _width, height)) = ctx.region_screen_rect(HINT_REGION) else {
-        return;
-    };
+/// 把辅助窗口摆到 hint 正下方；空间不够时翻到上方，最后夹进显示器工作区。
+/// 坐标都是屏幕物理像素；返回值是窗口左上角（已扣掉阴影留白）。
+fn popup_position(ctx: &Context, window: WindowId) -> Option<(i32, i32)> {
+    let (left, top, width, height) = ctx.region_screen_rect(HINT_REGION)?;
+    let scale = ctx.dpi() as f32 / 96.0;
+    let (popup_width, popup_height) = hint_popup::content_size();
+    let popup_width = (popup_width * scale).round() as i32;
+    let popup_height = (popup_height * scale).round() as i32;
+    let work = monitor::work_area_near_rect(RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    });
+    let (x, y) = clamp_popup(
+        (left, top, width, height),
+        (popup_width, popup_height),
+        POPUP_GAP,
+        (work.left, work.top, work.right, work.bottom),
+    );
     let margin = window.shadow_margin().unwrap_or(0);
+    Some((x - margin, y - margin))
+}
+
+/// 计算辅助窗口内容左上角：优先放 hint 下方，放不下翻到上方，再夹进工作区。
+fn clamp_popup(
+    hint: (i32, i32, i32, i32),
+    popup: (i32, i32),
+    gap: i32,
+    work: (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let (left, top, _width, height) = hint;
+    let (popup_width, popup_height) = popup;
+    let (work_left, work_top, work_right, work_bottom) = work;
+    let max_x = (work_right - popup_width).max(work_left);
+    let max_y = (work_bottom - popup_height).max(work_top);
+    let x = left.clamp(work_left, max_x);
+    let below = top + height + gap;
+    let mut y = below;
+    if below + popup_height > work_bottom {
+        let above = top - gap - popup_height;
+        y = if above >= work_top { above } else { max_y };
+    }
+    (x, y.clamp(work_top, max_y))
+}
+
+fn set_window_position(window: WindowId, x: i32, y: i32) {
     let hwnd = HWND(window.raw() as *mut core::ffi::c_void);
     unsafe {
         let _ = SetWindowPos(
             hwnd,
             None,
-            left - margin,
-            top + height + POPUP_GAP - margin,
+            x,
+            y,
             0,
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
@@ -194,4 +257,51 @@ fn pointer_in_hint(ctx: &Context, x: f32, y: f32) -> bool {
     let dx = screen_x as f32 - cx;
     let dy = screen_y as f32 - cy;
     dx * dx + dy * dy <= radius * radius
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_popup;
+
+    const WORK: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
+
+    #[test]
+    fn popup_stays_below_when_there_is_room() {
+        assert_eq!(
+            clamp_popup((100, 50, 17, 17), (240, 72), 6, WORK),
+            (100, 73)
+        );
+    }
+
+    #[test]
+    fn popup_flips_above_near_the_bottom_edge() {
+        assert_eq!(
+            clamp_popup((100, 1000, 17, 17), (240, 72), 6, WORK),
+            (100, 922)
+        );
+    }
+
+    #[test]
+    fn popup_clamps_to_the_right_edge() {
+        assert_eq!(
+            clamp_popup((1800, 100, 17, 17), (240, 72), 6, WORK),
+            (1680, 123)
+        );
+    }
+
+    #[test]
+    fn popup_clamps_to_the_left_edge() {
+        assert_eq!(
+            clamp_popup((-100, 100, 17, 17), (240, 72), 6, WORK),
+            (0, 123)
+        );
+    }
+
+    #[test]
+    fn popup_stays_inside_when_neither_side_fits() {
+        assert_eq!(
+            clamp_popup((100, 5, 17, 1000), (240, 72), 6, WORK),
+            (100, 1008)
+        );
+    }
 }
