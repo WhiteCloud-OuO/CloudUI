@@ -217,6 +217,8 @@ struct LayoutState {
     focused_panel: Option<String>,
     /// 实验性自绘编辑框：控件名 → 编辑状态。
     text_edits: HashMap<String, TextEditState>,
+    /// 本帧编辑框的布局顺序，`Tab` / `Shift+Tab` 用。
+    text_order: Vec<String>,
     /// 实验性自绘编辑框的当前焦点。
     focused_text: Option<String>,
     /// 自绘编辑框的拖选状态：(控件名, 锚点)。
@@ -289,6 +291,9 @@ impl LayoutState {
         std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
         std::rc::Rc<crate::view::text_edit::TextGeometry>,
     ) {
+        if !self.text_order.iter().any(|item| item == name) {
+            self.text_order.push(name.to_owned());
+        }
         let focused = self.focused_text.as_deref() == Some(name);
         let ime_off =
             style.read_only || style.text_type.needs_ime_off(style.integer_range.is_some());
@@ -357,6 +362,9 @@ impl LayoutState {
         geometry: std::rc::Rc<crate::view::text_edit::TextGeometry>,
         style: &TextEditStyle,
     ) {
+        if !self.text_order.iter().any(|item| item == name) {
+            self.text_order.push(name.to_owned());
+        }
         let entry = self
             .text_edits
             .entry(name.to_owned())
@@ -1877,6 +1885,22 @@ impl AppLayout {
             editor.set_cursor(cloud_ui_text::Cursor::at(caret));
         }
     }
+    /// 按本帧编辑框顺序找下一个焦点；只有一个时返回 `None`。
+    fn cycle_text_focus(&self, current: &str, back: bool) -> Option<String> {
+        let order = &self.state.text_order;
+        if order.len() < 2 {
+            return None;
+        }
+        let index = order.iter().position(|item| item == current)?;
+        let next = if back {
+            (index + order.len() - 1) % order.len()
+        } else {
+            (index + 1) % order.len()
+        };
+        let next = order[next].clone();
+        (next != current).then_some(next)
+    }
+
     fn focus_text(&mut self, name: &str) {
         if self.state.focused_text.as_deref() == Some(name) {
             return;
@@ -1996,6 +2020,21 @@ impl AppLayout {
         let Some(name) = self.state.focused_text.clone() else {
             return false;
         };
+        if let AppEvent::Key { vk, pressed: true } = event
+            && *vk == 0x09
+            && !ctrl
+        {
+            let Some(next) = self.cycle_text_focus(&name, shift) else {
+                return false;
+            };
+            self.focus_text(&next);
+            if let Some(state) = self.state.text_edits.get(&next) {
+                state.editor.borrow_mut().select_all();
+                state.geometry.follow_caret.set(true);
+            }
+            self.state.caret_epoch = Some(Instant::now());
+            return true;
+        }
         if let AppEvent::Key { vk, pressed: true } = event
             && (*vk == 0x5D || (*vk == 0x79 && shift))
         {
@@ -2944,6 +2983,7 @@ impl AppLayout {
             view.title_bar(&self.window.title, theme.title_bar(), maximized);
         }
         let custom = self.custom.borrow();
+        self.state.text_order.clear();
         build_node(view, theme, data, &self.page, &mut self.state, &custom);
 
         if self.state.panels.is_empty() {
@@ -3019,6 +3059,7 @@ impl AppLayout {
         custom: &HashMap<String, CustomBuilder>,
         origin: (f32, f32),
     ) {
+        self.state.text_order.clear();
         build_node(view, theme, data, &self.page, &mut self.state, custom);
         if self.state.panels.is_empty() {
             return;
@@ -6632,6 +6673,30 @@ mod tests {
         }
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.cursor().selection(), 0..4);
+    }
+
+    #[test]
+    fn tab_moves_focus_between_text_edits() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "layout": { "direction": "column" }, "children": [
+                    { "type": "text_edit", "name": "first", "text": "" },
+                    { "type": "text_edit", "name": "second", "text": "" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let tab = AppEvent::Key {
+            vk: 0x09,
+            pressed: true,
+        };
+        layout.focus_text("first");
+        assert!(layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &tab));
+        assert_eq!(layout.state.focused_text.as_deref(), Some("second"));
+        assert!(layout.handle_self_drawn_text(true, false, None, (0.0, 0.0), &tab));
+        assert_eq!(layout.state.focused_text.as_deref(), Some("first"));
     }
 
     #[test]
