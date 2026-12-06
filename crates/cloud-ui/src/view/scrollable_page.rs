@@ -37,6 +37,9 @@ pub struct ScrollablePageStyle {
     /// 是否画右侧滚动条。
     pub scrollbar: bool,
 
+    /// 是否为滚动条预留宽度；`false` 时滚动条覆盖在内容右侧，不挤压内容宽度。
+    pub reserve_scrollbar: bool,
+
     /// 滚动条宽度。
     pub scrollbar_width: f32,
 
@@ -57,6 +60,7 @@ impl Default for ScrollablePageStyle {
             background: None,
             radius: 0.0,
             scrollbar: true,
+            reserve_scrollbar: true,
             scrollbar_width: 6.0,
             track: Color::rgba(120, 120, 130, 60),
             thumb: Color::rgba(160, 160, 175, 160),
@@ -127,7 +131,7 @@ pub(super) fn content_padding(style: &ScrollablePageStyle) -> Edges {
     padding.right += gap;
     padding.bottom += gap;
     padding.left += gap;
-    if style.scrollbar {
+    if style.scrollbar && style.reserve_scrollbar {
         padding.right += style.scrollbar_width.max(1.0);
     }
     padding
@@ -137,7 +141,7 @@ pub(super) fn content_padding(style: &ScrollablePageStyle) -> Edges {
 pub(super) fn client_rect(style: &ScrollablePageStyle, width: f32, height: f32) -> Rect {
     let gap = style.client_gap.max(0.0);
     let right = gap
-        + if style.scrollbar {
+        + if style.scrollbar && style.reserve_scrollbar {
             style.scrollbar_width.max(1.0)
         } else {
             0.0

@@ -1055,6 +1055,11 @@ impl View {
         }
     }
 
+    /// 当前窗口内容区尺寸（点）。
+    pub fn size(&self) -> (f32, f32) {
+        (self.width, self.height)
+    }
+
     /// 设置窗口 DPI（96 = 100%）。单选按钮的 `diameter` 按物理像素解释，
     /// 边框固定 1 物理像素、填充圆固定比边框小 6 物理像素；不设置时按系统 DPI。
     pub fn set_dpi(&mut self, dpi: u32) {
@@ -1076,19 +1081,14 @@ impl View {
         self.background = Some((color, radius.max(0.0)));
     }
 
-    /// 纵向排列。
+    /// 纵向排列；子项宽度按各自尺寸测量，不自动拉伸到父宽。
     pub fn column(&mut self, style: StackStyle, add: impl FnOnce(&mut Self)) -> NodeId {
-        self.container(
-            NodeKind::Stem,
-            LayoutSpec::Flex {
-                direction: Axis::Column,
-                wrap: false,
-                justify: Justify::Start,
-                align: Align::Start,
-                gap: style.gap,
-            },
-            style.padding,
-            Widget::Container,
+        self.flex(
+            Axis::Column,
+            false,
+            Justify::Start,
+            Align::Start,
+            style,
             add,
         )
     }
@@ -1098,13 +1098,29 @@ impl View {
     /// 单行 flex：**不换行、不压缩子项、也不裁剪**。子项按固有宽度排，总宽超过父容器时会画到容器外；
     /// 内容可能超宽时请拆成多行，或把长文本放进 `TextBlock` / 可滚动页面。
     pub fn row(&mut self, style: StackStyle, add: impl FnOnce(&mut Self)) -> NodeId {
+        self.flex(Axis::Row, false, Justify::Start, Align::Center, style, add)
+    }
+
+    /// 通用 flex 容器：方向、换行、主轴 / 交叉轴对齐都可指定。
+    ///
+    /// `row` / `column` 是它的固定参数快捷方式；响应式布局用 `wrap = true`
+    /// 让子项按自身宽度自动换行。
+    pub fn flex(
+        &mut self,
+        direction: Axis,
+        wrap: bool,
+        justify: Justify,
+        align: Align,
+        style: StackStyle,
+        add: impl FnOnce(&mut Self),
+    ) -> NodeId {
         self.container(
             NodeKind::Stem,
             LayoutSpec::Flex {
-                direction: Axis::Row,
-                wrap: false,
-                justify: Justify::Start,
-                align: Align::Center,
+                direction,
+                wrap,
+                justify,
+                align,
                 gap: style.gap,
             },
             style.padding,
@@ -1335,6 +1351,7 @@ impl View {
         node.padding = scrollable_page::content_padding(&style);
         node.width = SizeSpec::Percent(1.0);
         node.height = SizeSpec::Fixed(style.height);
+        node.scroll_vertical = true;
         let id = self.push(
             node,
             Widget::ScrollablePage {
@@ -1608,6 +1625,12 @@ impl View {
         self
     }
 
+    /// 宽度恢复为由内容 / 父布局决定。
+    pub fn set_width_auto(&mut self, id: NodeId) -> &mut Self {
+        self.node_mut(id).width = SizeSpec::Auto;
+        self
+    }
+
     /// 固定高度（点）；负数按 0 处理。
     pub fn set_height(&mut self, id: NodeId, height: f32) -> &mut Self {
         self.node_mut(id).height = SizeSpec::Fixed(height.max(0.0));
@@ -1617,6 +1640,12 @@ impl View {
     /// 高度占父容器内容高度的比例（0–1），超出范围夹到 0 / 1。
     pub fn set_height_percent(&mut self, id: NodeId, ratio: f32) -> &mut Self {
         self.node_mut(id).height = SizeSpec::Percent(ratio.clamp(0.0, 1.0));
+        self
+    }
+
+    /// 高度恢复为由内容 / 父布局决定。
+    pub fn set_height_auto(&mut self, id: NodeId) -> &mut Self {
+        self.node_mut(id).height = SizeSpec::Auto;
         self
     }
 

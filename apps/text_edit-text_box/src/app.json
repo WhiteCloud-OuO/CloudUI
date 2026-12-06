@@ -18,10 +18,41 @@
         "style": "muted"
       },
       {
-        "type": "scrollable_page",
-        "name": "test-page",
-        "height": 760,
+        "type": "stem",
+        "layout": { "direction": "column", "gap": 10 },
         "children": [
+          { "type": "label", "text": "0. 响应式：responsive 卡片 + grid 断点（窗口变窄观察重排）", "style": "muted" },
+          {
+            "type": "stem",
+            "layout": { "type": "responsive", "min_item_width": 220, "gap": 12 },
+            "children": [
+              { "type": "panel", "children": [{ "type": "label", "text": "卡片 A" }] },
+              { "type": "panel", "children": [{ "type": "label", "text": "卡片 B" }] },
+              { "type": "panel", "children": [{ "type": "label", "text": "卡片 C" }] }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": {
+              "type": "grid",
+              "columns": ["1fr", "1fr"],
+              "gap": 12,
+              "breakpoints": [{ "max_width": 720, "columns": ["1fr"] }]
+            },
+            "children": [
+              { "type": "panel", "children": [{ "type": "label", "text": "Grid 左 / 上" }] },
+              { "type": "panel", "children": [{ "type": "label", "text": "Grid 右 / 下" }] }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 8, "align": "stretch" },
+            "children": [
+              { "type": "text_edit", "name": "resp-percent", "text": "width: 50%", "width": "50%" },
+              { "type": "text_button", "name": "resp-grow", "text": "grow: 1", "grow": 1 }
+            ]
+          },
+          { "type": "spacer", "height": 8 },
           { "type": "label", "text": "1. text_edit 纯文本，ligature = true，Cascadia Code：观察 -> != => fi ffi", "style": "muted" },
           {
             "type": "text_edit",

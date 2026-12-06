@@ -90,16 +90,115 @@ run_native(options, App { layout, ... })?;
 ### 3.1 容器
 
 ```json
-{ "type": "stem", "layout": { "direction": "row", "gap": 8, "padding": 12 }, "children": [] }
+{
+  "type": "stem",
+  "layout": {
+    "type": "flex",
+    "direction": "row",
+    "wrap": true,
+    "justify": "space-between",
+    "align": "stretch",
+    "gap": 12,
+    "padding": 12
+  },
+  "children": []
+}
 { "type": "panel", "padding": 16, "children": [] }
 ```
 
 | 类型 | 说明 |
 |---|---|
-| `page` / `stem` | 无外观的布局分组；`layout.direction` 为 `row` / `column`，`gap`、`padding` 单位点 |
+| `page` / `stem` | 无外观的布局分组；`layout.type` 为 `flex` / `responsive` / `grid` |
 | `panel` | 有主题底色 / 圆角的面板；`padding` 可覆盖主题缺省，子节点按纵向排列（间距 8） |
 
-`page` 本身就是根 `stem`，必须有 `children`。
+`page` 本身就是根 `stem`，必须有 `children`。`panel` 本身固定纵向布局；需要自定义方向 / 网格时在 `panel` 里放一个 `stem`。
+
+`page.scroll` 可选，缺省 `true`：页面内容超出窗口时自动放进标题栏下方的纵向滚动视口；`false` 时保持旧的裁切行为。
+
+#### 3.1.1 尺寸与响应式
+
+所有流式节点（容器和控件）都支持通用尺寸 / flex 属性：
+
+```json
+{
+  "type": "panel",
+  "width": "50%",
+  "height": "auto",
+  "min_width": 240,
+  "max_width": 960,
+  "min_height": 80,
+  "max_height": 400,
+  "grow": 1,
+  "shrink": 1,
+  "align_self": "stretch",
+  "children": []
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `width` / `height` | 数字（点）、`"50%"`（相对父节点 content box）、`"auto"`、`{{path}}` 数字绑定 |
+| `min_width` / `max_width` / `min_height` / `max_height` | 数字（点），不能为负数；min 不能大于 max |
+| `grow` / `shrink` | 非负数，参与父 flex 的主轴空间分配 |
+| `align_self` | `start` / `center` / `end` / `stretch`，覆盖父容器的 `align` |
+| `column` / `row` | grid 单元格位置，0 起 |
+| `column_span` / `row_span` | grid 跨列 / 跨行，缺省 1 |
+
+`text_box` / `scrollable_page` 的 `height` 也按同一规则解析，旧数字写法保持不变，另支持百分比、`"auto"` 和 `{{path}}`。
+
+**flex 布局**：
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `direction` | `column` | `row` / `column` |
+| `wrap` | `false` | 空间不足时是否换行 |
+| `justify` | `start` | `start` / `center` / `end` / `space-between` / `space-around` / `space-evenly` |
+| `align` | row→`center`，column→`start` | `start` / `center` / `end` / `stretch` |
+| `gap` / `padding` | 0 | 点 |
+
+**responsive 布局**：等价于横向 flex + 自动换行；`min_item_width` 给没有单独写 `min_width` 的直接子节点一个最小宽度，卡片会随窗口宽度自动换行：
+
+```json
+{
+  "type": "stem",
+  "layout": { "type": "responsive", "min_item_width": 220, "gap": 12 },
+  "children": [
+    { "type": "panel", "children": [{ "type": "label", "text": "卡片 A" }] },
+    { "type": "panel", "children": [{ "type": "label", "text": "卡片 B" }] }
+  ]
+}
+```
+
+**grid 布局**：`columns` / `rows` 使用轨道数组，规则与 `table.columns` 相同：
+
+```json
+{
+  "type": "stem",
+  "layout": {
+    "type": "grid",
+    "columns": [220, "1fr", "30%"],
+    "rows": ["auto"],
+    "gap": 12
+  },
+  "children": []
+}
+```
+
+`columns` 也可以直接写正整数 `N`，表示 `N` 个 `1fr` 列。
+
+**断点**：每个 `layout` 可带 `breakpoints` 数组，按当前布局的可用内容宽度选择并覆盖布局参数（根页面即窗口内容宽度，子页面为面板内容宽度）：
+
+```json
+"breakpoints": [
+  { "max_width": 720, "direction": "column", "gap": 8 },
+  { "max_width": 480, "gap": 6 }
+]
+```
+
+- `max_width` 必填且为正数；
+- 从大到小应用所有满足 `窗口宽度 <= max_width` 的断点，窄断点覆盖宽断点；
+- 只改布局参数（方向、换行、对齐、间距、grid 轨道、`min_item_width`），不改页面树、不改字号；
+- flex 断点不能覆盖 `columns` / `rows` / `min_item_width`；grid 断点不能覆盖 `direction` / `wrap` / `justify` / `align`；responsive 断点不能覆盖 `direction` / `wrap` / `columns` / `rows`。
 
 ### 3.2 基础控件
 
@@ -204,7 +303,7 @@ data 里取；`text` 字段同理。
 | 字段 | 缺省 | 说明 |
 |---|---|---|
 | `name` | 必填 | 控件名，同时是滚动目标名 |
-| `height` | 200 | 视口高度（点） |
+| `height` | 200 | 视口高度；数字 / 百分比 / `"auto"` / `{{path}}` |
 | `padding` | 0 | 客户区以内的内容留白 |
 | `gap` | 主题值 | 子节点间距 |
 | `client_gap` | 主题值 | 客户区与控件边界的间隙 |

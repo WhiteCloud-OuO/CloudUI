@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cloud_ui_core::{Edges, GridTrack, NodeId, Rect};
+use cloud_ui_core::{Align, Axis, Edges, GridTrack, Justify, NodeId, Rect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use windows::Win32::Foundation::HWND;
@@ -46,9 +46,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use crate::app::{AppEvent, Context, CursorKind, MouseButton, WindowOptions};
 use crate::view::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox,
-    CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, HEADER_HEIGHT,
+    CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, GridStyle, HEADER_HEIGHT,
     LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER, ScrollablePageState,
-    StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, TitleBarButtons, View,
+    ScrollablePageStyle, StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme,
+    TitleBarButtons, View,
 };
 use cloud_ui_render::Color;
 use cloud_ui_text::TextType;
@@ -76,8 +77,12 @@ enum LayoutRoot {
 /// 应用界面文件。
 pub struct AppLayout {
     window: WindowSpec,
-    page: Node,
+    page: ParsedNode,
     state: LayoutState,
+    /// 根页面内容超出窗口时是否自动纵向滚动。
+    scroll: bool,
+    /// 根滚动视口的偏移状态。
+    page_scroll: ScrollablePageState,
     /// `custom` 节点名 → 后端注册的 Rust 构建器（画布 / 动态控件例外）。
     custom: CustomRegistry,
     /// 解析时收集的 `{{path}}` 绑定；`build` 前用它校验 data。
@@ -562,18 +567,232 @@ struct WindowSpec {
     allow_resize: bool,
 }
 
+/// JSON 里的尺寸值：固定点 / 百分比 / 自动 / `{{path}}` 数据绑定。
+#[derive(Debug, Clone, PartialEq)]
+enum Dimension {
+    Fixed(f32),
+    Percent(f32),
+    Auto,
+    Binding(String),
+}
+
+/// 解析后的尺寸值。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ResolvedDimension {
+    Points(f32),
+    Percent(f32),
+    Auto,
+}
+
+impl Dimension {
+    fn resolve(&self, data: &Value) -> Option<ResolvedDimension> {
+        match self {
+            Self::Fixed(value) => Some(ResolvedDimension::Points(*value)),
+            Self::Percent(ratio) => Some(ResolvedDimension::Percent(*ratio)),
+            Self::Auto => Some(ResolvedDimension::Auto),
+            Self::Binding(path) => lookup_value(data, path)
+                .and_then(Value::as_f64)
+                .map(|value| ResolvedDimension::Points(value as f32))
+                .or_else(|| {
+                    tracing::warn!(path, "布局尺寸绑定缺失或不是数字");
+                    None
+                }),
+        }
+    }
+}
+
+/// 所有流式节点共用的尺寸 / flex 属性。
+#[derive(Debug, Clone, Default)]
+struct LayoutAttrs {
+    width: Option<Dimension>,
+    height: Option<Dimension>,
+    min_width: Option<f32>,
+    max_width: Option<f32>,
+    min_height: Option<f32>,
+    max_height: Option<f32>,
+    grow: Option<f32>,
+    shrink: Option<f32>,
+    align_self: Option<Align>,
+    grid_column: Option<usize>,
+    grid_row: Option<usize>,
+    column_span: Option<usize>,
+    row_span: Option<usize>,
+}
+
+impl LayoutAttrs {
+    fn apply(&self, view: &mut View, id: NodeId, data: &Value, default_min_width: Option<f32>) {
+        if let Some(width) = &self.width {
+            match width.resolve(data) {
+                Some(ResolvedDimension::Points(points)) => {
+                    view.set_width(id, points);
+                }
+                Some(ResolvedDimension::Percent(ratio)) => {
+                    view.set_width_percent(id, ratio);
+                }
+                Some(ResolvedDimension::Auto) => {
+                    view.set_width_auto(id);
+                }
+                None => {}
+            }
+        }
+        if let Some(height) = &self.height {
+            match height.resolve(data) {
+                Some(ResolvedDimension::Points(points)) => {
+                    view.set_height(id, points);
+                }
+                Some(ResolvedDimension::Percent(ratio)) => {
+                    view.set_height_percent(id, ratio);
+                }
+                Some(ResolvedDimension::Auto) => {
+                    view.set_height_auto(id);
+                }
+                None => {}
+            }
+        }
+        if let Some(min_width) = self.min_width.or(default_min_width) {
+            view.set_min_width(id, min_width);
+        }
+        if let Some(max_width) = self.max_width {
+            view.set_max_width(id, max_width);
+        }
+        if let Some(min_height) = self.min_height {
+            view.set_min_height(id, min_height);
+        }
+        if let Some(max_height) = self.max_height {
+            view.set_max_height(id, max_height);
+        }
+        if let Some(grow) = self.grow {
+            view.set_grow(id, grow);
+        }
+        if let Some(shrink) = self.shrink {
+            view.set_shrink(id, shrink);
+        }
+        if let Some(align) = self.align_self {
+            view.set_align_self(id, align);
+        }
+        if let Some(column) = self.grid_column {
+            view.set_grid_column(id, column);
+        }
+        if let Some(row) = self.grid_row {
+            view.set_grid_row(id, row);
+        }
+        if let Some(span) = self.column_span {
+            view.set_column_span(id, span);
+        }
+        if let Some(span) = self.row_span {
+            view.set_row_span(id, span);
+        }
+    }
+}
+
+/// 解析后的节点：布局属性 + 控件 / 容器内容。
+#[derive(Debug, Clone)]
+struct ParsedNode {
+    attrs: LayoutAttrs,
+    node: Node,
+}
+
+/// 容器布局类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StackKind {
+    Flex,
+    Responsive,
+    Grid,
+}
+
+/// `page` / `stem` 的布局参数；断点在构建时按窗口宽度覆盖。
+#[derive(Debug, Clone)]
+struct StackLayout {
+    kind: StackKind,
+    direction: Direction,
+    wrap: bool,
+    justify: Justify,
+    align: Align,
+    gap: f32,
+    padding: Edges,
+    columns: Vec<GridTrack>,
+    rows: Vec<GridTrack>,
+    row_gap: Option<f32>,
+    column_gap: Option<f32>,
+    min_item_width: Option<f32>,
+    /// 已按 `max_width` 从大到小排序。
+    breakpoints: Vec<Breakpoint>,
+}
+
+/// 一个响应式断点；只覆盖布局参数，不改页面树。
+#[derive(Debug, Clone, Default)]
+struct Breakpoint {
+    max_width: f32,
+    direction: Option<Direction>,
+    wrap: Option<bool>,
+    justify: Option<Justify>,
+    align: Option<Align>,
+    gap: Option<f32>,
+    padding: Option<f32>,
+    columns: Option<Vec<GridTrack>>,
+    rows: Option<Vec<GridTrack>>,
+    row_gap: Option<f32>,
+    column_gap: Option<f32>,
+    min_item_width: Option<f32>,
+}
+
+impl StackLayout {
+    /// 按窗口内容宽度应用断点；宽断点先应用，窄断点后覆盖。
+    fn resolved(&self, host_width: f32) -> Self {
+        let mut layout = self.clone();
+        for breakpoint in &self.breakpoints {
+            if host_width > breakpoint.max_width {
+                continue;
+            }
+            if let Some(value) = breakpoint.direction {
+                layout.direction = value;
+            }
+            if let Some(value) = breakpoint.wrap {
+                layout.wrap = value;
+            }
+            if let Some(value) = breakpoint.justify {
+                layout.justify = value;
+            }
+            if let Some(value) = breakpoint.align {
+                layout.align = value;
+            }
+            if let Some(value) = breakpoint.gap {
+                layout.gap = value;
+            }
+            if let Some(value) = breakpoint.padding {
+                layout.padding = Edges::all(value);
+            }
+            if let Some(value) = &breakpoint.columns {
+                layout.columns = value.clone();
+            }
+            if let Some(value) = &breakpoint.rows {
+                layout.rows = value.clone();
+            }
+            if let Some(value) = breakpoint.row_gap {
+                layout.row_gap = Some(value);
+            }
+            if let Some(value) = breakpoint.column_gap {
+                layout.column_gap = Some(value);
+            }
+            if let Some(value) = breakpoint.min_item_width {
+                layout.min_item_width = Some(value);
+            }
+        }
+        layout.breakpoints.clear();
+        layout
+    }
+}
+
 /// 布局节点。
 #[derive(Debug, Clone)]
 enum Node {
     Stack {
-        direction: Direction,
-        gap: f32,
-        padding: Edges,
-        children: Vec<Node>,
+        layout: StackLayout,
+        children: Vec<ParsedNode>,
     },
     Panel {
         padding: Option<f32>,
-        children: Vec<Node>,
+        children: Vec<ParsedNode>,
     },
     Text {
         text: String,
@@ -609,7 +828,6 @@ enum Node {
     TextBox {
         name: String,
         text: String,
-        height: f32,
         auto_wrap: Option<BoolSpec>,
         read_only: bool,
         placeholder: String,
@@ -666,12 +884,11 @@ enum Node {
     },
     ScrollablePage {
         name: String,
-        height: NumberSpec,
         padding: Option<f32>,
         gap: Option<f32>,
         client_gap: Option<f32>,
         scrollbar: Option<bool>,
-        children: Vec<Node>,
+        children: Vec<ParsedNode>,
     },
     ComboBox {
         name: String,
@@ -691,10 +908,7 @@ enum Node {
     },
     ActivePanel(ActivePanelSpec),
     Table(TableSpec),
-    Spacer {
-        width: f32,
-        height: f32,
-    },
+    Spacer,
 }
 
 /// ActivePanel 的 JSON 规格；子页面在布局加载时读入，存进 `ActivePanelState`。
@@ -917,7 +1131,7 @@ fn read_layout_text(path: &Path) -> Result<String, LayoutError> {
 }
 
 /// 解析 JSON 的纯结构部分；不加载 active_panel 子页面。
-fn parse_parts(text: &str) -> Result<(WindowSpec, Node, Vec<Binding>), LayoutError> {
+fn parse_parts(text: &str) -> Result<(WindowSpec, ParsedNode, bool, Vec<Binding>), LayoutError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value: Value = serde_json::from_str(text)
         .map_err(|error| LayoutError::new(format!("不是合法 JSON：{error}")))?;
@@ -940,14 +1154,23 @@ fn parse_parts(text: &str) -> Result<(WindowSpec, Node, Vec<Binding>), LayoutErr
     let page = root
         .get("page")
         .ok_or_else(|| LayoutError::new("缺 page 节点"))?;
+    let scroll = page
+        .get("scroll")
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| LayoutError::new("page.scroll 必须是 true / false"))
+        })
+        .transpose()?
+        .unwrap_or(true);
     let page = parse_node(page)?;
     let mut bindings = Vec::new();
     collect_bindings(&page, &mut bindings);
-    Ok((window, page, bindings))
+    Ok((window, page, scroll, bindings))
 }
 
-fn node_children(node: &Node) -> Option<&[Node]> {
-    match node {
+fn node_children(node: &ParsedNode) -> Option<&[ParsedNode]> {
+    match &node.node {
         Node::Stack { children, .. }
         | Node::Panel { children, .. }
         | Node::ScrollablePage { children, .. } => Some(children),
@@ -955,16 +1178,16 @@ fn node_children(node: &Node) -> Option<&[Node]> {
     }
 }
 
-fn contains_active_panel(node: &Node) -> bool {
-    if matches!(node, Node::ActivePanel(_)) {
+fn contains_active_panel(node: &ParsedNode) -> bool {
+    if matches!(node.node, Node::ActivePanel(_)) {
         return true;
     }
     node_children(node).is_some_and(|children| children.iter().any(contains_active_panel))
 }
 
-fn ensure_active_panel_placement(page: &Node) -> Result<(), LayoutError> {
-    fn check(node: &Node, direct_child: bool) -> Result<(), LayoutError> {
-        if let Node::ActivePanel(spec) = node
+fn ensure_active_panel_placement(page: &ParsedNode) -> Result<(), LayoutError> {
+    fn check(node: &ParsedNode, direct_child: bool) -> Result<(), LayoutError> {
+        if let Node::ActivePanel(spec) = &node.node
             && !direct_child
         {
             return Err(LayoutError::new(format!(
@@ -979,7 +1202,7 @@ fn ensure_active_panel_placement(page: &Node) -> Result<(), LayoutError> {
         }
         Ok(())
     }
-    if matches!(page, Node::ActivePanel(_)) {
+    if matches!(page.node, Node::ActivePanel(_)) {
         return Err(LayoutError::new("页面根节点不能是 active_panel"));
     }
     if let Some(children) = node_children(page) {
@@ -990,11 +1213,11 @@ fn ensure_active_panel_placement(page: &Node) -> Result<(), LayoutError> {
     Ok(())
 }
 
-fn root_active_panel_specs(page: &Node) -> Vec<ActivePanelSpec> {
+fn root_active_panel_specs(page: &ParsedNode) -> Vec<ActivePanelSpec> {
     node_children(page)
         .unwrap_or_default()
         .iter()
-        .filter_map(|child| match child {
+        .filter_map(|child| match &child.node {
             Node::ActivePanel(spec) => Some(spec.clone()),
             _ => None,
         })
@@ -1027,13 +1250,13 @@ fn read_child_layout(root: &LayoutRoot, src: &str) -> Result<(String, LayoutRoot
     }
 }
 
-fn prefix_node(node: &mut Node, prefix: &str) {
+fn prefix_node(node: &mut ParsedNode, prefix: &str) {
     let name = |value: &mut String| {
         if !value.starts_with(prefix) {
             *value = format!("{prefix}{value}");
         }
     };
-    match node {
+    match &mut node.node {
         Node::Button { name: value, .. }
         | Node::TextEdit { name: value, .. }
         | Node::TextBox { name: value, .. }
@@ -1057,7 +1280,7 @@ fn prefix_node(node: &mut Node, prefix: &str) {
         Node::ActivePanel(spec) => name(&mut spec.name),
         _ => {}
     }
-    match node {
+    match &mut node.node {
         Node::ListBox { items, .. } => {
             for item in items {
                 if let Some(action) = &mut item.action
@@ -1083,7 +1306,7 @@ impl AppLayout {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, LayoutError> {
         let path = path.as_ref();
         let text = read_layout_text(path)?;
-        let (window, page, bindings) = parse_parts(&text).map_err(|error| {
+        let (window, page, scroll, bindings) = parse_parts(&text).map_err(|error| {
             LayoutError::new(format!("布局文件 {}：{}", path.display(), error.message))
         })?;
         let base = path
@@ -1092,6 +1315,7 @@ impl AppLayout {
         Self::build_from_parts(
             window,
             page,
+            scroll,
             bindings,
             base,
             String::new(),
@@ -1107,7 +1331,7 @@ impl AppLayout {
     ///
     /// 用于 `include_str!` 的内嵌 demo / 单元测试，不读磁盘。
     pub fn parse_with_sources(text: &str, sources: &[(&str, &str)]) -> Result<Self, LayoutError> {
-        let (window, page, bindings) = parse_parts(text)?;
+        let (window, page, scroll, bindings) = parse_parts(text)?;
         let map: HashMap<String, String> = sources
             .iter()
             .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
@@ -1115,6 +1339,7 @@ impl AppLayout {
         Self::build_from_parts(
             window,
             page,
+            scroll,
             bindings,
             Some(LayoutRoot::Embedded(Rc::new(map))),
             String::new(),
@@ -1128,7 +1353,7 @@ impl AppLayout {
     /// 含 `active_panel` 的布局必须用 [`AppLayout::load`] 或
     /// [`AppLayout::parse_with_sources`]，因为子页面 `src` 要另行解析。
     pub fn parse(text: &str) -> Result<Self, LayoutError> {
-        let (window, page, bindings) = parse_parts(text)?;
+        let (window, page, scroll, bindings) = parse_parts(text)?;
         if contains_active_panel(&page) {
             return Err(LayoutError::new(
                 "active_panel 需要从文件加载（src 相对布局文件），请使用 AppLayout::load",
@@ -1141,6 +1366,8 @@ impl AppLayout {
             window,
             page,
             state,
+            scroll,
+            page_scroll: ScrollablePageState::default(),
             custom: Rc::new(RefCell::new(HashMap::new())),
             bindings,
             prefix: String::new(),
@@ -1153,7 +1380,8 @@ impl AppLayout {
     #[allow(clippy::too_many_arguments)]
     fn build_from_parts(
         window: WindowSpec,
-        mut page: Node,
+        mut page: ParsedNode,
+        scroll: bool,
         mut bindings: Vec<Binding>,
         root: Option<LayoutRoot>,
         prefix: String,
@@ -1178,6 +1406,8 @@ impl AppLayout {
             window,
             page,
             state,
+            scroll,
+            page_scroll: ScrollablePageState::default(),
             custom,
             bindings,
             prefix,
@@ -1229,13 +1459,15 @@ impl AppLayout {
                 spec.name, error.message
             ))
         })?;
-        let (sub_window, sub_page, sub_bindings) = parse_parts(&text).map_err(|error| {
-            LayoutError::new(format!("子页面 {}：{}", spec.name, error.message))
-        })?;
+        let (sub_window, sub_page, sub_scroll, sub_bindings) =
+            parse_parts(&text).map_err(|error| {
+                LayoutError::new(format!("子页面 {}：{}", spec.name, error.message))
+            })?;
         let sub_prefix = format!("{}/", self.qualified(&spec.name));
         let sub = Self::build_from_parts(
             sub_window,
             sub_page,
+            sub_scroll,
             sub_bindings,
             Some(sub_root),
             sub_prefix,
@@ -3017,6 +3249,9 @@ impl AppLayout {
         } else {
             self.window.corner_radius
         };
+        let host = view.size();
+        self.host_size = host;
+        let host_width = host.0;
         view.background_rounded(theme.background, radius);
         if self.window.title_bar {
             view.title_bar(
@@ -3032,7 +3267,46 @@ impl AppLayout {
         }
         let custom = self.custom.borrow();
         self.state.text_order.clear();
-        build_node(view, theme, data, &self.page, &mut self.state, &custom);
+        if self.scroll {
+            let title_height = if self.window.title_bar {
+                theme.title_bar().height
+            } else {
+                0.0
+            };
+            let viewport = (self.host_size.1 - title_height).max(1.0);
+            let style = ScrollablePageStyle {
+                height: viewport,
+                client_gap: 0.0,
+                gap: 0.0,
+                scrollbar: true,
+                reserve_scrollbar: false,
+                ..ScrollablePageStyle::default()
+            };
+            let page_state = self.page_scroll.clone();
+            view.scrollable_page("$page", style, page_state, |ui| {
+                build_node(
+                    ui,
+                    theme,
+                    data,
+                    &self.page,
+                    &mut self.state,
+                    &custom,
+                    host_width,
+                    None,
+                );
+            });
+        } else {
+            build_node(
+                view,
+                theme,
+                data,
+                &self.page,
+                &mut self.state,
+                &custom,
+                host_width,
+                None,
+            );
+        }
 
         if self.state.panels.is_empty() {
             return;
@@ -3108,7 +3382,16 @@ impl AppLayout {
         origin: (f32, f32),
     ) {
         self.state.text_order.clear();
-        build_node(view, theme, data, &self.page, &mut self.state, custom);
+        build_node(
+            view,
+            theme,
+            data,
+            &self.page,
+            &mut self.state,
+            custom,
+            self.host_size.0,
+            None,
+        );
         if self.state.panels.is_empty() {
             return;
         }
@@ -3131,37 +3414,60 @@ impl Drop for AppLayout {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_node(
     view: &mut View,
     theme: &Theme,
     data: &Value,
-    node: &Node,
+    node: &ParsedNode,
     state: &mut LayoutState,
     custom: &HashMap<String, CustomBuilder>,
-) {
-    match node {
-        Node::Stack {
-            direction,
-            gap,
-            padding,
-            children,
-        } => {
+    host_width: f32,
+    default_min_width: Option<f32>,
+) -> NodeId {
+    let id = match &node.node {
+        Node::Stack { layout, children } => {
+            let layout = layout.resolved(host_width);
             let style = StackStyle {
-                gap: *gap,
-                padding: *padding,
+                gap: layout.gap,
+                padding: layout.padding,
+            };
+            let child_min = if layout.kind == StackKind::Responsive {
+                layout.min_item_width
+            } else {
+                None
             };
             let add = |ui: &mut View| {
                 for child in children {
-                    build_node(ui, theme, data, child, state, custom);
+                    build_node(ui, theme, data, child, state, custom, host_width, child_min);
                 }
             };
-            match direction {
-                Direction::Row => {
-                    view.row(style, add);
+            match layout.kind {
+                StackKind::Flex => view.flex(
+                    match layout.direction {
+                        Direction::Row => Axis::Row,
+                        Direction::Column => Axis::Column,
+                    },
+                    layout.wrap,
+                    layout.justify,
+                    layout.align,
+                    style,
+                    add,
+                ),
+                StackKind::Responsive => {
+                    view.flex(Axis::Row, true, layout.justify, layout.align, style, add)
                 }
-                Direction::Column => {
-                    view.column(style, add);
-                }
+                StackKind::Grid => view.grid(
+                    GridStyle {
+                        columns: layout.columns,
+                        rows: layout.rows,
+                        gap: layout.gap,
+                        row_gap: layout.row_gap,
+                        column_gap: layout.column_gap,
+                        padding: layout.padding,
+                    },
+                    add,
+                ),
             }
         }
         Node::Panel { padding, children } => {
@@ -3171,13 +3477,11 @@ fn build_node(
             }
             view.panel(style, |ui| {
                 for child in children {
-                    build_node(ui, theme, data, child, state, custom);
+                    build_node(ui, theme, data, child, state, custom, host_width, None);
                 }
-            });
+            })
         }
-        Node::Text { text, style } => {
-            view.label(resolve(text, data), label_style(theme, *style));
-        }
+        Node::Text { text, style } => view.label(resolve(text, data), label_style(theme, *style)),
         Node::TextBlock {
             text,
             style,
@@ -3197,11 +3501,9 @@ fn build_node(
                     ellipsis: *ellipsis,
                     ..TextBlockStyle::default()
                 },
-            );
+            )
         }
-        Node::Button { name, text } => {
-            view.button(name, resolve(text, data), theme.button());
-        }
+        Node::Button { name, text } => view.button(name, resolve(text, data), theme.button()),
         Node::TextEdit {
             name,
             text,
@@ -3246,13 +3548,12 @@ fn build_node(
                     focused,
                     caret_visible,
                     false,
-                );
+                )
             }
         }
         Node::TextBox {
             name,
             text,
-            height,
             auto_wrap,
             read_only,
             placeholder,
@@ -3265,7 +3566,7 @@ fn build_node(
             opacity,
             line_spacing,
         } => {
-            let mut style = theme.text_box(*height);
+            let mut style = theme.text_box(80.0);
             if let Some(auto_wrap) = auto_wrap {
                 style.auto_line_wrap = auto_wrap.resolve(data);
             }
@@ -3292,7 +3593,7 @@ fn build_node(
                     focused,
                     caret_visible,
                     true,
-                );
+                )
             }
         }
         Node::RadioButton {
@@ -3307,7 +3608,7 @@ fn build_node(
             style.index = *index;
             style.value = value.resolve(data);
             style.enabled = *enabled;
-            view.radio_button(name, style);
+            view.radio_button(name, style)
         }
         Node::CheckBox {
             name,
@@ -3317,7 +3618,7 @@ fn build_node(
             let mut style = theme.check_box();
             style.value = value.resolve(data);
             style.enabled = *enabled;
-            view.check_box(name, style);
+            view.check_box(name, style)
         }
         Node::Switch {
             name,
@@ -3327,7 +3628,7 @@ fn build_node(
             let mut style = theme.switch();
             style.value = value.resolve(data);
             style.enabled = *enabled;
-            view.switch(name, style);
+            view.switch(name, style)
         }
         Node::NumericSlideRail {
             name,
@@ -3343,7 +3644,7 @@ fn build_node(
             style.maximum = *maximum;
             style.value = value.resolve(data).unwrap_or(*minimum as f32).round() as i64;
             style.enabled = *enabled;
-            view.numeric_slide_rail(name, style);
+            view.numeric_slide_rail(name, style)
         }
         Node::DropDownButton {
             name,
@@ -3381,19 +3682,18 @@ fn build_node(
                     Some(geometry),
                     focused,
                     caret_visible,
-                );
+                )
             } else {
-                view.drop_down_button(name, style);
+                view.drop_down_button(name, style)
             }
         }
-        Node::FlexSpacer => {
-            view.flex_spacer();
-        }
+        Node::FlexSpacer => view.flex_spacer(),
         Node::Custom { name } => {
             if let Some(builder) = custom.get(name) {
-                builder(view, theme, data, name);
+                builder(view, theme, data, name)
             } else {
                 tracing::warn!(name, "custom 节点没有注册 Rust 构建器，跳过");
+                view.spacer(0.0, 0.0)
             }
         }
         Node::ListBox {
@@ -3418,18 +3718,21 @@ fn build_node(
                 })
                 .collect();
             let list_state = state.lists.entry(name.clone()).or_default().clone();
-            view.list_box(name, &items, theme.list_box(*height), list_state);
+            view.list_box(name, &items, theme.list_box(*height), list_state)
         }
         Node::ScrollablePage {
             name,
-            height,
             padding,
             gap,
             client_gap,
             scrollbar,
             children,
         } => {
-            let mut style = theme.scrollable_page(height.resolve(data).unwrap_or(200.0).max(1.0));
+            let height = match node.attrs.height.as_ref().and_then(|h| h.resolve(data)) {
+                Some(ResolvedDimension::Points(points)) => points.max(1.0),
+                _ => 200.0,
+            };
+            let mut style = theme.scrollable_page(height);
             if let Some(padding) = padding {
                 style.padding = Edges::all(*padding);
             }
@@ -3445,9 +3748,9 @@ fn build_node(
             let page_state = state.pages.entry(name.clone()).or_default().clone();
             view.scrollable_page(name, style, page_state, |ui| {
                 for child in children {
-                    build_node(ui, theme, data, child, state, custom);
+                    build_node(ui, theme, data, child, state, custom, host_width, None);
                 }
-            });
+            })
         }
         Node::ComboBox {
             name,
@@ -3488,10 +3791,11 @@ fn build_node(
                 combo.set_items(resolved);
             }
             combo.set_display_state(focused, caret_visible);
-            combo.view(view);
+            let id = combo.view(view);
             if let Some((editor, geometry, style)) = combo.edit_state() {
                 state.register_text_editor(&edit_name, editor, geometry, &style);
             }
+            id
         }
         Node::CalendarBox {
             name,
@@ -3512,7 +3816,7 @@ fn build_node(
             let style = calendar.style_mut();
             *style = CalendarStyle::from_theme(*theme);
             style.button.width = *width;
-            calendar.view(view);
+            calendar.view(view)
         }
         Node::Table(spec) => {
             let mut style = TableStyle::new(spec.columns.clone());
@@ -3552,14 +3856,16 @@ fn build_node(
             if spec.full_width {
                 view.set_width_percent(table, 1.0);
             }
+            table
         }
-        Node::Spacer { width, height } => {
-            view.spacer(*width, *height);
-        }
+        Node::Spacer => view.spacer(0.0, 0.0),
         Node::ActivePanel(_) => {
             // 由 AppLayout::build 的顶层覆盖层统一构建，不进入普通流。
+            view.spacer(0.0, 0.0)
         }
-    }
+    };
+    node.attrs.apply(view, id, data, default_min_width);
+    id
 }
 
 fn add_table_cell(
@@ -3869,8 +4175,8 @@ fn panel_changed_event(name: &str, rect: Rect, collapsed: bool) -> LayoutEvent {
     }
 }
 
-fn collect_state(node: &Node, state: &mut LayoutState) {
-    match node {
+fn collect_state(node: &ParsedNode, state: &mut LayoutState) {
+    match &node.node {
         Node::ListBox {
             name,
             items,
@@ -3959,8 +4265,17 @@ fn collect_number_binding(value: &NumberSpec, location: String, bindings: &mut V
     }
 }
 
-fn collect_bindings(node: &Node, bindings: &mut Vec<Binding>) {
-    match node {
+fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
+    for (field, dimension) in [("width", &node.attrs.width), ("height", &node.attrs.height)] {
+        if let Some(Dimension::Binding(path)) = dimension {
+            bindings.push(Binding {
+                path: path.clone(),
+                kind: BindingKind::Number,
+                location: format!("控件尺寸 {field}"),
+            });
+        }
+    }
+    match &node.node {
         Node::Stack { children, .. } | Node::Panel { children, .. } => {
             for child in children {
                 collect_bindings(child, bindings);
@@ -4028,13 +4343,7 @@ fn collect_bindings(node: &Node, bindings: &mut Vec<Binding>) {
                 }
             }
         }
-        Node::ScrollablePage {
-            name,
-            height,
-            children,
-            ..
-        } => {
-            collect_number_binding(height, format!("scrollable_page {name}.height"), bindings);
+        Node::ScrollablePage { children, .. } => {
             for child in children {
                 collect_bindings(child, bindings);
             }
@@ -4059,7 +4368,7 @@ fn collect_bindings(node: &Node, bindings: &mut Vec<Binding>) {
                 }
             }
         }
-        Node::Custom { .. } | Node::FlexSpacer | Node::Spacer { .. } => {}
+        Node::Custom { .. } | Node::FlexSpacer | Node::Spacer => {}
         Node::ActivePanel(spec) => {
             if !spec.title.trim().is_empty() {
                 collect_text_bindings(&spec.title, format!("active_panel {}", spec.name), bindings);
@@ -4068,13 +4377,13 @@ fn collect_bindings(node: &Node, bindings: &mut Vec<Binding>) {
     }
 }
 
-fn validate_unique_names(node: &Node) -> Result<(), LayoutError> {
+fn validate_unique_names(node: &ParsedNode) -> Result<(), LayoutError> {
     fn walk(
-        node: &Node,
+        node: &ParsedNode,
         names: &mut HashSet<String>,
         radios: &mut HashMap<(String, u64), String>,
     ) -> Result<(), LayoutError> {
-        let name = match node {
+        let name = match &node.node {
             Node::ListBox { name, .. }
             | Node::ScrollablePage { name, .. }
             | Node::ComboBox { name, .. }
@@ -4092,14 +4401,14 @@ fn validate_unique_names(node: &Node) -> Result<(), LayoutError> {
         }
         if let Node::RadioButton {
             name, group, index, ..
-        } = node
+        } = &node.node
             && let Some(previous) = radios.insert((group.clone(), *index), name.clone())
         {
             return Err(LayoutError::new(format!(
                 "单选按钮 {name} 与 {previous} 的 group `{group}` / index {index} 重复"
             )));
         }
-        match node {
+        match &node.node {
             Node::Stack { children, .. }
             | Node::Panel { children, .. }
             | Node::ScrollablePage { children, .. } => {
@@ -4194,13 +4503,14 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
     })
 }
 
-fn parse_node(value: &Value) -> Result<Node, LayoutError> {
+fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
     let object = value
         .as_object()
         .ok_or_else(|| LayoutError::new("节点必须是对象"))?;
     let kind = object.get("type").and_then(Value::as_str).unwrap_or("stem");
+    let allow_common = kind != "active_panel";
     let allowed: Option<&[&str]> = match kind {
-        "page" | "stem" => Some(&["type", "layout", "padding", "children"]),
+        "page" | "stem" => Some(&["type", "layout", "padding", "children", "scroll"]),
         "panel" => Some(&["type", "padding", "children"]),
         "text" | "label" => Some(&["type", "text", "style"]),
         "text_block" => Some(&[
@@ -4317,9 +4627,14 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
         _ => None,
     };
     if let Some(allowed) = allowed {
-        allow_fields(object, kind, allowed)?;
+        allow_node_fields(object, kind, allowed, allow_common)?;
     }
-    match kind {
+    let attrs = if allow_common {
+        parse_layout_attrs(object)?
+    } else {
+        LayoutAttrs::default()
+    };
+    let node = match kind {
         "page" | "stem" => parse_stack(object),
         "panel" => parse_panel(object),
         "text" | "label" => {
@@ -4378,11 +4693,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned();
-            let height = object
-                .get("height")
-                .map(|value| number(value, "text_box.height"))
-                .transpose()?
-                .unwrap_or(80.0);
             let auto_wrap = object
                 .get("auto_wrap")
                 .map(|value| parse_bool_spec(value, "text_box.auto_wrap"))
@@ -4390,7 +4700,6 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             Ok(Node::TextBox {
                 name,
                 text,
-                height,
                 auto_wrap,
                 read_only: bool_attr(object, "read_only")?,
                 placeholder: object
@@ -4447,23 +4756,12 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             let name = required_name(object)?;
             Ok(Node::Custom { name })
         }
-        "spacer" => {
-            let width = object
-                .get("width")
-                .map(|value| number(value, "spacer.width"))
-                .transpose()?
-                .unwrap_or(0.0);
-            let height = object
-                .get("height")
-                .map(|value| number(value, "spacer.height"))
-                .transpose()?
-                .unwrap_or(0.0);
-            Ok(Node::Spacer { width, height })
-        }
+        "spacer" => Ok(Node::Spacer),
         other => Err(LayoutError::new(format!(
             "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / numeric_slide_rail / drop_down_button / list_box / scrollable_page / combo_box / calendar_box / table / active_panel / flex_spacer / custom / spacer）"
         ))),
-    }
+    }?;
+    Ok(ParsedNode { attrs, node })
 }
 
 fn allow_fields(
@@ -4550,10 +4848,6 @@ fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layou
 
 fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
-    let height = match object.get("height") {
-        None => NumberSpec::Fixed(200.0),
-        Some(value) => parse_number_spec(value, "scrollable_page.height")?,
-    };
     let padding = optional_number(object, "padding")?;
     let gap = optional_number(object, "gap")?;
     let client_gap = optional_number(object, "client_gap")?;
@@ -4561,7 +4855,6 @@ fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node
     let children = parse_children(object)?;
     Ok(Node::ScrollablePage {
         name,
-        height,
         padding,
         gap,
         client_gap,
@@ -5038,39 +5331,382 @@ fn parse_drop_down_button(object: &serde_json::Map<String, Value>) -> Result<Nod
 }
 
 fn parse_stack(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let layout = parse_stack_layout(object)?;
+    let children = parse_children(object)?;
+    Ok(Node::Stack { layout, children })
+}
+
+/// `layout` 对象允许的字段；具体类型再各自校验。
+const LAYOUT_FIELDS: &[&str] = &[
+    "type",
+    "direction",
+    "wrap",
+    "justify",
+    "align",
+    "gap",
+    "padding",
+    "columns",
+    "rows",
+    "row_gap",
+    "column_gap",
+    "min_item_width",
+    "breakpoints",
+];
+
+fn parse_stack_layout(object: &serde_json::Map<String, Value>) -> Result<StackLayout, LayoutError> {
     let layout = match object.get("layout") {
         None => None,
         Some(Value::Object(layout)) => Some(layout),
         Some(_) => return Err(LayoutError::new("layout 必须是对象")),
     };
     if let Some(layout) = layout {
-        allow_fields(layout, "layout", &["direction", "gap", "padding"])?;
+        allow_fields(layout, "layout", LAYOUT_FIELDS)?;
     }
-    let direction = match layout
-        .and_then(|layout| layout.get("direction"))
+    let kind = match layout
+        .and_then(|layout| layout.get("type"))
         .and_then(Value::as_str)
     {
-        None | Some("column") => Direction::Column,
-        Some("row") => Direction::Row,
+        None | Some("flex") => StackKind::Flex,
+        Some("responsive") => StackKind::Responsive,
+        Some("grid") => StackKind::Grid,
         Some(other) => {
             return Err(LayoutError::new(format!(
-                "layout.direction 只支持 row / column，读到 {other}"
+                "layout.type 只支持 flex / responsive / grid，读到 {other}"
             )));
         }
     };
-    let gap = layout
-        .and_then(|layout| layout.get("gap"))
-        .map(|value| number(value, "layout.gap"))
-        .transpose()?
-        .unwrap_or(0.0);
+    if let Some(layout) = layout {
+        let invalid: &[&str] = match kind {
+            StackKind::Flex => &["columns", "rows", "row_gap", "column_gap", "min_item_width"],
+            StackKind::Responsive => &[
+                "direction",
+                "wrap",
+                "columns",
+                "rows",
+                "row_gap",
+                "column_gap",
+            ],
+            StackKind::Grid => &["direction", "wrap", "justify", "align", "min_item_width"],
+        };
+        for field in invalid {
+            if layout.contains_key(*field) {
+                return Err(LayoutError::new(format!(
+                    "layout.{field} 不能用于 {} 布局",
+                    match kind {
+                        StackKind::Flex => "flex",
+                        StackKind::Responsive => "responsive",
+                        StackKind::Grid => "grid",
+                    }
+                )));
+            }
+        }
+    }
+    let direction = match kind {
+        StackKind::Responsive => Direction::Row,
+        _ => parse_direction(layout)?,
+    };
+    let wrap = match kind {
+        StackKind::Responsive => true,
+        _ => layout
+            .and_then(|layout| layout.get("wrap"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    let justify = parse_justify(layout)?;
+    let align = parse_align(layout)?.unwrap_or(match direction {
+        Direction::Row => Align::Center,
+        Direction::Column => Align::Start,
+    });
+    let gap = parse_gap(layout, "layout.gap")?;
     let padding = parse_padding(object, layout)?;
-    let children = parse_children(object)?;
-    Ok(Node::Stack {
+    let columns = parse_columns(layout, kind)?;
+    let rows = parse_rows(layout)?;
+    let row_gap = layout
+        .map(|layout| optional_number(layout, "row_gap"))
+        .transpose()?
+        .flatten();
+    let column_gap = layout
+        .map(|layout| optional_number(layout, "column_gap"))
+        .transpose()?
+        .flatten();
+    let min_item_width = layout
+        .map(|layout| optional_number(layout, "min_item_width"))
+        .transpose()?
+        .flatten();
+    if let Some(width) = min_item_width
+        && width < 0.0
+    {
+        return Err(LayoutError::new("layout.min_item_width 不能为负数"));
+    }
+    let breakpoints = parse_breakpoints(layout, kind)?;
+    Ok(StackLayout {
+        kind,
         direction,
+        wrap,
+        justify,
+        align,
         gap,
         padding,
-        children,
+        columns,
+        rows,
+        row_gap,
+        column_gap,
+        min_item_width,
+        breakpoints,
     })
+}
+
+fn parse_direction(
+    layout: Option<&serde_json::Map<String, Value>>,
+) -> Result<Direction, LayoutError> {
+    match layout
+        .and_then(|layout| layout.get("direction"))
+        .and_then(Value::as_str)
+    {
+        None | Some("column") => Ok(Direction::Column),
+        Some("row") => Ok(Direction::Row),
+        Some(other) => Err(LayoutError::new(format!(
+            "layout.direction 只支持 row / column，读到 {other}"
+        ))),
+    }
+}
+
+fn parse_justify(layout: Option<&serde_json::Map<String, Value>>) -> Result<Justify, LayoutError> {
+    match layout
+        .and_then(|layout| layout.get("justify"))
+        .and_then(Value::as_str)
+    {
+        None | Some("start") => Ok(Justify::Start),
+        Some("center") => Ok(Justify::Center),
+        Some("end") => Ok(Justify::End),
+        Some("space-between") => Ok(Justify::SpaceBetween),
+        Some("space-around") => Ok(Justify::SpaceAround),
+        Some("space-evenly") => Ok(Justify::SpaceEvenly),
+        Some(other) => Err(LayoutError::new(format!(
+            "layout.justify 只支持 start / center / end / space-between / space-around / space-evenly，读到 {other}"
+        ))),
+    }
+}
+
+fn parse_align(
+    layout: Option<&serde_json::Map<String, Value>>,
+) -> Result<Option<Align>, LayoutError> {
+    match layout
+        .and_then(|layout| layout.get("align"))
+        .and_then(Value::as_str)
+    {
+        None => Ok(None),
+        Some("start") => Ok(Some(Align::Start)),
+        Some("center") => Ok(Some(Align::Center)),
+        Some("end") => Ok(Some(Align::End)),
+        Some("stretch") => Ok(Some(Align::Stretch)),
+        Some(other) => Err(LayoutError::new(format!(
+            "layout.align 只支持 start / center / end / stretch，读到 {other}"
+        ))),
+    }
+}
+
+fn parse_gap(
+    layout: Option<&serde_json::Map<String, Value>>,
+    field: &str,
+) -> Result<f32, LayoutError> {
+    Ok(layout
+        .and_then(|layout| layout.get("gap"))
+        .map(|value| number(value, field))
+        .transpose()?
+        .unwrap_or(0.0)
+        .max(0.0))
+}
+
+fn parse_columns(
+    layout: Option<&serde_json::Map<String, Value>>,
+    kind: StackKind,
+) -> Result<Vec<GridTrack>, LayoutError> {
+    let Some(layout) = layout else {
+        return Ok(if kind == StackKind::Grid {
+            vec![GridTrack::Fraction(1.0)]
+        } else {
+            Vec::new()
+        });
+    };
+    match layout.get("columns") {
+        None => Ok(if kind == StackKind::Grid {
+            vec![GridTrack::Fraction(1.0)]
+        } else {
+            Vec::new()
+        }),
+        Some(Value::Array(columns)) => columns
+            .iter()
+            .enumerate()
+            .map(|(index, value)| parse_track(value, &format!("layout.columns[{index}]")))
+            .collect(),
+        Some(value) => {
+            let count = number(value, "layout.columns")?;
+            if !count.is_finite() || count < 0.0 || count.fract() != 0.0 {
+                return Err(LayoutError::new("layout.columns 必须是正整数或轨道数组"));
+            }
+            let count = count as usize;
+            if count == 0 {
+                return Err(LayoutError::new("layout.columns 不能为 0"));
+            }
+            Ok(vec![GridTrack::Fraction(1.0); count])
+        }
+    }
+}
+
+fn parse_rows(
+    layout: Option<&serde_json::Map<String, Value>>,
+) -> Result<Vec<GridTrack>, LayoutError> {
+    let Some(layout) = layout else {
+        return Ok(Vec::new());
+    };
+    let Some(rows) = layout.get("rows") else {
+        return Ok(Vec::new());
+    };
+    let rows = rows
+        .as_array()
+        .ok_or_else(|| LayoutError::new("layout.rows 必须是轨道数组"))?;
+    rows.iter()
+        .enumerate()
+        .map(|(index, value)| parse_track(value, &format!("layout.rows[{index}]")))
+        .collect()
+}
+
+fn parse_breakpoints(
+    layout: Option<&serde_json::Map<String, Value>>,
+    kind: StackKind,
+) -> Result<Vec<Breakpoint>, LayoutError> {
+    let Some(layout) = layout else {
+        return Ok(Vec::new());
+    };
+    let Some(breakpoints) = layout.get("breakpoints") else {
+        return Ok(Vec::new());
+    };
+    let breakpoints = breakpoints
+        .as_array()
+        .ok_or_else(|| LayoutError::new("layout.breakpoints 必须是数组"))?;
+    let mut parsed = Vec::with_capacity(breakpoints.len());
+    for (index, value) in breakpoints.iter().enumerate() {
+        let field = format!("layout.breakpoints[{index}]");
+        let object = value
+            .as_object()
+            .ok_or_else(|| LayoutError::new(format!("{field} 必须是对象")))?;
+        allow_fields(
+            object,
+            &field,
+            &[
+                "max_width",
+                "direction",
+                "wrap",
+                "justify",
+                "align",
+                "gap",
+                "padding",
+                "columns",
+                "rows",
+                "row_gap",
+                "column_gap",
+                "min_item_width",
+            ],
+        )?;
+        let max_width = object
+            .get("max_width")
+            .map(|value| number(value, &format!("{field}.max_width")))
+            .transpose()?
+            .ok_or_else(|| LayoutError::new(format!("{field}.max_width 是必填字段")))?;
+        if max_width <= 0.0 {
+            return Err(LayoutError::new(format!("{field}.max_width 必须是正数")));
+        }
+        let has = |field: &str| object.contains_key(field);
+        match kind {
+            StackKind::Grid
+                if has("direction") || has("wrap") || has("justify") || has("align") =>
+            {
+                return Err(LayoutError::new(format!(
+                    "{field} 在 grid 布局里不能覆盖 direction / wrap / justify / align"
+                )));
+            }
+            StackKind::Flex if has("columns") || has("rows") || has("min_item_width") => {
+                return Err(LayoutError::new(format!(
+                    "{field} 在 flex 布局里不能覆盖 columns / rows / min_item_width"
+                )));
+            }
+            StackKind::Responsive
+                if has("direction") || has("wrap") || has("columns") || has("rows") =>
+            {
+                return Err(LayoutError::new(format!(
+                    "{field} 在 responsive 布局里不能覆盖 direction / wrap / columns / rows"
+                )));
+            }
+            _ => {}
+        }
+        let direction = if has("direction") {
+            Some(parse_direction(Some(object))?)
+        } else {
+            None
+        };
+        let wrap =
+            match object.get("wrap") {
+                None => None,
+                Some(value) => Some(value.as_bool().ok_or_else(|| {
+                    LayoutError::new(format!("{field}.wrap 必须是 true / false"))
+                })?),
+            };
+        let justify = if has("justify") {
+            Some(parse_justify(Some(object))?)
+        } else {
+            None
+        };
+        let align = if has("align") {
+            parse_align(Some(object))?
+        } else {
+            None
+        };
+        let gap = object
+            .get("gap")
+            .map(|value| number(value, &format!("{field}.gap")))
+            .transpose()?;
+        let padding = object
+            .get("padding")
+            .map(|value| number(value, &format!("{field}.padding")))
+            .transpose()?;
+        let columns = if has("columns") {
+            Some(parse_columns(Some(object), kind)?)
+        } else {
+            None
+        };
+        let rows = if has("rows") {
+            Some(parse_rows(Some(object))?)
+        } else {
+            None
+        };
+        let row_gap = optional_number(object, "row_gap")?;
+        let column_gap = optional_number(object, "column_gap")?;
+        let min_item_width = optional_number(object, "min_item_width")?;
+        if let Some(width) = min_item_width
+            && width < 0.0
+        {
+            return Err(LayoutError::new(format!(
+                "{field}.min_item_width 不能为负数"
+            )));
+        }
+        parsed.push(Breakpoint {
+            max_width,
+            direction,
+            wrap,
+            justify,
+            align,
+            gap,
+            padding,
+            columns,
+            rows,
+            row_gap,
+            column_gap,
+            min_item_width,
+        });
+    }
+    parsed.sort_by(|a, b| b.max_width.total_cmp(&a.max_width));
+    Ok(parsed)
 }
 
 fn parse_panel(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
@@ -5096,12 +5732,164 @@ fn parse_padding(
     Ok(Edges::all(padding))
 }
 
-fn parse_children(object: &serde_json::Map<String, Value>) -> Result<Vec<Node>, LayoutError> {
+fn parse_children(object: &serde_json::Map<String, Value>) -> Result<Vec<ParsedNode>, LayoutError> {
     let children = object
         .get("children")
         .and_then(Value::as_array)
         .ok_or_else(|| LayoutError::new("节点缺 children 数组"))?;
     children.iter().map(parse_node).collect()
+}
+
+/// 所有流式节点都允许的尺寸 / flex 字段。
+const COMMON_NODE_FIELDS: &[&str] = &[
+    "width",
+    "height",
+    "min_width",
+    "max_width",
+    "min_height",
+    "max_height",
+    "grow",
+    "shrink",
+    "align_self",
+    "column",
+    "row",
+    "column_span",
+    "row_span",
+];
+
+fn allow_node_fields(
+    object: &serde_json::Map<String, Value>,
+    node: &str,
+    allowed: &[&str],
+    allow_common: bool,
+) -> Result<(), LayoutError> {
+    for key in object.keys() {
+        if allowed.contains(&key.as_str())
+            || (allow_common && COMMON_NODE_FIELDS.contains(&key.as_str()))
+        {
+            continue;
+        }
+        return Err(LayoutError::new(format!(
+            "{node} 不支持字段 {key}（支持：{}）",
+            allowed.join(" / ")
+        )));
+    }
+    Ok(())
+}
+
+fn parse_layout_attrs(object: &serde_json::Map<String, Value>) -> Result<LayoutAttrs, LayoutError> {
+    let width = object
+        .get("width")
+        .map(|value| parse_dimension(value, "width"))
+        .transpose()?;
+    let height = object
+        .get("height")
+        .map(|value| parse_dimension(value, "height"))
+        .transpose()?;
+    let min_width = optional_non_negative(object, "min_width")?;
+    let max_width = optional_non_negative(object, "max_width")?;
+    let min_height = optional_non_negative(object, "min_height")?;
+    let max_height = optional_non_negative(object, "max_height")?;
+    if let (Some(min), Some(max)) = (min_width, max_width)
+        && min > max
+    {
+        return Err(LayoutError::new("min_width 不能大于 max_width"));
+    }
+    if let (Some(min), Some(max)) = (min_height, max_height)
+        && min > max
+    {
+        return Err(LayoutError::new("min_height 不能大于 max_height"));
+    }
+    let grow = optional_non_negative(object, "grow")?;
+    let shrink = optional_non_negative(object, "shrink")?;
+    let align_self = match object.get("align_self").and_then(Value::as_str) {
+        None => None,
+        Some("start") => Some(Align::Start),
+        Some("center") => Some(Align::Center),
+        Some("end") => Some(Align::End),
+        Some("stretch") => Some(Align::Stretch),
+        Some(other) => {
+            return Err(LayoutError::new(format!(
+                "align_self 只支持 start / center / end / stretch，读到 {other}"
+            )));
+        }
+    };
+    let grid_column = optional_index(object, "column")?;
+    let grid_row = optional_index(object, "row")?;
+    let column_span = optional_index(object, "column_span")?;
+    let row_span = optional_index(object, "row_span")?;
+    if let Some(span) = column_span
+        && span == 0
+    {
+        return Err(LayoutError::new("column_span 必须大于 0"));
+    }
+    if let Some(span) = row_span
+        && span == 0
+    {
+        return Err(LayoutError::new("row_span 必须大于 0"));
+    }
+    Ok(LayoutAttrs {
+        width,
+        height,
+        min_width,
+        max_width,
+        min_height,
+        max_height,
+        grow,
+        shrink,
+        align_self,
+        grid_column,
+        grid_row,
+        column_span,
+        row_span,
+    })
+}
+
+fn parse_dimension(value: &Value, field: &str) -> Result<Dimension, LayoutError> {
+    if let Some(number) = value.as_f64().filter(|value| value.is_finite()) {
+        return Ok(Dimension::Fixed((number as f32).max(0.0)));
+    }
+    let Some(text) = value.as_str() else {
+        return Err(LayoutError::new(format!(
+            "{field} 必须是数字、百分比、auto 或 {{{{path}}}}"
+        )));
+    };
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("auto") {
+        return Ok(Dimension::Auto);
+    }
+    if let Some(percent) = text.strip_suffix('%') {
+        let percent = percent
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| LayoutError::new(format!("{field} 百分比格式不正确")))?;
+        if !(0.0..=100.0).contains(&percent) {
+            return Err(LayoutError::new(format!("{field} 百分比必须在 0–100 之间")));
+        }
+        return Ok(Dimension::Percent(percent / 100.0));
+    }
+    if let Some(path) = binding_path(text) {
+        return Ok(Dimension::Binding(path.to_owned()));
+    }
+    text.parse::<f32>()
+        .map(|value| Dimension::Fixed(value.max(0.0)))
+        .map_err(|_| LayoutError::new(format!("{field} 必须是数字、百分比、auto 或 {{{{path}}}}")))
+}
+
+fn optional_non_negative(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<Option<f32>, LayoutError> {
+    let value = object
+        .get(field)
+        .map(|value| number(value, field))
+        .transpose()?;
+    if let Some(value) = value
+        && value < 0.0
+    {
+        return Err(LayoutError::new(format!("{field} 不能为负数")));
+    }
+    Ok(value)
 }
 
 fn required_name(object: &serde_json::Map<String, Value>) -> Result<String, LayoutError> {
@@ -5402,6 +6190,228 @@ mod tests {
     }
 
     #[test]
+    fn layout_size_attrs_drive_percent_and_grow() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "layout": { "direction": "row", "gap": 10, "align": "stretch" },
+                    "children": [
+                        { "type": "panel", "width": "25%", "height": 50, "children": [] },
+                        { "type": "panel", "width": "25%", "height": 50, "children": [] },
+                        { "type": "panel", "grow": 1, "height": 50, "children": [] }
+                    ]
+                }
+            }"#,
+        )
+        .expect("尺寸属性");
+        let document = build_document(&mut layout, 400.0, 300.0);
+        let mut rects = Vec::new();
+        panel_rects(&document.elements, &mut rects, (400.0, 300.0));
+        assert_eq!(rects.len(), 3, "应有三块面板");
+        assert!((rects[0].2 - 100.0).abs() < 0.5, "25% 宽 = 100");
+        assert!((rects[1].0 - 110.0).abs() < 0.5, "第二块 x = 100 + gap");
+        assert!((rects[2].2 - 180.0).abs() < 0.5, "grow 吃掉剩余宽度");
+    }
+
+    #[test]
+    fn layout_size_binding_resolves_to_points() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "children": [{
+                        "type": "panel",
+                        "width": "{{w}}",
+                        "height": "{{h}}",
+                        "children": []
+                    }]
+                }
+            }"#,
+        )
+        .expect("尺寸绑定");
+        let mut view = View::new(400.0, 300.0);
+        let theme = Theme::dark();
+        layout.build(
+            &mut view,
+            &theme,
+            &serde_json::json!({ "w": 120, "h": 40 }),
+            false,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let mut rects = Vec::new();
+        panel_rects(&document.elements, &mut rects, (400.0, 300.0));
+        assert_eq!(rects.len(), 1);
+        assert!((rects[0].2 - 120.0).abs() < 0.5);
+        assert!((rects[0].3 - 40.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn breakpoints_switch_direction_by_window_width() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": {
+                        "direction": "column",
+                        "gap": 10,
+                        "breakpoints": [{ "max_width": 320, "direction": "row" }]
+                    },
+                    "children": [
+                        { "type": "panel", "width": 50, "height": 40, "children": [] },
+                        { "type": "panel", "width": 50, "height": 40, "children": [] }
+                    ]
+                }
+            }"#,
+        )
+        .expect("断点布局");
+
+        let wide = build_document(&mut layout, 500.0, 300.0);
+        let mut wide_rects = Vec::new();
+        panel_rects(&wide.elements, &mut wide_rects, (500.0, 300.0));
+        assert!(
+            (wide_rects[0].0 - wide_rects[1].0).abs() < 0.5,
+            "宽窗口纵向"
+        );
+        assert!(wide_rects[1].1 > wide_rects[0].1);
+
+        let narrow = build_document(&mut layout, 300.0, 300.0);
+        let mut narrow_rects = Vec::new();
+        panel_rects(&narrow.elements, &mut narrow_rects, (300.0, 300.0));
+        assert!(
+            (narrow_rects[0].1 - narrow_rects[1].1).abs() < 0.5,
+            "窄窗口横向"
+        );
+        assert!(narrow_rects[1].0 > narrow_rects[0].0);
+    }
+
+    #[test]
+    fn responsive_layout_wraps_at_min_item_width() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": { "type": "responsive", "min_item_width": 150, "gap": 10 },
+                    "children": [
+                        { "type": "panel", "height": 40, "children": [] },
+                        { "type": "panel", "height": 40, "children": [] },
+                        { "type": "panel", "height": 40, "children": [] }
+                    ]
+                }
+            }"#,
+        )
+        .expect("响应式布局");
+
+        let wide = build_document(&mut layout, 600.0, 300.0);
+        let mut wide_rects = Vec::new();
+        panel_rects(&wide.elements, &mut wide_rects, (600.0, 300.0));
+        assert!(
+            (wide_rects[0].1 - wide_rects[2].1).abs() < 0.5,
+            "宽窗口一行"
+        );
+        assert!((wide_rects[0].2 - 150.0).abs() < 0.5, "最小项宽生效");
+
+        let narrow = build_document(&mut layout, 400.0, 300.0);
+        let mut narrow_rects = Vec::new();
+        panel_rects(&narrow.elements, &mut narrow_rects, (400.0, 300.0));
+        assert!(narrow_rects[2].1 > narrow_rects[0].1, "窄窗口第三项换行");
+    }
+
+    #[test]
+    fn grid_breakpoint_changes_column_count() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": {
+                        "type": "grid",
+                        "columns": ["1fr", "1fr"],
+                        "gap": 10,
+                        "breakpoints": [{ "max_width": 300, "columns": ["1fr"] }]
+                    },
+                    "children": [
+                        { "type": "panel", "height": 40, "children": [] },
+                        { "type": "panel", "height": 40, "children": [] }
+                    ]
+                }
+            }"#,
+        )
+        .expect("网格布局");
+
+        let wide = build_document(&mut layout, 500.0, 300.0);
+        let mut wide_rects = Vec::new();
+        panel_rects(&wide.elements, &mut wide_rects, (500.0, 300.0));
+        assert!(
+            (wide_rects[0].1 - wide_rects[1].1).abs() < 0.5,
+            "宽窗口两列"
+        );
+        assert!(wide_rects[1].0 > wide_rects[0].0);
+
+        let narrow = build_document(&mut layout, 300.0, 300.0);
+        let mut narrow_rects = Vec::new();
+        panel_rects(&narrow.elements, &mut narrow_rects, (300.0, 300.0));
+        assert!(narrow_rects[1].1 > narrow_rects[0].1, "窄窗口单列换行");
+    }
+
+    #[test]
+    fn root_page_scrolls_when_content_overflows() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [{ "type": "spacer", "height": 600 }] }
+            }"#,
+        )
+        .expect("根滚动");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        assert!(
+            document
+                .scroll_targets
+                .iter()
+                .any(|target| target.name == "$page" && target.max > 0.0),
+            "内容超高时应登记根滚动目标"
+        );
+
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "children": [{ "type": "spacer", "height": 600 }]
+                }
+            }"#,
+        )
+        .expect("关闭根滚动");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        assert!(
+            !document
+                .scroll_targets
+                .iter()
+                .any(|target| target.name == "$page"),
+            "scroll: false 不应登记根滚动目标"
+        );
+    }
+
+    #[test]
+    fn root_scroll_places_following_siblings_after_tall_content() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "children": [
+                        {
+                            "type": "stem",
+                            "layout": { "direction": "column" },
+                            "children": [{ "type": "spacer", "height": 600 }]
+                        },
+                        { "type": "label", "text": "tail" }
+                    ]
+                }
+            }"#,
+        )
+        .expect("根滚动布局");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        let (_, y) = text_position(&document.elements, "tail").expect("tail 标签");
+        assert!(y > 500.0, "尾部标签应排在超高内容之后，实际 y={y}");
+    }
+
+    #[test]
     fn resolves_nested_data() {
         let data = serde_json::json!({ "user": { "name": "Ada" }, "n": 3 });
         assert_eq!(resolve("{{ user.name }} / {{n}}", &data), "Ada / 3");
@@ -5494,7 +6504,7 @@ mod tests {
 
         assert!(document.regions.iter().any(|region| region.name == "combo"));
         assert!(document.regions.iter().any(|region| region.name == "date"));
-        assert!(document.elements.iter().any(|element| matches!(
+        assert!(any_element(&document.elements, &|element| matches!(
             element,
             cloud_ui_render::Element::ListBox(list) if list.region_name == "recent"
         )));
@@ -5560,7 +6570,7 @@ mod tests {
         layout.build(&mut view, &theme, &data, false);
         let document =
             view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
-        assert!(document.elements.iter().any(|element| matches!(
+        assert!(any_element(&document.elements, &|element| matches!(
             element,
             cloud_ui_render::Element::Text { text, .. } if text == "自定义画布"
         )));
@@ -5664,18 +6674,18 @@ mod tests {
             }"#,
         )
         .expect("calendar layout");
-        let Node::Stack { children, .. } = &layout.page else {
+        let Node::Stack { children, .. } = &layout.page.node else {
             panic!("根应是 stack");
         };
         let Node::CalendarBox {
             month_mode: plain, ..
-        } = &children[0]
+        } = &children[0].node
         else {
             panic!("第一个节点应是 calendar_box");
         };
         let Node::CalendarBox {
             month_mode: months, ..
-        } = &children[1]
+        } = &children[1].node
         else {
             panic!("第二个节点应是 calendar_box");
         };
@@ -5710,10 +6720,10 @@ mod tests {
             }"#,
         )
         .expect("table layout");
-        let Node::Stack { children, .. } = &layout.page else {
+        let Node::Stack { children, .. } = &layout.page.node else {
             panic!("根应是 stack");
         };
-        let Node::Table(table) = &children[0] else {
+        let Node::Table(table) = &children[0].node else {
             panic!("第一个节点应是表格");
         };
         assert_eq!(
@@ -5817,6 +6827,81 @@ mod tests {
     fn panel_view(layout: &mut AppLayout, data: &Value) -> cloud_ui_render::Document {
         let mut view = View::new(640.0, 480.0);
         layout.build(&mut view, &Theme::light(), data, false);
+        view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25))
+    }
+
+    fn any_element(
+        elements: &[cloud_ui_render::Element],
+        predicate: &dyn Fn(&cloud_ui_render::Element) -> bool,
+    ) -> bool {
+        elements.iter().any(|element| {
+            predicate(element)
+                || match element {
+                    cloud_ui_render::Element::SelfDrawingPanel(panel) => {
+                        any_element(&panel.children, predicate)
+                            || any_element(&panel.draw, predicate)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
+    fn panel_rects(
+        elements: &[cloud_ui_render::Element],
+        out: &mut Vec<(f32, f32, f32, f32)>,
+        viewport: (f32, f32),
+    ) {
+        for element in elements {
+            match element {
+                cloud_ui_render::Element::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    ..
+                } if *radius > 0.0
+                    && !(*width >= viewport.0 - 0.5 && *height >= viewport.1 - 0.5) =>
+                {
+                    out.push((*x, *y, *width, *height));
+                }
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => {
+                    panel_rects(&panel.children, out, viewport);
+                    panel_rects(&panel.draw, out, viewport);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn text_position(elements: &[cloud_ui_render::Element], needle: &str) -> Option<(f32, f32)> {
+        for element in elements {
+            match element {
+                cloud_ui_render::Element::Text { x, y, text, .. } if text == needle => {
+                    return Some((*x, *y));
+                }
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => {
+                    if let Some(position) = text_position(&panel.children, needle) {
+                        return Some(position);
+                    }
+                    if let Some(position) = text_position(&panel.draw, needle) {
+                        return Some(position);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn build_document(
+        layout: &mut AppLayout,
+        width: f32,
+        height: f32,
+    ) -> cloud_ui_render::Document {
+        let mut view = View::new(width, height);
+        let theme = Theme::dark();
+        layout.build(&mut view, &theme, &serde_json::json!({}), false);
         view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25))
     }
 
