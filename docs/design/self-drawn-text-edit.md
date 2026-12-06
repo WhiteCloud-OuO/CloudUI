@@ -140,6 +140,7 @@ struct TextEditState {
 - `Home/End` 到当前视觉行首 / 行尾，`Ctrl+Home/End` 到全文首 / 尾；
 - `Ctrl+A/C/X/V`，以及 `Ctrl+Insert` 复制、`Shift+Insert` 粘贴、`Shift+Delete` 剪切；
 - `Ctrl+Z` 撤销，`Ctrl+Y` / `Ctrl+Shift+Z` 重做；
+- `菜单键` / `Shift+F10` 在光标处打开编辑菜单；
 - `Text` 插入字符；
 - 单行 `Enter` 提交，多行插入换行；
 - 编辑框消费后不再交给普通控件；

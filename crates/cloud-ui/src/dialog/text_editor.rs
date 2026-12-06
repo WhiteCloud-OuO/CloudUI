@@ -17,8 +17,8 @@ use windows::Win32::UI::Input::Ime::{
     ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_END,
-    VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, VK_APPS, VK_BACK, VK_CONTROL, VK_DELETE,
+    VK_END, VK_ESCAPE, VK_F10, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDC_IBEAM, KillTimer, LoadCursorW, MSG, SetCursor, SetTimer, WM_CHAR, WM_IME_CHAR,
@@ -411,6 +411,7 @@ impl TextEditor {
         }
         let mut changed = false;
         let mut handled = false;
+        let mut open_menu = false;
         {
             let mut editor = self.editor.borrow_mut();
             match vk {
@@ -540,8 +541,15 @@ impl TextEditor {
                     handled = true;
                     changed = editor.redo();
                 }
+                v if v == VK_APPS.0 as u32 || (v == VK_F10.0 as u32 && shift) => {
+                    handled = true;
+                    open_menu = true;
+                }
                 _ => {}
             }
+        }
+        if open_menu {
+            self.show_context_menu_at_caret();
         }
         // 普通字符不消费键消息，让 `TranslateMessage` 继续生成 `WM_CHAR`。
         if !handled {
@@ -572,6 +580,25 @@ impl TextEditor {
         self.apply_tsf_events();
         self.rebuild();
         true
+    }
+
+    /// 键盘菜单键 / Shift+F10：在光标处弹出编辑菜单。
+    fn show_context_menu_at_caret(&mut self) {
+        let Some(caret) = self
+            .geometry
+            .layout
+            .borrow()
+            .as_ref()
+            .map(|layout| layout.caret)
+        else {
+            return;
+        };
+        let content = self.geometry.content.get();
+        let point = (
+            content.x + caret.x - self.geometry.scroll_x.get(),
+            content.y + caret.y - self.geometry.scroll.get(),
+        );
+        self.show_context_menu(point);
     }
 
     /// 右键：点在选区内保留选区，否则把光标挪到点击处，再弹编辑菜单。

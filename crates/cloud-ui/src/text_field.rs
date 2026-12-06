@@ -555,6 +555,14 @@ impl TextEditField {
                 changed = self.editor.borrow_mut().redo();
                 true
             }
+            0x79 if shift => {
+                self.show_context_menu(ctx);
+                true
+            }
+            0x5D => {
+                self.show_context_menu(ctx);
+                true
+            }
             _ => false,
         };
         if changed {

@@ -1710,6 +1710,25 @@ impl AppLayout {
         true
     }
 
+    /// 键盘菜单键 / Shift+F10：在光标处弹出编辑菜单。
+    fn show_text_menu_at_caret(&mut self, name: &str, owner: Option<HWND>) -> bool {
+        let Some(owner) = owner else {
+            return false;
+        };
+        let Some((_, geometry)) = self.text_edit_target(name) else {
+            return false;
+        };
+        let Some(caret) = geometry.layout.borrow().as_ref().map(|layout| layout.caret) else {
+            return false;
+        };
+        let content = geometry.content.get();
+        let point = (
+            content.x + caret.x - geometry.scroll_x.get(),
+            content.y + caret.y - geometry.scroll.get(),
+        );
+        self.show_text_menu(point, Some(owner))
+    }
+
     /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
     fn press_text_edit(&mut self, point: (f32, f32), owner: Option<HWND>, shift: bool) {
         let found = self
@@ -1977,6 +1996,11 @@ impl AppLayout {
         let Some(name) = self.state.focused_text.clone() else {
             return false;
         };
+        if let AppEvent::Key { vk, pressed: true } = event
+            && (*vk == 0x5D || (*vk == 0x79 && shift))
+        {
+            return self.show_text_menu_at_caret(&name, owner);
+        }
         if matches!(
             event,
             AppEvent::Key { pressed: true, .. }
