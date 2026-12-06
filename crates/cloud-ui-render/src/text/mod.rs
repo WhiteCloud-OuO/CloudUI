@@ -5,8 +5,9 @@ mod style;
 
 use std::collections::HashMap;
 
+use cloud_ui_text::{ShapedGlyph, ShapedLine, ShapedText};
 use cosmic_text::fontdb::{Family, ID, Query, Stretch, Style, Weight};
-use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache, SwashContent};
+use cosmic_text::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Wrap};
 
 use crate::canvas::Canvas;
 use crate::fonts::{FontLibrary, Trak, UI_FAMILY};
@@ -255,10 +256,87 @@ impl TextPainter {
         let attrs = attrs.color(style.color.to_cosmic());
         self.buffer
             .set_metrics(Metrics::new(style.size, style.line_height));
+        self.buffer.set_wrap(Wrap::None);
         self.buffer.set_size(None, None);
         self.buffer.set_text(text, &attrs, Shaping::Advanced, None);
         self.buffer.shape_until_scroll(&mut self.font_system, false);
     }
+
+    /// 整形一段（可多行）文本，返回每行的字形簇。
+    ///
+    /// `max_width` / `wrap` 与编辑器布局的可用宽度一致；`wrap = false` 时只按显式 `\n` 分行。
+    pub(crate) fn shape_lines(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        wrap: bool,
+    ) -> ShapedText {
+        let attrs = match &style.family {
+            Some(family) => Attrs::new().family(Family::Name(family)),
+            None => Attrs::new().family(UI_FAMILY),
+        };
+        let attrs = attrs
+            .weight(Weight(style.weight))
+            .color(style.color.to_cosmic());
+        let attrs = if style.italic {
+            attrs.style(Style::Italic)
+        } else {
+            attrs
+        };
+        self.buffer
+            .set_metrics(Metrics::new(style.size, style.line_height));
+        self.buffer
+            .set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
+        self.buffer.set_size(max_width, None);
+        self.buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        self.buffer.shape_until_scroll(&mut self.font_system, false);
+
+        // cosmic-text 的字形偏移是「原始逻辑行内」的偏移，这里换算到整段文本。
+        let line_starts = line_starts(text);
+        let mut lines = Vec::new();
+        for run in self.buffer.layout_runs() {
+            let base = line_starts.get(run.line_i).copied().unwrap_or(0);
+            let mut glyphs = Vec::with_capacity(run.glyphs.len());
+            let mut tracked = 0.0;
+            for glyph in run.glyphs {
+                glyphs.push(ShapedGlyph {
+                    start: base + glyph.start,
+                    end: base + glyph.end,
+                    x: glyph.x + tracked,
+                    width: glyph.w,
+                });
+                tracked += tracking_px(&self.font_system, &mut self.tracking, glyph.font_id, style);
+            }
+            let (start, end) = match (glyphs.first(), glyphs.last()) {
+                (Some(first), Some(last)) => (first.start, last.end),
+                _ => (base, base + run.text.len()),
+            };
+            let width = glyphs
+                .last()
+                .map_or(run.line_w, |last| last.x + last.width)
+                .max(run.line_w);
+            lines.push(ShapedLine {
+                start,
+                end,
+                y: run.line_top,
+                width,
+                glyphs,
+            });
+        }
+        ShapedText { lines }
+    }
+}
+
+/// 每段逻辑行在整段文本里的字节起点（按 `\n` 分行）。
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    for line in text.split('\n') {
+        starts.push(offset);
+        offset += line.len() + 1;
+    }
+    starts
 }
 
 /// 量宽缓存的键：只放会影响宽度的东西（颜色不影响排版）。
@@ -314,4 +392,26 @@ fn gamma_table(cache: &mut HashMap<u32, Box<[u8; 256]>>, gamma: f32) -> &[u8; 25
         }
         Box::new(table)
     })
+}
+
+#[cfg(test)]
+mod shaped_tests {
+    use super::*;
+    use crate::color::Color;
+    use crate::theme::FontSpec;
+
+    #[test]
+    fn shape_lines_reports_full_text_offsets() {
+        let Ok(library) = FontLibrary::system("zh-CN") else {
+            return;
+        };
+        let mut painter = TextPainter::new(library);
+        let style = TextStyle::new(FontSpec::with_size(20.0), 20.0, Color::rgb(0, 0, 0), 1.0);
+        let shaped = painter.shape_lines("ab\ncd", &style, None, false);
+        assert_eq!(shaped.lines.len(), 2);
+        assert_eq!(shaped.lines[0].start, 0);
+        assert_eq!(shaped.lines[0].end, 2);
+        assert_eq!(shaped.lines[1].start, 3);
+        assert_eq!(shaped.lines[1].end, 5);
+    }
 }

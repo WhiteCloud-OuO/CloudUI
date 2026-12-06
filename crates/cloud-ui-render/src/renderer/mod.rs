@@ -33,6 +33,7 @@ use crate::render::Render;
 use crate::shadow::Shadow;
 use crate::text::{TextPainter, TextSize, TextStyle};
 use crate::theme::{FontSpec, Theme};
+use cloud_ui_text::ShapedText;
 
 pub use key_map::{
     KeyCap, KeyMapLayout, draw_key_map, key_map_cell, key_map_cell_for_layout, key_map_pixel_size,
@@ -671,6 +672,21 @@ impl Renderer {
         let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0).with_family(family);
         let size = self.text.borrow_mut().measure(text, &style);
         (size.width, size.height)
+    }
+
+    /// 整形一段文字（可多行），返回每行的字形簇；`max_width` / `wrap` 与编辑器布局一致。
+    pub fn shape_text(
+        &self,
+        text: &str,
+        font: &FontSpec,
+        family: Option<&String>,
+        max_width: Option<f32>,
+        wrap: bool,
+    ) -> ShapedText {
+        let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0).with_family(family);
+        self.text
+            .borrow_mut()
+            .shape_lines(text, &style, max_width, wrap)
     }
 
     /// 每个字形用到的字族名，验证回退链用。

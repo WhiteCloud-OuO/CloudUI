@@ -258,6 +258,21 @@ impl Painter {
         self.renderer.measure_font(text, &font, family.as_ref())
     }
 
+    /// 整形一段文字（可多行），返回每行的字形簇；`max_width` / `wrap` 与布局一致。
+    pub fn shape_text(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        max_width: Option<f32>,
+        wrap: bool,
+    ) -> cloud_ui_text::ShapedText {
+        let (family, _) = self.text_font(slot);
+        let font = FontSpec::with_size(size);
+        self.renderer
+            .shape_text(text, &font, family.as_ref(), max_width, wrap)
+    }
+
     /// 按字族名加载系统字体（例如字体预览）；已加载或不可用时返回 `false`。
     pub fn load_font_family(&mut self, family: &str) -> bool {
         self.renderer.load_font_family(family)
