@@ -2020,8 +2020,16 @@ impl AppLayout {
                         0x0D if self.state.text_edits[&name].multiline => {
                             changed = editor.insert("\n");
                         }
-                        0x25 => editor.move_horizontal(false, ctrl, shift),
-                        0x27 => editor.move_horizontal(true, ctrl, shift),
+                        0x25 | 0x27 => {
+                            let right = *vk == 0x27;
+                            let rtl = self.state.text_edits[&name]
+                                .geometry
+                                .layout
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|layout| layout.line_is_rtl(layout.caret_line()));
+                            editor.move_horizontal(if rtl { !right } else { right }, ctrl, shift);
+                        }
                         0x24 if ctrl => editor.move_to(0, shift),
                         0x23 if ctrl => {
                             let len = editor.text().len();

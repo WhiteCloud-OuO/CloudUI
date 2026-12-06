@@ -862,11 +862,13 @@ mod tests {
                     end: text.len(),
                     y: 0.0,
                     width: 20.0,
+                    rtl: false,
                     glyphs: vec![cloud_ui_text::ShapedGlyph {
                         start: 0,
                         end: text.len(),
                         x: 0.0,
                         width: 20.0,
+                        rtl: false,
                     }],
                 }],
             }

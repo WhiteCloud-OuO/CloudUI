@@ -27,6 +27,8 @@ pub struct Line {
     pub end: usize,
     pub y: f32,
     pub width: f32,
+    /// 段落方向是否为 RTL。
+    pub rtl: bool,
 }
 
 /// 光标矩形（相对编辑框内容左上角）。
@@ -104,6 +106,7 @@ pub fn layout_shaped(
             end: 0,
             y: 0.0,
             width: 0.0,
+            rtl: false,
             glyphs: Vec::new(),
         });
     }
@@ -120,6 +123,7 @@ pub fn layout_shaped(
             end,
             y: line.y,
             width: line_width,
+            rtl: line.rtl,
         });
         let (row, bounds) = build_stops(text, start, end, line, line_width);
         stops.push(row);
@@ -213,6 +217,7 @@ pub fn grapheme_shape(
                 end: glyph_end,
                 x,
                 width: (next_x - x).max(0.0),
+                rtl: false,
             });
             x = next_x;
         }
@@ -221,6 +226,7 @@ pub fn grapheme_shape(
             end,
             y,
             width: measure(&text[start..end]),
+            rtl: false,
             glyphs,
         });
     }
@@ -262,32 +268,49 @@ fn build_stops(
     line: &ShapedLine,
     line_width: f32,
 ) -> (Vec<TextStop>, Vec<usize>) {
-    let mut row = vec![TextStop {
-        pos: line_start,
-        x: 0.0,
-    }];
+    // 视觉顺序可能是 RTL，按逻辑起点排序后再生成 stop。
+    let mut ordered: Vec<&ShapedGlyph> = line.glyphs.iter().collect();
+    ordered.sort_by_key(|glyph| glyph.start);
+
+    let mut row = Vec::new();
     let mut clusters = vec![line_start];
-    for glyph in &line.glyphs {
+    for glyph in ordered {
         let start = glyph.start.max(line_start).min(line_end);
         let end = glyph.end.max(start).min(line_end);
         if start >= end {
             continue;
         }
-        if start > last_pos(&row) {
+        let start_x = if glyph.rtl {
+            glyph.x + glyph.width
+        } else {
+            glyph.x
+        };
+        if row.is_empty() {
+            row.push(TextStop {
+                pos: line_start,
+                x: start_x,
+            });
+        } else if start > last_pos(&row) {
             row.push(TextStop {
                 pos: start,
-                x: glyph.x.max(0.0),
+                x: start_x,
             });
         }
+
         let cluster = &text[start..end];
         let total = cluster.graphemes(true).count().max(1);
         let step = glyph.width / total as f32;
         for (index, (offset, grapheme)) in cluster.grapheme_indices(true).enumerate() {
             let pos = start + offset + grapheme.len();
             if pos > last_pos(&row) {
+                let step_x = step * (index as f32 + 1.0);
                 row.push(TextStop {
                     pos,
-                    x: glyph.x + step * (index as f32 + 1.0),
+                    x: if glyph.rtl {
+                        glyph.x + glyph.width - step_x
+                    } else {
+                        glyph.x + step_x
+                    },
                 });
             }
         }
@@ -296,18 +319,25 @@ fn build_stops(
         }
     }
 
-    let last_x = row.last().map_or(0.0, |stop| stop.x);
-    let last = row.last().map_or(line_start, |stop| stop.pos);
-    if last == line_end {
+    if row.is_empty() {
+        row.push(TextStop {
+            pos: line_start,
+            x: 0.0,
+        });
+    }
+    let last = last_pos(&row);
+    if last < line_end {
+        let end_x = if line.rtl { 0.0 } else { line_width };
+        row.push(TextStop {
+            pos: line_end,
+            x: end_x,
+        });
+        clusters.push(line_end);
+    } else if last == line_end && !line.rtl {
+        // LTR 行尾可能还有 tracking，按整行宽度收口。
         if let Some(stop) = row.last_mut() {
             stop.x = stop.x.max(line_width);
         }
-    } else if line_end > last {
-        row.push(TextStop {
-            pos: line_end,
-            x: last_x.max(line_width),
-        });
-        clusters.push(line_end);
     }
     (row, clusters)
 }
@@ -394,6 +424,11 @@ impl TextLayout {
         self.caret.line.min(self.lines.len().saturating_sub(1))
     }
 
+    /// 某一行是否按 RTL 排版。
+    pub fn line_is_rtl(&self, line: usize) -> bool {
+        self.lines.get(line).is_some_and(|line| line.rtl)
+    }
+
     /// 行内不超过 `pos` 的最近字形簇边界。
     pub fn cluster_floor(&self, line: usize, pos: usize) -> usize {
         let bounds = self.clusters.get(line).map_or(&[][..], Vec::as_slice);
@@ -433,12 +468,19 @@ impl TextLayout {
 
     fn cursor_at_line_x(&self, editor: &Editor, index: usize, x: f32, extend: bool) -> Cursor {
         let index = index.min(self.lines.len().saturating_sub(1));
-        let row = &self.stops[index];
+        let line = self.lines[index];
+        // 按视觉 x 排序：RTL 行的逻辑位置从左到右是递减的。
+        let mut visual = self.stops[index].clone();
+        visual.sort_by(|a, b| a.x.total_cmp(&b.x));
         let local = x.max(0.0);
-        let mut previous_x = 0.0;
-        let mut previous_pos = self.lines[index].start;
-        let mut pos = self.lines[index].end;
-        for stop in row {
+        let first = visual.first().copied().unwrap_or(TextStop {
+            pos: line.start,
+            x: 0.0,
+        });
+        let mut previous_x = first.x;
+        let mut previous_pos = first.pos;
+        let mut pos = visual.last().map_or(line.end, |stop| stop.pos);
+        for stop in &visual {
             if local <= stop.x {
                 pos = if local - previous_x < stop.x - local {
                     previous_pos
@@ -516,11 +558,13 @@ mod tests {
                 end: 2,
                 y: 0.0,
                 width: 20.0,
+                rtl: false,
                 glyphs: vec![ShapedGlyph {
                     start: 0,
                     end: 2,
                     x: 0.0,
                     width: 20.0,
+                    rtl: false,
                 }],
             }],
         };
@@ -538,6 +582,34 @@ mod tests {
         );
         assert_eq!(layout.cluster_floor(0, 1), 0);
         assert_eq!(layout.cluster_ceil(0, 1), 2);
+    }
+
+    #[test]
+    fn rtl_cluster_places_caret_and_hit_test_visually() {
+        let shaped = ShapedText {
+            lines: vec![ShapedLine {
+                start: 0,
+                end: 2,
+                y: 0.0,
+                width: 20.0,
+                rtl: true,
+                glyphs: vec![ShapedGlyph {
+                    start: 0,
+                    end: 2,
+                    x: 0.0,
+                    width: 20.0,
+                    rtl: true,
+                }],
+            }],
+        };
+        let editor = Editor::new("ab");
+        let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
+        assert!(layout.line_is_rtl(0));
+        // RTL 逻辑起点在右侧；逻辑第 1 个 grapheme 之后在中间。
+        assert!((layout.caret_rect_at(1).expect("caret").x - 10.0).abs() < 0.01);
+        assert!(layout.caret_rect_at(2).expect("caret").x.abs() < 0.01);
+        assert_eq!(layout.hit_test(&editor, 18.0, 0.0).caret, 0);
+        assert_eq!(layout.hit_test(&editor, 2.0, 0.0).caret, 2);
     }
 
     #[test]

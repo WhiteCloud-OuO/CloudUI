@@ -294,6 +294,10 @@ JSON `text_edit` / `text_box` 对应 `font_family` 与 `ligatures` 属性。
 旧的 `View::build(measure)` 只有测量能力，仍按 grapheme 布局，并自动关闭连字渲染，
 避免布局与绘制不一致。
 
+RTL 行也走同一套字形簇：`ShapedGlyph` / `ShapedLine` 带 `rtl`，stop 按逻辑位置排列、
+x 按视觉位置计算；左右方向键在 RTL 行上翻转。混合双向文本的选区目前仍按单矩形绘制，
+多段矩形需要后续补。
+
 对话框里的多行输入可以拖动竖向 / 横向滚动条（滚轮仍可用），拖动后同样停止光标跟随。
 
 `AppLayout` 每帧把编辑框画成 `Element` 列表，后续可加 `Element::InputText` 把一段编辑状态

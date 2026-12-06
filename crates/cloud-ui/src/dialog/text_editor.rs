@@ -431,13 +431,16 @@ impl TextEditor {
                         changed = editor.delete();
                     }
                 }
-                v if v == VK_LEFT.0 as u32 => {
+                v if v == VK_LEFT.0 as u32 || v == VK_RIGHT.0 as u32 => {
                     handled = true;
-                    editor.move_horizontal(false, ctrl, shift);
-                }
-                v if v == VK_RIGHT.0 as u32 => {
-                    handled = true;
-                    editor.move_horizontal(true, ctrl, shift);
+                    let right = v == VK_RIGHT.0 as u32;
+                    let rtl = self
+                        .geometry
+                        .layout
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|layout| layout.line_is_rtl(layout.caret_line()));
+                    editor.move_horizontal(if rtl { !right } else { right }, ctrl, shift);
                 }
                 v if v == VK_HOME.0 as u32 => {
                     handled = true;

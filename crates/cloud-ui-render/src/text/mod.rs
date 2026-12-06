@@ -312,6 +312,7 @@ impl TextPainter {
                     end: base + glyph.end,
                     x: glyph.x + tracked,
                     width: glyph.w,
+                    rtl: glyph.level.is_rtl(),
                 });
                 tracked += tracking_px(&self.font_system, &mut self.tracking, glyph.font_id, style);
             }
@@ -328,6 +329,7 @@ impl TextPainter {
                 end,
                 y: run.line_top + line_gap * visual as f32,
                 width,
+                rtl: run.rtl,
                 glyphs,
             });
         }

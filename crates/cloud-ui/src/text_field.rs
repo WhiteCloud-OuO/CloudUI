@@ -443,12 +443,19 @@ impl TextEditField {
                 }
                 true
             }
-            0x25 => {
-                self.editor.borrow_mut().move_horizontal(false, ctrl, shift);
-                true
-            }
-            0x27 => {
-                self.editor.borrow_mut().move_horizontal(true, ctrl, shift);
+            0x25 | 0x27 => {
+                let right = vk == 0x27;
+                let rtl = self
+                    .geometry
+                    .layout
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|layout| layout.line_is_rtl(layout.caret_line()));
+                self.editor.borrow_mut().move_horizontal(
+                    if rtl { !right } else { right },
+                    ctrl,
+                    shift,
+                );
                 true
             }
             0x24 => {

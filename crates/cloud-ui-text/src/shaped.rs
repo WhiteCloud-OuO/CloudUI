@@ -17,6 +17,8 @@ pub struct ShapedGlyph {
     pub x: f32,
     /// 推进宽度（点）。
     pub width: f32,
+    /// 是否从右往左（RTL）。
+    pub rtl: bool,
 }
 
 /// 整形后的一行。
@@ -30,6 +32,8 @@ pub struct ShapedLine {
     pub y: f32,
     /// 行宽（点）。
     pub width: f32,
+    /// 段落方向是否为 RTL。
+    pub rtl: bool,
     /// 字形簇，按视觉顺序排列。
     pub glyphs: Vec<ShapedGlyph>,
 }
