@@ -394,6 +394,8 @@ fn add_self_drawn_impl(
 
     let editor = editor.borrow();
     let display = editor.display_text();
+    // 只有真正按字形簇整形时才允许绘制连字；否则布局会与绘制不一致。
+    let ligatures = style.ligatures && shaper.supports_shaping();
     let line_height = if multiline {
         style.size * 1.35
     } else {
@@ -415,7 +417,7 @@ fn add_self_drawn_impl(
                 style.font,
                 style.size,
                 style.family.as_deref(),
-                style.ligatures,
+                ligatures,
                 layout_style,
             )
         },
@@ -445,7 +447,7 @@ fn add_self_drawn_impl(
                     style.font,
                     style.size,
                     style.family.as_deref(),
-                    style.ligatures,
+                    ligatures,
                     layout_style,
                 )
             },
@@ -518,7 +520,7 @@ fn add_self_drawn_impl(
             size: style.size,
             slot: style.font,
             family: style.family.clone(),
-            ligatures: style.ligatures,
+            ligatures,
             color: Color::rgba(text_color.r, text_color.g, text_color.b, 128),
             italic: false,
         });
@@ -577,7 +579,7 @@ fn add_self_drawn_impl(
                 size: style.size,
                 slot: style.font,
                 family: style.family.clone(),
-                ligatures: style.ligatures,
+                ligatures,
                 color: if selected { selection_text } else { text_color },
                 italic: false,
             });
@@ -601,7 +603,7 @@ fn add_self_drawn_impl(
             size: style.size,
             slot: style.font,
             family: style.family.clone(),
-            ligatures: style.ligatures,
+            ligatures,
             color: text_color,
             italic: false,
         });
@@ -868,6 +870,10 @@ mod tests {
                     }],
                 }],
             }
+        }
+
+        fn supports_shaping(&self) -> bool {
+            true
         }
     }
 

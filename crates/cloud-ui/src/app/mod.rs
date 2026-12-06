@@ -2704,4 +2704,8 @@ impl crate::view::TextShaper for &Context {
     ) -> cloud_ui_text::ShapedText {
         (*self).shape_text(text, slot, size, family, ligatures, style)
     }
+
+    fn supports_shaping(&self) -> bool {
+        true
+    }
 }

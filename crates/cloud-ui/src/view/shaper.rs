@@ -27,6 +27,12 @@ pub trait TextShaper {
         ligatures: bool,
         style: &LayoutStyle,
     ) -> ShapedText;
+
+    /// 这个 shaper 是否真的会按字形簇整形；`MeasureShaper` 返回 `false`，
+    /// 编辑框据此关闭连字渲染，避免“布局按 grapheme、绘制按连字”。
+    fn supports_shaping(&self) -> bool {
+        false
+    }
 }
 
 /// 只有测量能力时的兼容实现：逐 grapheme 生成字形簇，不产生连字。
@@ -95,5 +101,9 @@ impl TextShaper for PainterShaper<'_> {
     ) -> ShapedText {
         self.painter
             .shape_text(text, slot, size, family, ligatures, style)
+    }
+
+    fn supports_shaping(&self) -> bool {
+        true
     }
 }

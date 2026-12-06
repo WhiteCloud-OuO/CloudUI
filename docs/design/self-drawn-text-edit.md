@@ -290,6 +290,10 @@ grapheme 累加宽度，而是使用渲染层返回的字形簇：
 `liga` / `clig` / `calt`。关闭时显式禁用这些 feature，退回逐 grapheme 整形。
 JSON `text_edit` / `text_box` 对应 `font_family` 与 `ligatures` 属性。
 
+只有使用 `View::build_with_shaper`（或 `TextInputDialog` 的 `PainterShaper`）时才会走真实整形；
+旧的 `View::build(measure)` 只有测量能力，仍按 grapheme 布局，并自动关闭连字渲染，
+避免布局与绘制不一致。
+
 对话框里的多行输入可以拖动竖向 / 横向滚动条（滚轮仍可用），拖动后同样停止光标跟随。
 
 `AppLayout` 每帧把编辑框画成 `Element` 列表，后续可加 `Element::InputText` 把一段编辑状态
