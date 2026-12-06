@@ -20,7 +20,12 @@
         "list": ["输入", "候选", "词库", "短语", "翻译", "主题", "脚本", "调试"],
         "selected": 0,
         "width": "100%",
-        "height": 44
+        "height": 44,
+        "border_color": "#FFFFFFFF",
+        "back_color": "#FFFFFFFF",
+        "slider_color": "#F0C8F1FF",
+        "selected_item_color": "#000000",
+        "normal_item_color": "#000000"
       },
       {
         "type": "stem",
