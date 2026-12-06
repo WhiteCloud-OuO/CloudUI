@@ -5,7 +5,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{Cursor, Editor, MASK};
+use crate::{Cursor, Editor, MASK, ShapedGlyph, ShapedLine, ShapedText};
 
 /// 布局参数。
 #[derive(Debug, Clone, Copy)]
@@ -60,7 +60,12 @@ pub struct LayoutRect {
 pub struct TextLayout {
     pub lines: Vec<Line>,
     /// 每行的边界；`stops[line]` 从行首到行尾。
+    ///
+    /// 连字 / 上下文替换下，一个字形簇可以覆盖多个 grapheme；
+    /// stop 仍按 grapheme 给出，x 在簇内按宽度均分。
     pub stops: Vec<Vec<TextStop>>,
+    /// 每行的字形簇边界（字节位置）；绘制时只能在簇边界切分。
+    pub clusters: Vec<Vec<usize>>,
     pub caret: Caret,
     pub selection: Vec<LayoutRect>,
     pub content_width: f32,
@@ -68,13 +73,113 @@ pub struct TextLayout {
 }
 
 /// 按宽度与换行设置排版 `editor`；`measure` 返回一段显示文本的像素宽度。
+///
+/// 这是逐 grapheme 的兼容路径；需要连字 / cluster 时用 [`layout_shaped`]。
 pub fn layout(
     editor: &Editor,
     style: LayoutStyle,
     mut measure: impl FnMut(&str) -> f32,
 ) -> TextLayout {
+    layout_shaped(editor, style, |text, style| {
+        grapheme_shape(text, style, &mut measure)
+    })
+}
+
+/// 用整形结果排版 `editor`。
+///
+/// `shape` 负责行内整形（可以含连字 / 上下文替换），返回每行的字形簇；
+/// 本函数只算光标、选区、点击命中所需要的几何。
+pub fn layout_shaped(
+    editor: &Editor,
+    style: LayoutStyle,
+    mut shape: impl FnMut(&str, &LayoutStyle) -> ShapedText,
+) -> TextLayout {
     let display = editor.display_text();
     let text = display.as_ref();
+    let line_height = style.line_height.max(1.0);
+    let mut shaped = shape(text, &style);
+    if shaped.lines.is_empty() {
+        shaped.lines.push(ShapedLine {
+            start: 0,
+            end: 0,
+            y: 0.0,
+            width: 0.0,
+            glyphs: Vec::new(),
+        });
+    }
+
+    let mut lines = Vec::with_capacity(shaped.lines.len());
+    let mut stops = Vec::with_capacity(shaped.lines.len());
+    let mut clusters = Vec::with_capacity(shaped.lines.len());
+    for line in &shaped.lines {
+        let start = line.start.min(text.len());
+        let end = line.end.min(text.len()).max(start);
+        let line_width = line.width.max(0.0);
+        lines.push(Line {
+            start,
+            end,
+            y: line.y,
+            width: line_width,
+        });
+        let (row, bounds) = build_stops(text, start, end, line, line_width);
+        stops.push(row);
+        clusters.push(bounds);
+    }
+
+    let caret_pos = display_position(editor, editor.cursor().caret);
+    let caret_line = lines
+        .iter()
+        .rposition(|line| line.start <= caret_pos)
+        .unwrap_or(0);
+    let line = lines[caret_line];
+    let caret_x = x_at(&stops[caret_line], caret_pos.clamp(line.start, line.end));
+    let caret = Caret {
+        x: caret_x,
+        y: line.y,
+        height: line_height,
+        line: caret_line,
+    };
+
+    let range = display_range(editor, editor.cursor());
+    let mut selection = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let start = range.start.max(line.start).min(line.end);
+        let end = range.end.min(line.end).max(start);
+        if end > start {
+            let x = x_at(&stops[index], start);
+            let end_x = x_at(&stops[index], end);
+            selection.push(LayoutRect {
+                x,
+                y: line.y,
+                width: (end_x - x).max(0.0),
+                height: line_height,
+            });
+        }
+    }
+
+    let content_width = lines.iter().map(|line| line.width).fold(0.0, f32::max);
+    // 行间距已包含在 shaper 给出的 y 里；最后一行后面不再多留。
+    let content_height = lines
+        .last()
+        .map_or(line_height, |line| line.y + line_height)
+        .max(line_height);
+    TextLayout {
+        lines,
+        stops,
+        clusters,
+        caret,
+        selection,
+        content_width,
+        content_height,
+    }
+}
+
+/// 兼容路径：按 grapheme 切成一行行，每个 grapheme 一个字形簇。
+fn grapheme_shape(
+    text: &str,
+    style: &LayoutStyle,
+    measure: &mut impl FnMut(&str) -> f32,
+) -> ShapedText {
     let line_height = style.line_height.max(1.0);
     let line_gap = style.line_gap.max(0.0);
     let line_step = line_height + line_gap;
@@ -85,25 +190,40 @@ pub fn layout(
     let mut line_width = 0.0;
     let mut last_break: Option<(usize, f32)> = None;
 
-    fn push_line<F: FnMut(&str) -> f32>(
-        lines: &mut Vec<Line>,
+    fn push_line(
+        lines: &mut Vec<ShapedLine>,
         text: &str,
         start: usize,
         end: usize,
         y: f32,
-        measure: &mut F,
+        measure: &mut impl FnMut(&str) -> f32,
     ) {
-        lines.push(Line {
+        let mut glyphs = Vec::new();
+        let mut x = 0.0;
+        for (offset, grapheme) in text[start..end].grapheme_indices(true) {
+            let glyph_start = start + offset;
+            let glyph_end = glyph_start + grapheme.len();
+            let next_x = measure(&text[start..glyph_end]);
+            glyphs.push(ShapedGlyph {
+                start: glyph_start,
+                end: glyph_end,
+                x,
+                width: (next_x - x).max(0.0),
+            });
+            x = next_x;
+        }
+        lines.push(ShapedLine {
             start,
             end,
             y,
             width: measure(&text[start..end]),
+            glyphs,
         });
     }
 
     for (index, grapheme) in text.grapheme_indices(true) {
         if grapheme == "\n" {
-            push_line(&mut lines, text, line_start, index, line_y, &mut measure);
+            push_line(&mut lines, text, line_start, index, line_y, measure);
             line_y += line_step;
             line_start = index + grapheme.len();
             line_width = 0.0;
@@ -115,7 +235,7 @@ pub fn layout(
             let (break_at, _) = last_break
                 .filter(|(at, _)| *at > line_start)
                 .unwrap_or((index, line_width));
-            push_line(&mut lines, text, line_start, break_at, line_y, &mut measure);
+            push_line(&mut lines, text, line_start, break_at, line_y, measure);
             line_y += line_step;
             line_start = break_at;
             line_width = measure(&text[line_start..index]);
@@ -126,74 +246,85 @@ pub fn layout(
             last_break = Some((index + grapheme.len(), line_width));
         }
     }
-    push_line(
-        &mut lines,
-        text,
-        line_start,
-        text.len(),
-        line_y,
-        &mut measure,
-    );
+    push_line(&mut lines, text, line_start, text.len(), line_y, measure);
+    ShapedText { lines }
+}
 
-    let mut stops = Vec::with_capacity(lines.len());
-    for line in &lines {
-        let mut row = vec![TextStop {
-            pos: line.start,
-            x: 0.0,
-        }];
-        for (offset, grapheme) in text[line.start..line.end].grapheme_indices(true) {
-            let pos = line.start + offset + grapheme.len();
+/// 把一行的字形簇展开成逐 grapheme 的 stop，并收集簇边界。
+fn build_stops(
+    text: &str,
+    line_start: usize,
+    line_end: usize,
+    line: &ShapedLine,
+    line_width: f32,
+) -> (Vec<TextStop>, Vec<usize>) {
+    let mut row = vec![TextStop {
+        pos: line_start,
+        x: 0.0,
+    }];
+    let mut clusters = vec![line_start];
+    for glyph in &line.glyphs {
+        let start = glyph.start.max(line_start).min(line_end);
+        let end = glyph.end.max(start).min(line_end);
+        if start >= end {
+            continue;
+        }
+        if start > last_pos(&row) {
             row.push(TextStop {
-                pos,
-                x: measure(&text[line.start..pos]),
+                pos: start,
+                x: glyph.x.max(0.0),
             });
         }
-        stops.push(row);
-    }
-
-    let caret_pos = display_position(editor, editor.cursor().caret);
-    let caret_line = lines
-        .iter()
-        .rposition(|line| line.start <= caret_pos)
-        .unwrap_or(0);
-    let line = lines[caret_line];
-    let caret_x = measure(&text[line.start..caret_pos.clamp(line.start, line.end)]);
-    let caret = Caret {
-        x: caret_x,
-        y: line.y,
-        height: line_height,
-        line: caret_line,
-    };
-
-    let range = display_range(editor, editor.cursor());
-    let mut selection = Vec::new();
-    for line in &lines {
-        let start = range.start.max(line.start).min(line.end);
-        let end = range.end.min(line.end).max(start);
-        if end > start {
-            let x = measure(&text[line.start..start]);
-            let width = measure(&text[line.start..end]) - x;
-            selection.push(LayoutRect {
-                x,
-                y: line.y,
-                width: width.max(0.0),
-                height: line_height,
-            });
+        let cluster = &text[start..end];
+        let total = cluster.graphemes(true).count().max(1);
+        let step = glyph.width / total as f32;
+        for (index, (offset, grapheme)) in cluster.grapheme_indices(true).enumerate() {
+            let pos = start + offset + grapheme.len();
+            if pos > last_pos(&row) {
+                row.push(TextStop {
+                    pos,
+                    x: glyph.x + step * (index as f32 + 1.0),
+                });
+            }
+        }
+        if end > *clusters.last().unwrap_or(&line_start) {
+            clusters.push(end);
         }
     }
 
-    let content_width = lines.iter().map(|line| line.width).fold(0.0, f32::max);
-    // 行间距只加在行之间，最后一行后面不再多留。
-    let gaps = lines.len().saturating_sub(1) as f32;
-    let content_height = (lines.len() as f32 * line_height + gaps * line_gap).max(line_height);
-    TextLayout {
-        lines,
-        stops,
-        caret,
-        selection,
-        content_width,
-        content_height,
+    let last_x = row.last().map_or(0.0, |stop| stop.x);
+    let last = row.last().map_or(line_start, |stop| stop.pos);
+    if last == line_end {
+        if let Some(stop) = row.last_mut() {
+            stop.x = stop.x.max(line_width);
+        }
+    } else if line_end > last {
+        row.push(TextStop {
+            pos: line_end,
+            x: last_x.max(line_width),
+        });
+        clusters.push(line_end);
     }
+    (row, clusters)
+}
+
+fn last_pos(row: &[TextStop]) -> usize {
+    row.last().map_or(0, |stop| stop.pos)
+}
+
+/// 某个字节位置的 x；位置落在 grapheme 中间时取前一个 stop。
+fn x_at(row: &[TextStop], pos: usize) -> f32 {
+    let mut previous = row.first().copied().unwrap_or(TextStop { pos, x: 0.0 });
+    for stop in row {
+        if stop.pos == pos {
+            return stop.x;
+        }
+        if stop.pos > pos {
+            return previous.x;
+        }
+        previous = *stop;
+    }
+    previous.x
 }
 
 impl TextLayout {
@@ -344,6 +475,33 @@ mod tests {
     }
 
     /// 行间距只加在行之间：行步长 = 行高 + 间距，光标高度仍是行高。
+    #[test]
+    fn ligature_cluster_subdivides_caret_hit_and_selection() {
+        let shaped = ShapedText {
+            lines: vec![ShapedLine {
+                start: 0,
+                end: 2,
+                y: 0.0,
+                width: 20.0,
+                glyphs: vec![ShapedGlyph {
+                    start: 0,
+                    end: 2,
+                    x: 0.0,
+                    width: 20.0,
+                }],
+            }],
+        };
+        let mut editor = Editor::new("->");
+        let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
+        assert_eq!(layout.clusters[0], vec![0, 2]);
+        assert!((layout.caret_rect_at(1).expect("caret").x - 10.0).abs() < 0.01);
+        assert_eq!(layout.hit_test(&editor, 15.0, 0.0).caret, 2);
+
+        editor.set_cursor(Cursor::span(0, 1));
+        let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
+        assert!((layout.selection[0].width - 10.0).abs() < 0.01);
+    }
+
     #[test]
     fn line_gap_adds_space_between_lines_and_hit_test_follows_it() {
         let editor = Editor::new("abcdef");

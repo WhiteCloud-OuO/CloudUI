@@ -9,8 +9,10 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub mod layout;
+pub mod shaped;
 
-pub use layout::{Caret, LayoutRect, LayoutStyle, Line, TextLayout, layout};
+pub use layout::{Caret, LayoutRect, LayoutStyle, Line, TextLayout, layout, layout_shaped};
+pub use shaped::{ShapedGlyph, ShapedLine, ShapedText};
 
 /// 密码模式每个 grapheme 显示的字符（半角星号）。
 pub const MASK: &str = "*";
