@@ -177,6 +177,14 @@ pub(crate) fn add_self_drawn<F>(
         (local.width - width * 2.0).max(1.0),
         (local.height - width * 2.0).max(1.0),
     );
+    // 文字 / 选区 / 光标与控件四周至少留 2 点（96 DPI 下 2 物理像素）。
+    const TEXT_PADDING: f32 = 2.0;
+    let content = cloud_ui_core::Rect::new(
+        inner.x + TEXT_PADDING,
+        inner.y + TEXT_PADDING,
+        (inner.width - TEXT_PADDING * 2.0).max(1.0),
+        (inner.height - TEXT_PADDING * 2.0).max(1.0),
+    );
 
     let editor = editor.borrow();
     let display = editor.display_text();
@@ -184,7 +192,7 @@ pub(crate) fn add_self_drawn<F>(
     let layout = cloud_ui_text::layout(
         &editor,
         LayoutStyle {
-            width: inner.width,
+            width: content.width,
             wrap: multiline && style.auto_line_wrap,
             line_height,
         },
@@ -192,21 +200,21 @@ pub(crate) fn add_self_drawn<F>(
     );
     geometry.rect.set(rect);
     geometry.content.set(cloud_ui_core::Rect::new(
-        rect.x + inner.x - local.x,
-        rect.y + inner.y - local.y,
-        inner.width,
-        inner.height,
+        rect.x + content.x - local.x,
+        rect.y + content.y - local.y,
+        content.width,
+        content.height,
     ));
     *geometry.layout.borrow_mut() = Some(layout.clone());
     let top = if multiline {
-        inner.y
+        content.y
     } else {
-        inner.y + ((inner.height - line_height) * 0.5).max(0.0)
+        content.y + ((content.height - line_height) * 0.5).max(0.0)
     };
     // 面板内部坐标相对 `local` 左上角。
-    let origin_x = inner.x - local.x;
-    let origin_y = inner.y - local.y;
-    let top_inner = top - inner.y;
+    let origin_x = content.x - local.x;
+    let origin_y = content.y - local.y;
+    let top_inner = top - content.y;
     let selection = editor.cursor().selection();
     let mut children = Vec::new();
     for rect in &layout.selection {
@@ -300,8 +308,8 @@ pub(crate) fn add_self_drawn<F>(
             color: border,
         },
         Element::Rect {
-            x: origin_x,
-            y: origin_y,
+            x: inner.x - local.x,
+            y: inner.y - local.y,
             width: inner.width,
             height: inner.height,
             radius: (style.radius - width).max(0.0),
@@ -543,6 +551,18 @@ mod tests {
         assert!(
             (fill.1 - (panel.width - 2.0)).abs() < f32::EPSILON,
             "右边框也是 1 点"
+        );
+        let text_x = panel
+            .children
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Text { x, .. } => Some(*x),
+                _ => None,
+            })
+            .expect("正文元素");
+        assert!(
+            (text_x - 3.0).abs() < f32::EPSILON,
+            "文字区与边框留 2 点间隙"
         );
     }
 
