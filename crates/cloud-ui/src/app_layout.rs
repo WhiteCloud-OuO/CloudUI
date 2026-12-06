@@ -1249,6 +1249,7 @@ impl AppLayout {
         #[cfg(feature = "self-drawn-text")]
         {
             ctx.set_ime_caret(self.text_caret_area());
+            ctx.set_ime_disabled(self.numeric_text_focus());
             if self.has_text_focus() {
                 self.sync_text_store();
                 ctx.request_redraw_after(Duration::from_millis(500));
@@ -1264,11 +1265,16 @@ impl AppLayout {
     fn text_caret_area(&self) -> Option<(f32, f32, f32, f32)> {
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
-            && let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret)
         {
-            // `TextGeometry` 存的是窗口坐标（taffy 绝对位置），不能再加面板偏移。
-            let content = state.geometry.content.get();
-            return Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height));
+            // 数字模式不接输入法：不上报光标（窗口壳会收回 TSF 焦点），按键直接校验。
+            if state.numeric {
+                return None;
+            }
+            if let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret) {
+                // `TextGeometry` 存的是窗口坐标（taffy 绝对位置），不能再加面板偏移。
+                let content = state.geometry.content.get();
+                return Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height));
+            }
         }
         self.state
             .panels
@@ -1304,6 +1310,22 @@ impl AppLayout {
                 && contains(panel.rect, point.0, point.1)
                 && panel.layout.has_text_edit_at(point)
         })
+    }
+
+    /// 递归判断当前焦点是否在数字编辑框上（窗口壳据此禁用输入法）。
+    #[cfg(feature = "self-drawn-text")]
+    fn numeric_text_focus(&self) -> bool {
+        if let Some(name) = &self.state.focused_text {
+            return self
+                .state
+                .text_edits
+                .get(name)
+                .is_some_and(|state| state.numeric);
+        }
+        self.state
+            .panels
+            .values()
+            .any(|panel| panel.layout.numeric_text_focus())
     }
 
     /// 把获得焦点的编辑框文本与选区同步给 TSF 文本存储。
@@ -6102,6 +6124,61 @@ mod tests {
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.text(), "云你好朵");
         assert_eq!(editor.cursor().caret, 9, "偏移按字节解释，不能再当 UTF-16");
+    }
+
+    #[cfg(feature = "self-drawn-text")]
+    #[test]
+    fn numeric_text_edit_disables_ime_and_rejects_letters() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "count", "text": "1", "numeric_mode": true },
+                    { "type": "text_edit", "name": "text", "text": "a" }
+                ] }
+            }"#,
+        )
+        .expect("layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("count".to_owned()),
+        );
+        assert!(layout.state.text_edits["count"].numeric);
+        assert!(
+            layout.text_caret_area().is_none(),
+            "数字模式不上报 IME 光标"
+        );
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::Text("2".to_owned())
+        ));
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::Text("a".to_owned())
+        ));
+        assert_eq!(
+            layout.state.text_edits["count"].editor.borrow().text(),
+            "12"
+        );
+
+        layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::RegionClicked("text".to_owned()),
+        );
+        assert!(layout.text_caret_area().is_some(), "普通编辑框仍接 IME");
     }
 
     #[cfg(feature = "self-drawn-text")]

@@ -81,12 +81,49 @@ fn max_length_counts_graphemes() {
 }
 
 #[test]
-fn numeric_filters_input() {
+fn numeric_mode_allows_sign_and_one_decimal_point() {
     let mut editor = Editor::new("").numeric(true);
-    assert!(editor.insert("a1b2"));
+    assert!(!editor.insert("a1b2"), "整段不合法就拒绝，不再过滤");
+    assert_eq!(editor.text(), "");
+    assert!(editor.insert("12"));
+    assert!(editor.insert("."));
+    assert!(editor.insert("5"));
+    assert!(!editor.insert("."), "不能有两个小数点");
+    assert!(!editor.insert("a"));
+    assert_eq!(editor.text(), "12.5");
+
+    // 负号只能在最前面。
+    let mut editor = Editor::new("1").numeric(true);
+    assert!(!editor.insert("-"));
+    assert!(editor.insert("2"));
+
+    let mut editor = Editor::new("").numeric(true);
+    assert!(editor.insert("-"));
+    assert!(editor.insert("0"));
+    assert!(editor.insert("."));
+    assert!(editor.insert("5"));
+    assert_eq!(editor.text(), "-0.5");
+
+    // 粘贴按整段校验，非法时保持原文本。
+    assert!(!editor.paste("2.3.4"));
+    assert_eq!(editor.text(), "-0.5");
+    assert!(editor.paste("7"));
+    assert_eq!(editor.text(), "-0.57");
+}
+
+#[test]
+fn numeric_mode_validates_external_text() {
+    let mut editor = Editor::new("12").numeric(true);
+    assert!(!editor.set_text("abc"));
     assert_eq!(editor.text(), "12");
-    editor.paste("x3");
-    assert_eq!(editor.text(), "123");
+    assert!(editor.set_text(" 4.5 "));
+    assert_eq!(editor.text(), "4.5");
+    assert!(!editor.set_text("1.2.3"));
+    assert_eq!(editor.text(), "4.5");
+
+    // 初始文本非法时清空。
+    assert_eq!(Editor::new("abc").numeric(true).text(), "");
+    assert_eq!(Editor::new("-2.5").numeric(true).text(), "-2.5");
 }
 
 #[test]

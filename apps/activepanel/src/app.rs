@@ -15,6 +15,7 @@ const TOGGLE: &str = "toggle";
 const RESET: &str = "reset";
 /// 子页面里的控件名（事件里带 `settings/` 前缀）。
 const NOTE_EDIT: &str = "settings/note";
+const COUNT_EDIT: &str = "settings/count";
 const APPLY: &str = "settings/apply";
 const ADVANCED_APPLY: &str = "settings/advanced/apply";
 
@@ -24,6 +25,7 @@ struct AppData {
     status: String,
     toggle_text: String,
     note: String,
+    count: String,
     panel_title: String,
 }
 
@@ -34,6 +36,8 @@ pub(crate) struct App {
     status: String,
     /// 子页面编辑框的内容，回填进共享 data。
     note: String,
+    /// 数字编辑框（numeric_mode）的内容。
+    count: String,
     /// 面板层级 / 几何持久化文件；`None` 表示不落盘（测试 / 无状态运行）。
     save_path: Option<PathBuf>,
     /// 最近一次成功保存的快照，避免重复写文件。
@@ -68,6 +72,7 @@ impl App {
             pointer: None,
             status: "尚无事件".to_owned(),
             note: "子页面与主页面共享同一份 data".to_owned(),
+            count: "-12.5".to_owned(),
             save_path,
             saved,
         }
@@ -115,6 +120,10 @@ impl App {
             AppEvent::TextChanged { name, text } if name == NOTE_EDIT => {
                 self.note = text.clone();
                 self.status = format!("共享 data 已更新：{text}");
+            }
+            AppEvent::TextChanged { name, text } if name == COUNT_EDIT => {
+                self.count = text.clone();
+                self.status = format!("数字框已更新：{text}");
             }
             AppEvent::RegionClicked(name) if name == APPLY => {
                 self.status = "子页面按钮 settings/apply 被点击".to_owned();
@@ -182,6 +191,7 @@ impl Application for App {
                 "收缩设置面板".to_owned()
             },
             note: self.note.clone(),
+            count: self.count.clone(),
             panel_title: "设置".to_owned(),
         })
         .expect("序列化 ActivePanel 数据失败");
@@ -238,6 +248,7 @@ mod tests {
             status: "尚无事件".to_owned(),
             toggle_text: "收缩设置面板".to_owned(),
             note: "共享".to_owned(),
+            count: "-12.5".to_owned(),
             panel_title: "设置".to_owned(),
         })
         .expect("data")

@@ -113,7 +113,7 @@ run_native(options, App { layout, ... })?;
 | `text` / `label` | `text` | 单行文字；`style`：`normal`（缺省）/ `muted` / `title` |
 | `text_block` | `text` | 多行文字；`auto_wrap` 缺省 `true`，`max_lines` 缺省 `0`（不限），`ellipsis` 缺省 `true` |
 | `text_button` / `button` | `name`、`text` | `name` 是 `AppEvent::RegionClicked` 收到的区域名 |
-| `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`numeric_mode` 打开数字输入模式 |
+| `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`numeric_mode` 打开数字输入模式（只允许数字、最左侧负号与最多一个小数点，并关闭输入法） |
 | `text_box` | `name` | 多行编辑框；`height` 缺省 80，`auto_wrap` 可绑定 |
 
 `text_edit` / `text_box` 还支持这些外观 / 行为属性：

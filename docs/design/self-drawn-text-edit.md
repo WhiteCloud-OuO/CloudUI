@@ -234,6 +234,10 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 焦点相关：`keep_selection_on_blur` 缺省 `false`，失去焦点（点到别处 / 窗口失活）时
 取消选中、保留光标；设为 `true` 时保留选中文本。
 
+数字模式（`numeric_mode`）与旧的 RichEdit 编辑框一致：只允许数字、最左侧负号与最多一个
+小数点，按「替换后的整段文本」校验（`.5`、`1.2.3`、字母都会被拒绝）；同时不向窗口壳上报
+IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
+
 `AppLayout` 每帧把编辑框画成 `Element` 列表，后续可加 `Element::InputText` 把一段编辑状态
 交给渲染器，减少拼元素的成本。
 

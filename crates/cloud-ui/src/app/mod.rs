@@ -45,8 +45,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
-    IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext,
-    ImmSetCandidateWindow, ImmSetCompositionWindow,
+    IME_COMPOSITION_STRING, ImmAssociateContext, ImmCreateContext, ImmGetCompositionStringW,
+    ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -366,6 +366,8 @@ pub struct Context {
     redraw_after: Cell<Option<Duration>>,
     /// 自绘文本编辑框的光标区域（窗口内容坐标、点）；IME 候选窗用。
     ime_caret: Cell<Option<(f32, f32, f32, f32)>>,
+    /// 当前焦点是数字编辑框：窗口壳要禁用输入法上下文。
+    ime_disabled: Cell<bool>,
     painter: SharedPainter,
 }
 
@@ -513,6 +515,11 @@ impl Context {
     /// 报告自绘文本光标区域，窗口壳用它定位 IME 候选窗。
     pub fn set_ime_caret(&self, area: Option<(f32, f32, f32, f32)>) {
         self.ime_caret.set(area);
+    }
+
+    /// 当前焦点是数字编辑框：窗口壳在下一帧禁用输入法上下文。
+    pub fn set_ime_disabled(&self, disabled: bool) {
+        self.ime_disabled.set(disabled);
     }
 
     /// Shift 是否按下；自绘编辑框按词选择 / 移动用。
@@ -813,6 +820,8 @@ fn create_window(
         keep_text_hosts: Vec::new(),
         ime_commit_until: None,
         ime_caret: None,
+        ime_disabled: false,
+        saved_ime_context: HIMC::default(),
         ime_caret_applied: None,
         #[cfg(all(windows, feature = "self-drawn-text"))]
         tsf: self_drawn_tsf(hwnd),
@@ -919,6 +928,10 @@ struct AppWindow {
     ime_commit_until: Option<Instant>,
     /// 自绘文本光标区域（窗口内容坐标），用于 IME 候选窗。
     ime_caret: Option<(f32, f32, f32, f32)>,
+    /// 数字编辑框聚焦时禁用了窗口的输入法上下文；离开时要恢复。
+    ime_disabled: bool,
+    /// 禁用前的输入法上下文。
+    saved_ime_context: HIMC,
     /// 上次真正写进 IME / 文本存储的光标位置与高度（屏幕坐标）。
     ime_caret_applied: Option<(i32, i32, i32)>,
     /// 自绘编辑框的 TSF 会话；创建失败时退回 IMM32。
@@ -1237,7 +1250,7 @@ impl AppWindow {
     /// 输入法切换后重新选择后端（TSF 文本存储 / IMM32 兼容层）。
     #[cfg(all(windows, feature = "self-drawn-text"))]
     fn sync_ime_backend(&mut self, hwnd: HWND) {
-        let want_tsf = !ime_uses_imm32();
+        let want_tsf = !ime_uses_imm32() && !self.ime_disabled;
         if want_tsf == self.tsf.is_some() {
             return;
         }
@@ -1402,6 +1415,7 @@ impl AppWindow {
             keep_hosts: RefCell::new(Vec::new()),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
+            ime_disabled: Cell::new(false),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -1447,6 +1461,7 @@ impl AppWindow {
         // 输入法可能在上一次按键之后才异步写文本存储；每帧都收一次。
         self.drain_tsf_events(hwnd);
         self.apply_ime_caret(hwnd);
+        self.apply_ime_disabled(hwnd, ctx.ime_disabled.get());
         #[cfg(all(windows, feature = "self-drawn-text"))]
         {
             if crate::text_edit::tsf::take_profile_changed() {
@@ -1518,6 +1533,49 @@ impl AppWindow {
             self.shadow_margin
         } else {
             0
+        }
+    }
+
+    /// 数字编辑框聚焦时禁用窗口的输入法上下文；离开时恢复。
+    fn apply_ime_disabled(&mut self, hwnd: HWND, disabled: bool) {
+        if disabled == self.ime_disabled {
+            return;
+        }
+        self.ime_disabled = disabled;
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        if disabled {
+            // 数字框不接输入法：把 TSF 文档也收掉，否则输入法仍会把键写进文本存储。
+            self.tsf = None;
+        }
+        unsafe {
+            if disabled {
+                self.saved_ime_context = ImmAssociateContext(hwnd, HIMC::default());
+                #[cfg(feature = "self-drawn-text")]
+                crate::text_tsf::debug_log(|| {
+                    format!(
+                        "禁用输入法上下文，保存的 HIMC 有效：{}",
+                        !self.saved_ime_context.is_invalid()
+                    )
+                });
+            } else {
+                let previous = self.saved_ime_context;
+                self.saved_ime_context = HIMC::default();
+                #[cfg(feature = "self-drawn-text")]
+                crate::text_tsf::debug_log(|| "恢复输入法上下文".to_owned());
+                if previous.is_invalid() {
+                    let context = ImmCreateContext();
+                    if !context.is_invalid() {
+                        let _ = ImmAssociateContext(hwnd, context);
+                    }
+                } else {
+                    let _ = ImmAssociateContext(hwnd, previous);
+                }
+            }
+        }
+        #[cfg(all(windows, feature = "self-drawn-text"))]
+        if !disabled {
+            // 离开数字框后按当前输入法重新建 TSF 会话。
+            self.sync_ime_backend(hwnd);
         }
     }
 
@@ -1727,6 +1785,7 @@ impl AppWindow {
             keep_hosts: RefCell::new(Vec::new()),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
+            ime_disabled: Cell::new(false),
             painter: self.painter.clone(),
         };
         let edit_hosts = self
@@ -2700,6 +2759,10 @@ unsafe extern "system" fn wndproc(
                 with_window(hwnd, |window| window.drain_tsf_events(hwnd));
                 return LRESULT(0);
             }
+            // 没有自绘编辑框光标（未聚焦 / 数字模式）时不接收组合串。
+            if !ime_caret_ready(hwnd) {
+                return LRESULT(0);
+            }
             with_window(hwnd, |window| window.apply_ime_caret(hwnd));
             let himc = unsafe { ImmGetContext(hwnd) };
             if !himc.is_invalid() {
@@ -2733,6 +2796,9 @@ unsafe extern "system" fn wndproc(
         WM_IME_ENDCOMPOSITION => {
             if tsf_active(hwnd) {
                 with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
+            if !ime_caret_ready(hwnd) {
                 return LRESULT(0);
             }
             with_window(hwnd, |window| window.push(hwnd, AppEvent::ImeCancel));
@@ -2797,7 +2863,9 @@ unsafe extern "system" fn wndproc(
                     window.sync_ime_backend(hwnd);
                 }
                 if let Some(tsf) = &window.tsf {
-                    if focused {
+                    // 只有非数字的自绘编辑框持有焦点时才把 TSF 文档设为焦点；
+                    // 否则输入法仍会拿到按键（数字框也会被组字）。
+                    if focused && window.self_drawn_focus {
                         tsf.context.focus();
                     } else {
                         tsf.context.blur();
@@ -3043,6 +3111,11 @@ fn shape_bounds(shape: &HitShape) -> Option<(f32, f32, f32, f32)> {
 #[cfg(all(windows, feature = "self-drawn-text"))]
 fn tsf_active(hwnd: HWND) -> bool {
     with_window_value(hwnd, |window| window.tsf.is_some()).unwrap_or(false)
+}
+
+/// 当前是否有自绘编辑框光标（数字模式 / 未聚焦时不接受 IMM32 组合串）。
+fn ime_caret_ready(hwnd: HWND) -> bool {
+    with_window_value(hwnd, |window| window.ime_caret.is_some()).unwrap_or(false)
 }
 
 #[cfg(not(all(windows, feature = "self-drawn-text")))]

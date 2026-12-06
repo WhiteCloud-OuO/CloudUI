@@ -109,6 +109,29 @@ pub struct Preedit {
     pub cursor: Option<(usize, usize)>,
 }
 
+/// 数字模式的合法中间态：空串、`-`、`123`、`-123`、`123.`、`-123.45`。
+///
+/// 拒绝 `.`、`-.`、`.5`、`-.5`、`1.2.3`、`--1`、字母、空格等。
+pub fn numeric_valid(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let start = usize::from(bytes.first() == Some(&b'-'));
+    let mut digits = 0usize;
+    let mut dot = false;
+    for ch in text[start..].chars() {
+        if ch.is_ascii_digit() {
+            digits += 1;
+        } else if ch == '.' {
+            if dot || digits == 0 {
+                return false;
+            }
+            dot = true;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 /// 一块自绘文本编辑器的状态。
 #[derive(Debug, Clone)]
 pub struct Editor {
@@ -137,9 +160,14 @@ impl Editor {
         }
     }
 
-    /// 只有数字能输入。
+    /// 只有数字能输入（允许最左侧负号与最多一个小数点）。
     pub fn numeric(mut self, numeric: bool) -> Self {
         self.numeric = numeric;
+        if numeric && !numeric_valid(&self.text) {
+            // 初始文本不是合法数字时清空，避免显示非法内容。
+            self.text.clear();
+            self.cursor = Cursor::at(0);
+        }
         self
     }
 
@@ -205,7 +233,18 @@ impl Editor {
     }
 
     /// 外部 data 改了文本：保留光标位置并夹到新文本里。
+    ///
+    /// 数字模式先 trim 再按整段校验；不合法时保持原文本。
     pub fn set_text(&mut self, text: &str) -> bool {
+        let text = if self.numeric {
+            let trimmed = text.trim();
+            if !numeric_valid(trimmed) {
+                return false;
+            }
+            trimmed
+        } else {
+            text
+        };
         if self.text == text {
             self.cursor = self.cursor.clamp(text);
             return false;
@@ -218,25 +257,35 @@ impl Editor {
         true
     }
 
-    /// 插入一段用户输入；替换选区、过滤数字、截断到最大长度。
+    /// 插入一段用户输入；替换选区、校验数字模式、截断到最大长度。
     pub fn insert(&mut self, input: &str) -> bool {
-        let input = self.filter(input);
+        let range = self.cursor.selection();
+        if self.numeric {
+            // 数字模式按「替换后的整段文本」判断，允许 `-` / 一个小数点的中间态。
+            let mut candidate =
+                String::with_capacity(self.text.len().saturating_sub(range.len()) + input.len());
+            candidate.push_str(&self.text[..range.start]);
+            candidate.push_str(input);
+            candidate.push_str(&self.text[range.end..]);
+            if !numeric_valid(&candidate) {
+                return false;
+            }
+        }
         if input.is_empty() {
             return false;
         }
-        let range = self.cursor.selection();
         let selected = self.text[range.clone()].graphemes(true).count();
         let mut input = input;
         if let Some(max) = self.max_length {
             let total = self.text.graphemes(true).count();
             let allowed = max.saturating_sub(total.saturating_sub(selected));
-            input = truncate_graphemes(&input, allowed).to_owned();
+            input = truncate_graphemes(input, allowed);
         }
         if input.is_empty() {
             return false;
         }
         self.preedit = None;
-        self.replace(range, &input);
+        self.replace(range, input);
         true
     }
 
@@ -344,14 +393,6 @@ impl Editor {
     /// `pos` 所在的词；双击选词用。
     pub fn word_at(&self, pos: usize) -> Range<usize> {
         word_at(&self.text, pos)
-    }
-
-    fn filter(&self, input: &str) -> String {
-        if self.numeric {
-            input.chars().filter(char::is_ascii_digit).collect()
-        } else {
-            input.to_owned()
-        }
     }
 
     fn delete_selection(&mut self) -> bool {
