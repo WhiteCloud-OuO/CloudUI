@@ -2504,6 +2504,7 @@ fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelS
         size: style.size,
         slot: style.slot,
         family: None,
+        ligatures: true,
         color: style.color,
         italic: false,
     });
@@ -2555,6 +2556,7 @@ fn add_button<F>(
         size: style.size,
         slot: style.slot,
         family: None,
+        ligatures: true,
         color: style.color,
         italic: false,
     });
@@ -3073,6 +3075,7 @@ fn add_drop_down_button(
             size: style.size,
             slot: FontSlot::Candidate,
             family: None,
+            ligatures: true,
             color: style.text_color,
             italic: false,
         });

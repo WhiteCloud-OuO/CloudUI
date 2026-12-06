@@ -362,6 +362,7 @@ where
         size: style.size,
         slot: style.font,
         family: None,
+        ligatures: true,
         color: text,
         italic: false,
     });
@@ -374,6 +375,7 @@ where
             size: style.muted_size,
             slot: style.font,
             family: None,
+            ligatures: true,
             color: muted,
             italic: false,
         });

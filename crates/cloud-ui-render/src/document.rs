@@ -762,6 +762,8 @@ pub enum Element {
         slot: FontSlot,
         /// 覆盖 `slot` 解析出的字族；`None` = 用槽位默认字族。
         family: Option<String>,
+        /// 是否启用连字类 OpenType feature。
+        ligatures: bool,
         color: Color,
         italic: bool,
     },

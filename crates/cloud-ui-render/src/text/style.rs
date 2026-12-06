@@ -46,13 +46,13 @@ impl TextStyle {
             points,
             line_height: font.line_height,
             family: None,
+            ligatures: true,
             color,
             strike: false,
             underline: false,
             italic: false,
             weight: 400,
             gamma,
-            ligatures: true,
         }
     }
 

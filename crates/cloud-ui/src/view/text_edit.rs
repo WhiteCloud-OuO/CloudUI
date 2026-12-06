@@ -518,6 +518,7 @@ fn add_self_drawn_impl(
             size: style.size,
             slot: style.font,
             family: style.family.clone(),
+            ligatures: style.ligatures,
             color: Color::rgba(text_color.r, text_color.g, text_color.b, 128),
             italic: false,
         });
@@ -576,6 +577,7 @@ fn add_self_drawn_impl(
                 size: style.size,
                 slot: style.font,
                 family: style.family.clone(),
+                ligatures: style.ligatures,
                 color: if selected { selection_text } else { text_color },
                 italic: false,
             });
@@ -599,6 +601,7 @@ fn add_self_drawn_impl(
             size: style.size,
             slot: style.font,
             family: style.family.clone(),
+            ligatures: style.ligatures,
             color: text_color,
             italic: false,
         });

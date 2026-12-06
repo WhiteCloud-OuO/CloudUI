@@ -1151,6 +1151,7 @@ fn draw_element(
             size,
             slot,
             family,
+            ligatures,
             color,
             italic,
         } => {
@@ -1160,6 +1161,7 @@ fn draw_element(
                 .clone()
                 .or_else(|| document::family_for(m.theme, *slot).cloned());
             style.italic = *italic;
+            style.ligatures = *ligatures;
             let width = render.text(text, &style, x_at(*x), y_at(*y)) / scale;
             Some(HitShape::Rect(HitRect::new(
                 *x,
@@ -2591,6 +2593,7 @@ mod tests {
                     size: 12.0,
                     slot: FontSlot::Candidate,
                     family: None,
+                    ligatures: true,
                     color: Color::rgb(0, 0, 0),
                     italic: false,
                 },
