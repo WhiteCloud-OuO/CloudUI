@@ -17,7 +17,7 @@
       { "type": "label", "text": "hint 原型", "style": "title" },
       {
         "type": "text_block",
-        "text": "16 × 16 圆形提示图标：圆形区域 + 圆形边框 + 字母 i 的点（圆形）与竖线（直线）。",
+        "text": "16 × 16 圆形提示图标：1 物理像素圆环边框 + 内部透明区域；边框、i 的点与竖线统一由 shape_color 控制（缺省 #FF888888），点直径 1.3 物理像素。",
         "auto_wrap": true
       },
       { "type": "spacer", "height": 8 },

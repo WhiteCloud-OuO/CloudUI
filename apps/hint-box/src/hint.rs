@@ -2,58 +2,46 @@
 //!
 //! 绘制顺序：
 //!
-//! 1. 圆形边框（外圈整圆，颜色 `border`）；
-//! 2. 圆形区域（内圈，半径扣掉边框宽度，颜色 `area`）；
-//! 3. 字母 `i` 的点（小圆，颜色 `icon`）；
-//! 4. 字母 `i` 的竖线（直线，颜色 `icon`）。
+//! 1. 圆形边框：内外两个圆组成一圈环，内部透明；
+//! 2. 字母 `i` 的点（小圆）；
+//! 3. 字母 `i` 的竖线（直线）。
 //!
-//! 所有尺寸按面板实际边长相对 16 点等比缩放，所以 16 × 16 是设计尺寸，
-//! 放大预览（如 64 × 64）用的是同一套绘制逻辑。
+//! 边框与竖线固定 1 物理像素宽，点的圆固定 1.3 物理像素直径；它们都按
+//! [`SelfDrawingPanelContext::scale`] 从物理像素换算成点，不随图标尺寸放大。
+//! 点 / 竖线的位置仍按图标边长等比缩放，所以 16 × 16 是设计尺寸，
+//! 放大预览（如 64 × 64）只是位置放大。
 
 use cloud_ui::{NodeId, SelfDrawingPanelContext, SelfDrawingPanelStyle, Theme, View};
-use cloud_ui_render::{Color, HitShape};
+use cloud_ui_render::{Color, Element, HitShape, PathCommand};
 
-/// 设计基准尺寸（点）。
-pub(crate) const HINT_SIZE: f32 = 16.0;
+/// 圆形边框宽度（物理像素）。
+const BORDER_WIDTH_PX: f32 = 1.0;
+
+/// `i` 的竖线粗细（物理像素）。
+const STEM_WIDTH_PX: f32 = 1.0;
+
+/// `i` 的点的直径（物理像素）。
+const DOT_DIAMETER_PX: f32 = 1.3;
 
 /// `hint` 的绘制参数；先集中在这里，后续按需要继续扩展。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HintStyle {
-    /// 圆形区域底色。
-    pub area: Color,
-
-    /// 圆形边框颜色。
-    pub border: Color,
-
-    /// 圆形边框宽度（设计尺寸下的点）。
-    pub border_width: f32,
-
-    /// `i` 的点和竖线颜色。
-    pub icon: Color,
-
-    /// `i` 的点半径（设计尺寸下的点）。
-    pub dot_radius: f32,
-
-    /// `i` 的竖线粗细（设计尺寸下的点）。
-    pub stem_thickness: f32,
+    /// 边框、`i` 的点、`i` 的竖线统一使用的颜色。
+    pub shape_color: Color,
 }
 
-impl HintStyle {
-    pub(crate) fn from_theme(theme: &Theme) -> Self {
+impl Default for HintStyle {
+    fn default() -> Self {
+        // 0xFF888888。
         Self {
-            area: theme.surface,
-            border: theme.border,
-            border_width: 1.0,
-            icon: theme.text,
-            dot_radius: 1.5,
-            stem_thickness: 1.5,
+            shape_color: Color::rgb(0x88, 0x88, 0x88),
         }
     }
 }
 
 /// 注册给 `AppLayout` 的自绘构建器。
-pub(crate) fn build(view: &mut View, theme: &Theme, name: &str) -> NodeId {
-    let style = HintStyle::from_theme(theme);
+pub(crate) fn build(view: &mut View, _theme: &Theme, name: &str) -> NodeId {
+    let style = HintStyle::default();
     let name = name.to_owned();
     view.self_drawing_panel(
         name.clone(),
@@ -72,30 +60,132 @@ pub(crate) fn draw(panel: &mut SelfDrawingPanelContext<'_>, name: &str, style: H
     if diameter <= 0.0 {
         return;
     }
-    let scale = diameter / HINT_SIZE;
     let cx = width * 0.5;
     let cy = height * 0.5;
-    let radius = diameter * 0.5;
+    let outer_radius = diameter * 0.5;
+    // 1 物理像素 / 1.3 物理像素换算成点。
+    let px = 1.0 / panel.scale().max(0.01);
+    let border_width = BORDER_WIDTH_PX * px;
+    let inner_radius = (outer_radius - border_width).max(0.0);
 
-    // 1 / 2：圆形边框 + 圆形区域。先铺边框整圆，再用区域色压出内圈。
-    let border_width = (style.border_width * scale).clamp(0.0, radius * 0.5);
-    panel.circle(cx, cy, radius, style.border);
-    panel.circle(cx, cy, (radius - border_width).max(0.0), style.area);
+    // 1：圆形边框（环），内部保持透明。
+    panel.push(Element::Path {
+        commands: ring(cx, cy, outer_radius, inner_radius),
+        color: style.shape_color,
+    });
 
-    // 3：`i` 上面的点。
-    let dot_radius = (style.dot_radius * scale).min(radius * 0.35);
-    panel.circle(cx, cy - diameter * 0.19, dot_radius, style.icon);
+    // 2：`i` 上面的点。
+    panel.circle(
+        cx,
+        cy - diameter * 0.19,
+        DOT_DIAMETER_PX * 0.5 * px,
+        style.shape_color,
+    );
 
-    // 4：`i` 下面的竖线。
-    let stem_top = cy - diameter * 0.03;
-    let stem_bottom = cy + diameter * 0.28;
+    // 3：`i` 下面的竖线。
     panel.line(
-        (cx, stem_top),
-        (cx, stem_bottom),
-        style.stem_thickness * scale,
-        style.icon,
+        (cx, cy - diameter * 0.03),
+        (cx, cy + diameter * 0.28),
+        STEM_WIDTH_PX * px,
+        style.shape_color,
     );
 
     // 整个圆都是命中区域，后续做点击 / 悬停提示时直接用。
-    panel.region_shape(name.to_owned(), HitShape::Circle { cx, cy, radius });
+    panel.region_shape(
+        name.to_owned(),
+        HitShape::Circle {
+            cx,
+            cy,
+            radius: outer_radius,
+        },
+    );
+}
+
+/// 用内外两个反向绕行的圆组成一个圆环路径（`fill-rule: winding` 下中间会空出来）。
+fn ring(cx: f32, cy: f32, outer: f32, inner: f32) -> Vec<PathCommand> {
+    let mut commands = Vec::with_capacity(12);
+    circle_contour(&mut commands, cx, cy, outer, true);
+    if inner > 0.0 {
+        circle_contour(&mut commands, cx, cy, inner, false);
+    }
+    commands
+}
+
+/// 用四段三次贝塞尔近似的圆；`clockwise` 决定绕行方向。
+fn circle_contour(commands: &mut Vec<PathCommand>, cx: f32, cy: f32, radius: f32, clockwise: bool) {
+    if radius <= 0.0 {
+        return;
+    }
+    // 四段三次贝塞尔拟合圆的标准控制点系数。
+    const KAPPA: f32 = 0.552_284_8;
+    let k = radius * KAPPA;
+    commands.push(PathCommand::MoveTo(cx + radius, cy));
+    if clockwise {
+        commands.push(PathCommand::CubicTo(
+            cx + radius,
+            cy + k,
+            cx + k,
+            cy + radius,
+            cx,
+            cy + radius,
+        ));
+        commands.push(PathCommand::CubicTo(
+            cx - k,
+            cy + radius,
+            cx - radius,
+            cy + k,
+            cx - radius,
+            cy,
+        ));
+        commands.push(PathCommand::CubicTo(
+            cx - radius,
+            cy - k,
+            cx - k,
+            cy - radius,
+            cx,
+            cy - radius,
+        ));
+        commands.push(PathCommand::CubicTo(
+            cx + k,
+            cy - radius,
+            cx + radius,
+            cy - k,
+            cx + radius,
+            cy,
+        ));
+    } else {
+        commands.push(PathCommand::CubicTo(
+            cx + radius,
+            cy - k,
+            cx + k,
+            cy - radius,
+            cx,
+            cy - radius,
+        ));
+        commands.push(PathCommand::CubicTo(
+            cx - k,
+            cy - radius,
+            cx - radius,
+            cy - k,
+            cx - radius,
+            cy,
+        ));
+        commands.push(PathCommand::CubicTo(
+            cx - radius,
+            cy + k,
+            cx - k,
+            cy + radius,
+            cx,
+            cy + radius,
+        ));
+        commands.push(PathCommand::CubicTo(
+            cx + k,
+            cy + radius,
+            cx + radius,
+            cy + k,
+            cx + radius,
+            cy,
+        ));
+    }
+    commands.push(PathCommand::Close);
 }
