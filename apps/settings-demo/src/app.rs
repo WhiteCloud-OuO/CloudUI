@@ -15,6 +15,9 @@ pub(crate) struct SettingsDemo {
     layout: AppLayout,
     page: usize,
     pointer: Option<(f32, f32)>,
+    translate_enabled: bool,
+    translate_need_times: i64,
+    translate_notice: String,
 }
 
 impl SettingsDemo {
@@ -23,6 +26,9 @@ impl SettingsDemo {
             layout,
             page: 0,
             pointer: None,
+            translate_enabled: true,
+            translate_need_times: 3,
+            translate_notice: String::new(),
         }
     }
 
@@ -32,6 +38,9 @@ impl SettingsDemo {
         serde_json::json!({
             "page_visible": visible,
             "page_height": page_height,
+            "translate_enabled": self.translate_enabled,
+            "translate_need_times": self.translate_need_times,
+            "translate_notice": self.translate_notice,
         })
     }
 }
@@ -46,6 +55,15 @@ impl Application for SettingsDemo {
                 }
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::SwitchChanged { name, value } if name == "translate-enabled" => {
+                    self.translate_enabled = *value;
+                }
+                AppEvent::SlideRailChanged { name, value } if name == "translate-need-times" => {
+                    self.translate_need_times = (*value).clamp(3, 10);
+                }
+                AppEvent::RegionClicked(name) if name == "translate-reset" => {
+                    self.translate_notice = "已重置学习内容（演示）".to_owned();
+                }
                 _ => {}
             }
         }
