@@ -27,6 +27,7 @@
           { "type": "label", "text": "{{page_title}}", "style": "title" },
           { "type": "spacer", "height": 6 },
           { "type": "label", "text": "当前选中：{{page_title}}", "style": "muted" },
+          { "type": "label", "text": "selected_index = {{selected_index}}，selected_item = {{selected_item}}", "style": "muted" },
           { "type": "spacer", "height": 18 },
           { "type": "text_block", "text": "{{page_desc}}", "auto_wrap": true },
           { "type": "spacer", "height": 18 },

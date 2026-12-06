@@ -57,27 +57,42 @@
 - `selected` 可选，缺省 0；
 - `width` / `height` 使用通用尺寸字段，通常宽度写 `"100%"`。
 
-## 4. 交互与事件
+## 4. 只读属性
+
+`selected_index` / `selected_item` 由 `AppLayout` 内部状态提供，只读：
+
+```rust
+let index: Option<u16> = layout.button_slide_rail_selected_index("settings-nav");
+let item: Option<String> = layout.button_slide_rail_selected_item("settings-nav");
+```
+
+- `selected_index`：第一个项目为 0，第二个为 1，依此类推；`u16`；
+- `selected_item`：当前选中项的文本；
+- 控件不存在时返回 `None`；
+- 不提供 setter；要改变选中项由用户点击或重建控件时写 `selected` 初始值。
+
+## 5. 交互与事件
 
 - 每个项目登记一个区域：`{name}.button_slide_rail.{index}`；
 - 区域 handler：`button_slide_rail_index = "{name}\u{1f}{index}"`；
-- `AppLayout` 收到 `RegionClicked` 后更新选中状态并派发：
+- `AppLayout` 收到 `RegionClicked` 后更新选中状态；只有 `selected_index` 真正变化时才派发
+  `selected_index_changed`：
 
 ```rust
-LayoutEvent::ButtonSlideRailChanged { name, index }
+LayoutEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }
 ```
 
 - 直接使用 `View` 的应用会收到窗口壳派发的：
 
 ```rust
-AppEvent::ButtonSlideRailChanged { name, index }
+AppEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }
 ```
 
 - 拖动不改变选中项；
 - 选中状态由应用 / `AppLayout` 保存，每帧写回 `style.selected`；
 - 当前不做悬停高亮、键盘焦点、禁用态、图标。
 
-## 5. 后续完善
+## 6. 后续完善
 
 - 悬停 / 按下反馈；
 - 滑块过渡动画；

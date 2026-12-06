@@ -174,7 +174,7 @@ pub enum LayoutEvent {
     ListSelected { name: String, index: usize },
 
     /// `button_slide_rail` 选中项变化。
-    ButtonSlideRailChanged { name: String, index: usize },
+    ButtonSlideRailSelectedIndexChanged { name: String, selected_index: u16 },
 
     /// `combo_box` 选中项变化。
     ComboChanged { name: String, index: usize },
@@ -217,14 +217,20 @@ struct TextDrag {
     by_word: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct ButtonSlideRailState {
+    selected: usize,
+    list: Vec<String>,
+}
+
 #[derive(Default)]
 struct LayoutState {
     lists: HashMap<String, ListBoxState>,
     pages: HashMap<String, ScrollablePageState>,
     combos: HashMap<String, ComboBox>,
     calendars: HashMap<String, CalendarBox>,
-    /// 按钮滑轨的选中项：控件名 → 下标。
-    rails: HashMap<String, usize>,
+    /// 按钮滑轨的选中项：控件名 → 状态。
+    rails: HashMap<String, ButtonSlideRailState>,
     /// 列表行的 `RegionClicked` 名字 → (列表名, 行下标)。
     actions: HashMap<String, (String, usize)>,
     /// ActivePanel 子页面实例与几何状态。
@@ -1847,11 +1853,15 @@ impl AppLayout {
 
         if let AppEvent::RegionClicked(action) = event
             && let Some((name, index)) = rail_action(action, rails)
+            && let Some(rail) = rails.get_mut(&name)
+            && rail.selected != index
         {
-            let selected = rails.entry(name.clone()).or_insert(index);
-            if *selected != index {
-                *selected = index;
-                events.push(LayoutEvent::ButtonSlideRailChanged { name, index });
+            rail.selected = index;
+            if let Ok(selected_index) = u16::try_from(index) {
+                events.push(LayoutEvent::ButtonSlideRailSelectedIndexChanged {
+                    name,
+                    selected_index,
+                });
             }
         }
 
@@ -3181,6 +3191,23 @@ impl AppLayout {
             .and_then(|list| list.selected)
     }
 
+    /// `button_slide_rail` 当前选中项序号（只读）。
+    pub fn button_slide_rail_selected_index(&self, name: &str) -> Option<u16> {
+        self.state
+            .rails
+            .get(&self.qualified(name))
+            .and_then(|rail| u16::try_from(rail.selected).ok())
+    }
+
+    /// `button_slide_rail` 当前选中项文本（只读）。
+    pub fn button_slide_rail_selected_item(&self, name: &str) -> Option<String> {
+        self.state
+            .rails
+            .get(&self.qualified(name))
+            .and_then(|rail| rail.list.get(rail.selected))
+            .cloned()
+    }
+
     /// `combo_box` 当前选中项；控件还没建出来时为 `None`。
     pub fn combo_selected(&self, name: &str) -> Option<usize> {
         self.state
@@ -3675,8 +3702,7 @@ fn build_node(
             let selected = state
                 .rails
                 .get(name)
-                .copied()
-                .unwrap_or(*selected)
+                .map_or(*selected, |rail| rail.selected)
                 .min(list.len().saturating_sub(1));
             let mut style = theme.button_slide_rail();
             style.list = list.clone();
@@ -3940,7 +3966,10 @@ fn list_action(name: &str, index: usize) -> String {
 }
 
 /// 从 `{name}.button_slide_rail.{index}` 解析按钮滑轨点击；同名前缀取最长的控件名。
-fn rail_action(action: &str, rails: &HashMap<String, usize>) -> Option<(String, usize)> {
+fn rail_action(
+    action: &str,
+    rails: &HashMap<String, ButtonSlideRailState>,
+) -> Option<(String, usize)> {
     rails
         .keys()
         .filter_map(|name| {
@@ -4252,10 +4281,14 @@ fn collect_state(node: &ParsedNode, state: &mut LayoutState) {
             list,
             selected,
         } => {
+            let selected = (*selected).min(list.len().saturating_sub(1));
             state
                 .rails
                 .entry(name.clone())
-                .or_insert((*selected).min(list.len().saturating_sub(1)));
+                .or_insert_with(|| ButtonSlideRailState {
+                    selected,
+                    list: list.clone(),
+                });
         }
         Node::Stack { children, .. }
         | Node::Panel { children, .. }
@@ -6557,7 +6590,12 @@ mod tests {
             }"#,
         )
         .expect("按钮滑轨布局");
-        assert_eq!(layout.state.rails["nav"], 1);
+        assert_eq!(layout.state.rails["nav"].selected, 1);
+        assert_eq!(layout.button_slide_rail_selected_index("nav"), Some(1));
+        assert_eq!(
+            layout.button_slide_rail_selected_item("nav").as_deref(),
+            Some("乙")
+        );
         assert_eq!(
             rail_action("nav.button_slide_rail.2", &layout.state.rails),
             Some(("nav".to_owned(), 2))

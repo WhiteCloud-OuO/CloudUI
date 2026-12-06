@@ -26,9 +26,19 @@ impl SettingsDemo {
 
     fn data(&self) -> serde_json::Value {
         let (title, description) = PAGES[self.page.min(PAGES.len() - 1)];
+        let selected_index = self
+            .layout
+            .button_slide_rail_selected_index("settings-nav")
+            .unwrap_or(0);
+        let selected_item = self
+            .layout
+            .button_slide_rail_selected_item("settings-nav")
+            .unwrap_or_default();
         serde_json::json!({
             "page_title": title,
             "page_desc": description,
+            "selected_index": selected_index,
+            "selected_item": selected_item,
         })
     }
 }
@@ -44,10 +54,13 @@ impl Application for SettingsDemo {
             return;
         }
         for event in self.layout.update(ctx) {
-            if let LayoutEvent::ButtonSlideRailChanged { name, index } = event
+            if let LayoutEvent::ButtonSlideRailSelectedIndexChanged {
+                name,
+                selected_index,
+            } = event
                 && name == "settings-nav"
             {
-                self.page = index.min(PAGES.len() - 1);
+                self.page = usize::from(selected_index).min(PAGES.len() - 1);
             }
         }
     }

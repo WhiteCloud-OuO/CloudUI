@@ -227,8 +227,8 @@ pub enum AppEvent {
         value: bool,
     },
 
-    /// 按钮滑轨的某个文本项目被单击，`index` 是 `list` 下标。
-    ButtonSlideRailChanged { name: String, index: usize },
+    /// 按钮滑轨的选中项被单击，`selected_index` 是 `list` 下标。
+    ButtonSlideRailSelectedIndexChanged { name: String, selected_index: u16 },
 
     /// 复选框被按下；`value` 是切换后的新值（在原来状态上取反）。
     CheckBoxChanged { name: String, value: bool },
@@ -2073,7 +2073,15 @@ unsafe extern "system" fn wndproc(
                             if let Some(region) = &hit {
                                 window.push(hwnd, AppEvent::RegionClicked(region.clone()));
                             }
-                            window.push(hwnd, AppEvent::ButtonSlideRailChanged { name, index });
+                            if let Ok(selected_index) = u16::try_from(index) {
+                                window.push(
+                                    hwnd,
+                                    AppEvent::ButtonSlideRailSelectedIndexChanged {
+                                        name,
+                                        selected_index,
+                                    },
+                                );
+                            }
                             window.pressed_region = None;
                         } else {
                             window.pressed_region = hit;

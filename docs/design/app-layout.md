@@ -247,13 +247,13 @@ run_native(options, App { layout, ... })?;
 | `check_box` | `name` | 复选框；`value` 是 bool 或 bool 绑定 |
 | `switch` | `name` | 开关；`value` 是 bool 或 bool 绑定 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字 |
-| `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，点击派发 `LayoutEvent::ButtonSlideRailChanged` |
+| `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
 | `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`expanded` 可绑定 bool |
 | `flex_spacer` | — | 把同一行后续控件推到右侧 |
 | `spacer` | — | `width` / `height` 缺省 0 |
 
 `button_slide_rail` 只支持横向排列；`list` 必须是非空字符串数组。每个文本项目都可单击，
-`AppLayout` 更新内部选中项并派发 `LayoutEvent::ButtonSlideRailChanged { name, index }`。
+`AppLayout` 更新内部选中项并派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }`。
 
 单行 `text_edit` 的总高度由所选字体的行高决定：行高 + 上下各一份「边框宽度 + 圆角半径」；
 `text_box` 仍用 `height` 指定总高度，文本类型固定为富文本（接受 emoji）。
