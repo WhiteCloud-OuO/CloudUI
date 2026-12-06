@@ -1416,14 +1416,11 @@ fn draw_list_box(
     let gap = list.content_gap.max(0.0);
     let (vertical, horizontal) = list.scrollbars();
     if let Some(fill) = list.fill {
-        layer.round_rect(
-            edge + gap,
-            edge + gap,
-            (list.width * scale - (edge + gap) * 2.0).max(0.0),
-            (list.height * scale - (edge + gap) * 2.0).max(0.0),
-            list.radius * scale,
-            fill,
-        );
+        // 填充画到边框内侧；`content_gap` 只拉开内容，不在边框与填充之间留背景色缝隙。
+        let fill_width = (list.width * scale - edge * 2.0).max(0.0);
+        let fill_height = (list.height * scale - edge * 2.0).max(0.0);
+        let fill_radius = (list.radius * scale - edge).max(0.0);
+        layer.round_rect(edge, edge, fill_width, fill_height, fill_radius, fill);
     }
     let content_x = edge + gap;
     let content_y = edge + gap;
@@ -2722,6 +2719,7 @@ mod tests {
                             y: 24.0,
                             size: 10.0,
                             slot: FontSlot::Candidate,
+                            family: None,
                             line_spacing: 2.0,
                             color: Color::rgb(0x33, 0x33, 0x33),
                             text: "第一行\n第二行".to_owned(),

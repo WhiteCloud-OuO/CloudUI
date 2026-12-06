@@ -109,6 +109,8 @@ impl LabelStyle {
 pub struct TextBlockStyle {
     pub size: f32,
     pub slot: FontSlot,
+    /// 字族覆盖；`None` 用 `slot` 的默认字族。
+    pub family: Option<String>,
     pub color: Color,
     /// 行与行之间额外留多少（点，可为负）。
     pub line_spacing: f32,
@@ -125,6 +127,7 @@ impl Default for TextBlockStyle {
         Self {
             size: 14.0,
             slot: FontSlot::Candidate,
+            family: None,
             color: Color::rgb(236, 236, 242),
             line_spacing: 2.0,
             auto_text_wrapping: false,
@@ -2355,9 +2358,13 @@ impl Measure for MeasureAdapter<'_> {
             }
             Widget::TextBlock { text, style } => {
                 if !style.auto_text_wrapping && style.max_lines == 0 {
-                    let (width, height) = self
-                        .shaper
-                        .measure(text, style.slot, style.size, None, true);
+                    let (width, height) = self.shaper.measure(
+                        text,
+                        style.slot,
+                        style.size,
+                        style.family.as_deref(),
+                        true,
+                    );
                     return Size::new(
                         width.min(constraints.max_width),
                         height.min(constraints.max_height),
@@ -2373,12 +2380,16 @@ impl Measure for MeasureAdapter<'_> {
                 } else {
                     f32::INFINITY
                 };
-                let (_, line_height) = self
-                    .shaper
-                    .measure("国", style.slot, style.size, None, true);
+                let (_, line_height) = self.shaper.measure(
+                    "国",
+                    style.slot,
+                    style.size,
+                    style.family.as_deref(),
+                    true,
+                );
                 let mut measure_line = |line: &str| {
                     self.shaper
-                        .measure(line, style.slot, style.size, None, true)
+                        .measure(line, style.slot, style.size, style.family.as_deref(), true)
                         .0
                 };
                 let lines = cloud_ui_render::wrap_text_limited(
@@ -2602,6 +2613,7 @@ fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &T
         y: rect.y,
         size: style.size,
         slot: style.slot,
+        family: style.family.clone(),
         line_spacing: style.line_spacing,
         color: style.color,
         text: text.to_owned(),

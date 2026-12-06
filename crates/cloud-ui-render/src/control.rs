@@ -75,6 +75,8 @@ pub struct TextBlock {
     pub y: f32,
     pub size: f32,
     pub slot: FontSlot,
+    /// 字族覆盖；`None` 用 `slot` 的默认字族。
+    pub family: Option<String>,
     /// 行与行之间额外留多少（点，可为负）。
     pub line_spacing: f32,
     pub color: Color,
@@ -103,7 +105,17 @@ impl TextBlock {
         origin: (f32, f32),
         margin: f32,
     ) {
-        let style = text_style(theme, self.slot, self.size, self.color, scale);
+        let family = self
+            .family
+            .clone()
+            .or_else(|| family_for(theme, self.slot).cloned());
+        let style = TextStyle::new(
+            FontSpec::with_size(self.size).scaled(scale),
+            self.size,
+            self.color,
+            theme.text_gamma,
+        )
+        .with_family(family.as_ref());
         let x = margin + (origin.0 + self.x) * scale;
         let mut y = margin + (origin.1 + self.y) * scale;
         let line_height = FontSpec::with_size(self.size).line_height;

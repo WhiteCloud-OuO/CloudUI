@@ -72,6 +72,7 @@ pub(super) fn body(
         y,
         size,
         slot: font,
+        family: None,
         line_spacing: LINE_SPACING,
         color,
         text: lines.join("\n"),

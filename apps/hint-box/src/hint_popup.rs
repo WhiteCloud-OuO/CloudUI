@@ -72,6 +72,7 @@ impl Application for HintPopup {
                     TextBlockStyle {
                         size: 13.0,
                         slot: FontSlot::Candidate,
+                        family: None,
                         color: theme.text,
                         line_spacing: 2.0,
                         auto_text_wrapping: true,

@@ -1678,6 +1678,7 @@ mod tests {
                     y: 24.0,
                     size: 12.0,
                     slot: FontSlot::ItemNumber,
+                    family: None,
                     line_spacing: 2.0,
                     color: Color::rgb(4, 5, 6),
                     text: "旧块".to_owned(),
