@@ -1584,10 +1584,12 @@ impl AppWindow {
             ptCurrentPos: point,
             rcArea: RECT::default(),
         };
+        // CANDIDATEFORM 的坐标同样是**相对窗口客户区**，不是屏幕坐标；
+        // 传屏幕坐标会把候选窗推到窗口原点再往下偏移（窗口靠右下时被夹到屏幕底边）。
         let candidate = CANDIDATEFORM {
             dwIndex: 0,
             dwStyle: CFS_CANDIDATEPOS,
-            ptCurrentPos: screen,
+            ptCurrentPos: point,
             rcArea: RECT::default(),
         };
         unsafe {
