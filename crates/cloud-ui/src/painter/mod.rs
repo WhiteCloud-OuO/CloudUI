@@ -2,6 +2,7 @@
 //! 字体库加载失败时没有它（`None`），两个窗口不绘制也不显示，并记日志。
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -45,6 +46,9 @@ pub struct Painter {
 
     /// 建它时用的渲染设置，没变就不重建。
     settings: RenderSettings,
+
+    /// 已经尝试加载过的字族；`font_family` 不会每帧重复走 DirectWrite。
+    attempted_families: HashSet<String>,
 }
 
 /// 状态条 / 状态切换提示用哪一套主题色。
@@ -157,6 +161,7 @@ impl Painter {
             },
             theme,
             settings: settings.clone(),
+            attempted_families: HashSet::new(),
         })
     }
 
@@ -266,6 +271,7 @@ impl Painter {
     ) -> (f32, f32) {
         let (slot_family, _) = self.text_font(slot);
         let family = family.map(str::to_owned).or(slot_family);
+        self.ensure_family(family.as_deref());
         let font = FontSpec::with_size(size);
         self.renderer.measure_font(text, &font, family.as_ref())
     }
@@ -282,6 +288,7 @@ impl Painter {
     ) -> cloud_ui_text::ShapedText {
         let (slot_family, _) = self.text_font(slot);
         let family = family.map(str::to_owned).or(slot_family);
+        self.ensure_family(family.as_deref());
         let font = FontSpec::new(size, layout.line_height);
         self.renderer.shape_text(
             text,
@@ -296,7 +303,24 @@ impl Painter {
 
     /// 按字族名加载系统字体（例如字体预览）；已加载或不可用时返回 `false`。
     pub fn load_font_family(&mut self, family: &str) -> bool {
+        let family = family.trim();
+        if family.is_empty() {
+            return false;
+        }
+        self.attempted_families.insert(family.to_owned());
         self.renderer.load_font_family(family)
+    }
+
+    /// 编辑框 / 自定义字族第一次出现时自动加载，之后不再重复查系统字体。
+    fn ensure_family(&mut self, family: Option<&str>) {
+        let Some(family) = family else {
+            return;
+        };
+        let family = family.trim();
+        if family.is_empty() || !self.attempted_families.insert(family.to_owned()) {
+            return;
+        }
+        self.renderer.load_font_family(family);
     }
 
     /// 改窗口 / 面板的圆角半径（点）；无边框窗口用。
