@@ -7,22 +7,66 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui_core::Rect;
-use cloud_ui_render::{Color, Element, FontSlot};
+use cloud_ui_render::{Color, Element, FontSlot, ScrollAxis, ScrollHandle, ScrollTarget};
 use cloud_ui_text::{Editor, LayoutStyle, TextLayout};
 
+/// 多行编辑框竖向滚动条宽度（点）。
+const SCROLLBAR_WIDTH: f32 = 6.0;
+/// 文字区与滚动条之间的间隙（点）。
+const SCROLLBAR_GAP: f32 = 4.0;
+/// 滑块最小高度（点），内容再长也不短于它。
+const SCROLLBAR_MIN_THUMB: f32 = 18.0;
+
 /// 自绘编辑框在窗口里的几何与最近一次布局，供 `AppLayout` 做点击命中。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TextGeometry {
     /// 控件外框（窗口坐标）。
     pub rect: Cell<Rect>,
-    /// 文字内容区（窗口坐标）。
+    /// 文字内容区（窗口坐标，多行时已扣掉滚动条）。
     pub content: Cell<Rect>,
     /// 最近一次布局；点击时用 `hit_test`。
     pub layout: RefCell<Option<TextLayout>>,
+    /// 多行编辑框的竖向滚动偏移（点）。
+    pub scroll: ScrollHandle,
+    /// 最大竖向滚动量；`0` = 不需要滚动。
+    pub scroll_max: Cell<f32>,
+    /// 滚动条轨道（窗口坐标）；不可滚动时为零矩形。
+    pub scrollbar: Cell<Rect>,
+    /// 滚动条滑块（窗口坐标）。
+    pub scroll_thumb: Cell<Rect>,
+    /// 多行编辑框的横向滚动偏移（点）。
+    pub scroll_x: ScrollHandle,
+    /// 最大横向滚动量；`0` = 不需要滚动。
+    pub scroll_max_x: Cell<f32>,
+    /// 横向滚动条轨道（窗口坐标）。
+    pub scrollbar_h: Cell<Rect>,
+    /// 横向滚动条滑块（窗口坐标）。
+    pub scroll_thumb_h: Cell<Rect>,
+    /// 下一次排版是否把光标滚进可见区；用户手动滚动后置 `false`。
+    pub follow_caret: Cell<bool>,
+}
+
+impl Default for TextGeometry {
+    fn default() -> Self {
+        Self {
+            rect: Cell::new(Rect::default()),
+            content: Cell::new(Rect::default()),
+            layout: RefCell::new(None),
+            scroll: ScrollHandle::new(0.0),
+            scroll_max: Cell::new(0.0),
+            scrollbar: Cell::new(Rect::default()),
+            scroll_thumb: Cell::new(Rect::default()),
+            scroll_x: ScrollHandle::new(0.0),
+            scroll_max_x: Cell::new(0.0),
+            scrollbar_h: Cell::new(Rect::default()),
+            scroll_thumb_h: Cell::new(Rect::default()),
+            follow_caret: Cell::new(false),
+        }
+    }
 }
 
 impl TextGeometry {
-    /// 窗口坐标 → 内容区局部坐标；点在编辑框外时为 `None`。
+    /// 窗口坐标 → 内容区局部坐标（已加上滚动偏移）；点在编辑框外时为 `None`。
     pub fn content_position(&self, point: (f32, f32)) -> Option<(f32, f32)> {
         let rect = self.content.get();
         if point.0 >= rect.x
@@ -30,7 +74,10 @@ impl TextGeometry {
             && point.1 >= rect.y
             && point.1 < rect.y + rect.height
         {
-            Some((point.0 - rect.x, point.1 - rect.y))
+            Some((
+                point.0 - rect.x + self.scroll_x.get(),
+                point.1 - rect.y + self.scroll.get(),
+            ))
         } else {
             None
         }
@@ -43,8 +90,8 @@ impl TextGeometry {
             return None;
         }
         Some((
-            point.0.clamp(rect.x, rect.x + rect.width) - rect.x,
-            point.1.clamp(rect.y, rect.y + rect.height) - rect.y,
+            point.0.clamp(rect.x, rect.x + rect.width) - rect.x + self.scroll_x.get(),
+            point.1.clamp(rect.y, rect.y + rect.height) - rect.y + self.scroll.get(),
         ))
     }
 }
@@ -178,6 +225,57 @@ pub(crate) fn add_self_drawn<F>(
     );
 }
 
+/// 把多行编辑框的滚动条登记给窗口壳（拖滑块 / 滚轮都走 `ScrollTarget`）。
+pub(crate) fn push_scroll_target(
+    targets: &mut Vec<ScrollTarget>,
+    name: &str,
+    rect: cloud_ui_core::Rect,
+    geometry: &TextGeometry,
+    multiline: bool,
+) {
+    if !multiline {
+        return;
+    }
+    let content = geometry.content.get();
+    let area = (rect.x, rect.y, rect.width, rect.height);
+    let max = geometry.scroll_max.get();
+    if max > 0.0 {
+        let track = geometry.scrollbar.get();
+        let thumb = geometry.scroll_thumb.get();
+        if track.width > 0.0 {
+            targets.push(ScrollTarget {
+                name: name.to_owned(),
+                axis: ScrollAxis::Vertical,
+                area,
+                track: (track.x, track.y, track.width, track.height),
+                thumb: (thumb.x, thumb.y, thumb.width, thumb.height),
+                max,
+                step: (content.height / 4.0).max(12.0),
+                smooth: true,
+                handle: geometry.scroll.clone(),
+            });
+        }
+    }
+    let max_x = geometry.scroll_max_x.get();
+    if max_x > 0.0 {
+        let track = geometry.scrollbar_h.get();
+        let thumb = geometry.scroll_thumb_h.get();
+        if track.height > 0.0 {
+            targets.push(ScrollTarget {
+                name: name.to_owned(),
+                axis: ScrollAxis::Horizontal,
+                area,
+                track: (track.x, track.y, track.width, track.height),
+                thumb: (thumb.x, thumb.y, thumb.width, thumb.height),
+                max: max_x,
+                step: (content.width / 4.0).max(12.0),
+                smooth: false,
+                handle: geometry.scroll_x.clone(),
+            });
+        }
+    }
+}
+
 /// 只画文字 / 选区 / 光标（背景和边框由调用方画），用于下拉按钮这类复合控件。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_self_drawn_content<F>(
@@ -246,7 +344,7 @@ fn add_self_drawn_impl<F>(
     );
     // 文字 / 选区 / 光标与控件四周至少留「圆角半径」的间隙（高 DPI 下按比例只多不少）。
     let padding = style.radius.max(0.0);
-    let content = cloud_ui_core::Rect::new(
+    let mut content = cloud_ui_core::Rect::new(
         inner.x + padding,
         inner.y + padding,
         (inner.width - padding * 2.0).max(1.0),
@@ -258,7 +356,7 @@ fn add_self_drawn_impl<F>(
     let line_height = style.size * 1.35;
     // 行间距单位是物理像素，换成点再交给布局。
     let line_gap = style.line_spacing as f32 / scale.max(f32::EPSILON);
-    let layout = cloud_ui_text::layout(
+    let mut layout = cloud_ui_text::layout(
         &editor,
         LayoutStyle {
             width: content.width,
@@ -268,6 +366,73 @@ fn add_self_drawn_impl<F>(
         },
         |text| measure(text, style.font, style.size).0,
     );
+    // 横向溢出（关闭自动换行时）先给底部滚动条让出一条；再判断竖向溢出。
+    let mut scrollable_h = false;
+    if multiline && !style.auto_line_wrap && layout.content_width > content.width + 0.5 {
+        scrollable_h = true;
+        content.height = (content.height - SCROLLBAR_WIDTH - SCROLLBAR_GAP).max(1.0);
+    }
+    // 竖向溢出时给滚动条让出右侧一条；重新排版（自动换行时宽度变窄，行数可能增加）。
+    let mut scrollable = false;
+    if multiline && layout.content_height > content.height + 0.5 {
+        scrollable = true;
+        content.width = (content.width - SCROLLBAR_WIDTH - SCROLLBAR_GAP).max(1.0);
+        layout = cloud_ui_text::layout(
+            &editor,
+            LayoutStyle {
+                width: content.width,
+                wrap: style.auto_line_wrap,
+                line_height,
+                line_gap,
+            },
+            |text| measure(text, style.font, style.size).0,
+        );
+    }
+    let viewport_height = content.height;
+    let viewport_width = content.width;
+    let max_scroll = if multiline {
+        (layout.content_height - viewport_height).max(0.0)
+    } else {
+        0.0
+    };
+    let max_scroll_x = if multiline {
+        (layout.content_width - viewport_width).max(0.0)
+    } else {
+        0.0
+    };
+    geometry.scroll_max.set(max_scroll);
+    geometry.scroll_max_x.set(max_scroll_x);
+    let follow = geometry.follow_caret.replace(false);
+    let mut scroll = geometry.scroll.get().clamp(0.0, max_scroll);
+    let mut scroll_x = geometry.scroll_x.get().clamp(0.0, max_scroll_x);
+    if multiline && follow {
+        let caret_top = layout.caret.y;
+        let caret_bottom = caret_top + layout.caret.height;
+        if caret_top < scroll {
+            scroll = caret_top;
+        } else if caret_bottom > scroll + viewport_height {
+            scroll = caret_bottom - viewport_height;
+        }
+        let caret_left = layout.caret.x;
+        let caret_right = caret_left + 2.0;
+        if caret_left < scroll_x {
+            scroll_x = caret_left;
+        } else if caret_right > scroll_x + viewport_width {
+            scroll_x = caret_right - viewport_width;
+        }
+    }
+    scroll = if multiline {
+        scroll.clamp(0.0, max_scroll)
+    } else {
+        0.0
+    };
+    scroll_x = if multiline {
+        scroll_x.clamp(0.0, max_scroll_x)
+    } else {
+        0.0
+    };
+    geometry.scroll.set(scroll);
+    geometry.scroll_x.set(scroll_x);
     geometry.rect.set(rect);
     geometry.content.set(cloud_ui_core::Rect::new(
         rect.x + content.x - local.x,
@@ -275,22 +440,23 @@ fn add_self_drawn_impl<F>(
         content.width,
         content.height,
     ));
+    geometry.scrollbar.set(cloud_ui_core::Rect::default());
+    geometry.scroll_thumb.set(cloud_ui_core::Rect::default());
+    geometry.scrollbar_h.set(cloud_ui_core::Rect::default());
+    geometry.scroll_thumb_h.set(cloud_ui_core::Rect::default());
     *geometry.layout.borrow_mut() = Some(layout.clone());
     let top = if multiline {
         content.y
     } else {
         content.y + ((content.height - line_height) * 0.5).max(0.0)
     };
-    // 面板内部坐标相对 `local` 左上角。
-    let origin_x = content.x - local.x;
-    let origin_y = content.y - local.y;
     let top_inner = top - content.y;
     let selection = editor.cursor().selection();
     let mut children = Vec::new();
     for rect in &layout.selection {
         children.push(Element::Rect {
-            x: origin_x + rect.x,
-            y: origin_y + top_inner + rect.y,
+            x: rect.x - scroll_x,
+            y: top_inner + rect.y - scroll,
             width: rect.width,
             height: rect.height,
             radius: 0.0,
@@ -326,8 +492,8 @@ fn add_self_drawn_impl<F>(
                 .map_or(0.0, |stop| stop.x);
             let selected = from >= selected_start && from < selected_end;
             children.push(Element::Text {
-                x: origin_x + x,
-                y: origin_y + top_inner + line.y,
+                x: x - scroll_x,
+                y: top_inner + line.y - scroll,
                 text: display[from..to].to_owned(),
                 size: style.size,
                 slot: style.font,
@@ -338,10 +504,10 @@ fn add_self_drawn_impl<F>(
     }
     let mut caret_x = layout.caret.x;
     if let Some(preedit) = editor.preedit() {
-        let y = origin_y + top_inner + layout.caret.y;
+        let y = top_inner + layout.caret.y - scroll;
         let width = measure(&preedit.text, style.font, style.size).0;
         children.push(Element::Text {
-            x: origin_x + caret_x,
+            x: caret_x - scroll_x,
             y,
             text: preedit.text.clone(),
             size: style.size,
@@ -350,8 +516,8 @@ fn add_self_drawn_impl<F>(
             italic: false,
         });
         children.push(Element::Line {
-            from: (origin_x + caret_x, y + layout.caret.height - 1.5),
-            to: (origin_x + caret_x + width, y + layout.caret.height - 1.5),
+            from: (caret_x - scroll_x, y + layout.caret.height - 1.5),
+            to: (caret_x - scroll_x + width, y + layout.caret.height - 1.5),
             thickness: 1.0,
             color: text_color,
         });
@@ -359,13 +525,111 @@ fn add_self_drawn_impl<F>(
     }
     if focused && caret_visible {
         children.push(Element::Rect {
-            x: origin_x + caret_x,
-            y: origin_y + top_inner + layout.caret.y,
+            x: caret_x - scroll_x,
+            y: top_inner + layout.caret.y - scroll,
             width: 1.5,
             height: layout.caret.height,
             radius: 0.0,
             color: caret_color,
         });
+    }
+    let text_panel = cloud_ui_render::SelfDrawingPanel {
+        x: content.x - local.x,
+        y: content.y - local.y,
+        width: content.width,
+        height: content.height,
+        clip: true,
+        opacity: 255,
+        draw: Vec::new(),
+        children,
+        regions: Vec::new(),
+    };
+    let mut outer_children = vec![Element::SelfDrawingPanel(text_panel)];
+    let track_color = Color::rgba(text_color.r, text_color.g, text_color.b, 32);
+    let thumb_color = Color::rgba(text_color.r, text_color.g, text_color.b, 96);
+    if scrollable && max_scroll > 0.0 {
+        let track = cloud_ui_core::Rect::new(
+            content.x + content.width + SCROLLBAR_GAP,
+            content.y,
+            SCROLLBAR_WIDTH,
+            viewport_height,
+        );
+        let thumb_height = (viewport_height * viewport_height / layout.content_height)
+            .max(SCROLLBAR_MIN_THUMB)
+            .min(viewport_height);
+        let travel = (viewport_height - thumb_height).max(0.0);
+        let thumb_y = content.y + scroll / max_scroll * travel;
+        let thumb = cloud_ui_core::Rect::new(track.x, thumb_y, track.width, thumb_height);
+        outer_children.push(Element::Rect {
+            x: track.x - local.x,
+            y: track.y - local.y,
+            width: track.width,
+            height: track.height,
+            radius: track.width * 0.5,
+            color: track_color,
+        });
+        outer_children.push(Element::Rect {
+            x: thumb.x - local.x,
+            y: thumb.y - local.y,
+            width: thumb.width,
+            height: thumb.height,
+            radius: thumb.width * 0.5,
+            color: thumb_color,
+        });
+        geometry.scrollbar.set(cloud_ui_core::Rect::new(
+            rect.x + track.x - local.x,
+            rect.y + track.y - local.y,
+            track.width,
+            track.height,
+        ));
+        geometry.scroll_thumb.set(cloud_ui_core::Rect::new(
+            rect.x + thumb.x - local.x,
+            rect.y + thumb.y - local.y,
+            thumb.width,
+            thumb.height,
+        ));
+    }
+    if scrollable_h && max_scroll_x > 0.0 {
+        let track = cloud_ui_core::Rect::new(
+            content.x,
+            content.y + content.height + SCROLLBAR_GAP,
+            viewport_width,
+            SCROLLBAR_WIDTH,
+        );
+        let thumb_width = (viewport_width * viewport_width / layout.content_width)
+            .max(SCROLLBAR_MIN_THUMB)
+            .min(viewport_width);
+        let travel = (viewport_width - thumb_width).max(0.0);
+        let thumb_x = content.x + scroll_x / max_scroll_x * travel;
+        let thumb = cloud_ui_core::Rect::new(thumb_x, track.y, thumb_width, track.height);
+        outer_children.push(Element::Rect {
+            x: track.x - local.x,
+            y: track.y - local.y,
+            width: track.width,
+            height: track.height,
+            radius: track.height * 0.5,
+            color: track_color,
+        });
+        outer_children.push(Element::Rect {
+            x: thumb.x - local.x,
+            y: thumb.y - local.y,
+            width: thumb.width,
+            height: thumb.height,
+            radius: thumb.height * 0.5,
+            color: thumb_color,
+        });
+        geometry.scrollbar_h.set(cloud_ui_core::Rect::new(
+            rect.x + track.x - local.x,
+            rect.y + track.y - local.y,
+            track.width,
+            track.height,
+        ));
+        geometry.scroll_thumb_h.set(cloud_ui_core::Rect::new(
+            rect.x + thumb.x - local.x,
+            rect.y + thumb.y - local.y,
+            thumb.width,
+            thumb.height,
+        ));
     }
     // 整个编辑框画到一块离屏画布（双缓冲），再按 `opacity` 合成回窗口。
     let mut draw = Vec::new();
@@ -396,7 +660,7 @@ fn add_self_drawn_impl<F>(
             clip: true,
             opacity: style.opacity,
             draw,
-            children,
+            children: outer_children,
             regions: Vec::new(),
         },
     ));
@@ -438,6 +702,20 @@ impl super::View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 外层是边框 / 滚动条，文字在第一个内嵌面板里。
+    fn content_panel(
+        panel: &cloud_ui_render::SelfDrawingPanel,
+    ) -> &cloud_ui_render::SelfDrawingPanel {
+        panel
+            .children
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("文字内容面板")
+    }
 
     #[test]
     fn self_drawn_border_has_the_same_thickness_on_every_side() {
@@ -483,7 +761,12 @@ mod tests {
             (fill.1 - (panel.width - 2.0)).abs() < f32::EPSILON,
             "右边框也是 1 点"
         );
-        let text_x = panel
+        let content = content_panel(panel);
+        assert!(
+            (content.x - panel.x - 7.0).abs() < f32::EPSILON,
+            "文字区与边框之间留一个圆角半径（6 点）"
+        );
+        let text_x = content
             .children
             .iter()
             .find_map(|element| match element {
@@ -491,10 +774,7 @@ mod tests {
                 _ => None,
             })
             .expect("正文元素");
-        assert!(
-            (text_x - 7.0).abs() < f32::EPSILON,
-            "文字区与边框之间留一个圆角半径（6 点）"
-        );
+        assert!(text_x.abs() < f32::EPSILON, "正文相对内容面板左上角");
     }
 
     #[test]
@@ -561,8 +841,9 @@ mod tests {
                 _ => None,
             })
             .expect("自绘编辑框面板");
+        let content = content_panel(panel);
         let color_of = |text: &str| {
-            panel.children.iter().find_map(|element| match element {
+            content.children.iter().find_map(|element| match element {
                 cloud_ui_render::Element::Text {
                     text: value, color, ..
                 } if value == text => Some(*color),
@@ -604,7 +885,8 @@ mod tests {
                 _ => None,
             })
             .expect("自绘编辑框面板");
-        let ys: Vec<f32> = panel
+        let content = content_panel(panel);
+        let ys: Vec<f32> = content
             .children
             .iter()
             .filter_map(|element| match element {
@@ -618,6 +900,93 @@ mod tests {
             (ys[1] - ys[0] - (line_height + 4.0)).abs() < 0.01,
             "行步长 = 行高 + 6 物理像素（150% DPI 下 4 点）"
         );
+    }
+
+    #[test]
+    fn multiline_scrolls_to_caret_and_registers_scroll_target() {
+        let mut view = crate::view::View::new(200.0, 120.0);
+        let text = "0\n1\n2\n3\n4\n5\n6\n7";
+        let mut editor = Editor::new(text);
+        editor.set_cursor(cloud_ui_text::Cursor::at(text.len()));
+        let editor = Rc::new(RefCell::new(editor));
+        let geometry = Rc::new(TextGeometry::default());
+        geometry.follow_caret.set(true);
+        let style = TextEditStyle {
+            height: 70.0,
+            line_spacing: 0,
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            Rc::clone(&geometry),
+            style,
+            true,
+            true,
+            true,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(geometry.scroll_max.get() > 0.0);
+        let scroll = geometry.scroll.get();
+        assert!(scroll > 0.0, "光标在末尾时应滚到底");
+        let target = document
+            .scroll_targets
+            .iter()
+            .find(|target| target.name == "input" && target.axis == ScrollAxis::Vertical)
+            .expect("多行编辑框应登记竖向滚动");
+        assert!((target.handle.get() - scroll).abs() < 0.01);
+        assert!(target.thumb.3 > 0.0);
+
+        // 用户手动滚到顶部后，下一次排版不能把光标强行拉回可见区。
+        geometry.scroll.set(0.0);
+        geometry.follow_caret.set(false);
+        let _ =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert_eq!(geometry.scroll.get(), 0.0);
+
+        // 键盘 / 输入把 follow 打开后，才重新跟随光标。
+        geometry.follow_caret.set(true);
+        let _ =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(geometry.scroll.get() > 0.0);
+    }
+
+    #[test]
+    fn multiline_without_wrap_scrolls_horizontally() {
+        let mut view = crate::view::View::new(200.0, 120.0);
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut editor = Editor::new(text);
+        editor.set_cursor(cloud_ui_text::Cursor::at(text.len()));
+        let editor = Rc::new(RefCell::new(editor));
+        let geometry = Rc::new(TextGeometry::default());
+        geometry.follow_caret.set(true);
+        let style = TextEditStyle {
+            height: 70.0,
+            auto_line_wrap: false,
+            line_spacing: 0,
+            ..TextEditStyle::default()
+        };
+        view.self_drawn_text_edit(
+            "input",
+            Rc::clone(&editor),
+            Rc::clone(&geometry),
+            style,
+            true,
+            true,
+            true,
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(geometry.scroll_max_x.get() > 0.0);
+        let scroll_x = geometry.scroll_x.get();
+        assert!(scroll_x > 0.0, "光标在行尾时应横向滚到末尾");
+        let target = document
+            .scroll_targets
+            .iter()
+            .find(|target| target.name == "input" && target.axis == ScrollAxis::Horizontal)
+            .expect("关闭自动换行时应登记横向滚动");
+        assert!((target.handle.get() - scroll_x).abs() < 0.01);
     }
 
     #[test]
@@ -645,11 +1014,12 @@ mod tests {
                 _ => None,
             })
             .expect("自绘内容面板");
-        assert!(panel.children.iter().any(|element| matches!(
+        let content = content_panel(panel);
+        assert!(content.children.iter().any(|element| matches!(
             element,
             cloud_ui_render::Element::Text { text, .. } if text == "hi"
         )));
-        assert!(panel.children.iter().any(|element| matches!(
+        assert!(content.children.iter().any(|element| matches!(
             element,
             cloud_ui_render::Element::Rect { width, .. } if (*width - 1.5).abs() < f32::EPSILON
         )));

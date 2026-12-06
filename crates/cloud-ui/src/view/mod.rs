@@ -2097,6 +2097,7 @@ impl View {
                     self.scale,
                     measure,
                 );
+                text_edit::push_scroll_target(scroll_targets, name, rect, geometry, *multiline);
                 push_region(
                     regions,
                     name,

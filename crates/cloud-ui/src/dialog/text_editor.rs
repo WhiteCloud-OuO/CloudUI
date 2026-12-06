@@ -23,7 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     IDC_IBEAM, KillTimer, LoadCursorW, MSG, SetCursor, SetTimer, WM_CHAR, WM_IME_CHAR,
     WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SETCURSOR, WM_TIMER,
 };
 
 use cloud_ui_render::{Document, Element, FontSlot};
@@ -240,6 +240,13 @@ impl TextEditor {
                     FilterAction::Pass
                 }
             }
+            WM_MOUSEWHEEL => {
+                if self.scroll_wheel(message) {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Pass
+                }
+            }
             WM_SETCURSOR => {
                 let Some(client) = cursor_client_point() else {
                     return FilterAction::Pass;
@@ -265,6 +272,57 @@ impl TextEditor {
             }
             _ => FilterAction::Pass,
         }
+    }
+
+    fn scroll_wheel(&mut self, message: &MSG) -> bool {
+        if !self.multiline {
+            return false;
+        }
+        let max = self.geometry.scroll_max.get();
+        if max <= 0.0 && self.geometry.scroll_max_x.get() <= 0.0 {
+            return false;
+        }
+        let screen = POINT {
+            x: (message.lParam.0 & 0xFFFF) as i16 as i32,
+            y: ((message.lParam.0 >> 16) & 0xFFFF) as i16 as i32,
+        };
+        let mut local = screen;
+        unsafe {
+            let _ = ScreenToClient(self.template.hwnd(), &mut local);
+        }
+        let point = (
+            (local.x - self.margin) as f32 / self.scale,
+            (local.y - self.margin) as f32 / self.scale,
+        );
+        if !self.inside(point) {
+            return false;
+        }
+        let delta = ((message.wParam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+        if delta == 0 {
+            return true;
+        }
+        if key_down(VK_SHIFT) {
+            let max_x = self.geometry.scroll_max_x.get();
+            if max_x > 0.0 {
+                let step = (self.geometry.content.get().width / 4.0).max(12.0);
+                let next =
+                    (self.geometry.scroll_x.get() - delta as f32 / 120.0 * step).clamp(0.0, max_x);
+                if next != self.geometry.scroll_x.get() {
+                    self.geometry.scroll_x.set(next);
+                    self.geometry.follow_caret.set(false);
+                    self.rebuild();
+                }
+                return true;
+            }
+        }
+        let step = (self.geometry.content.get().height / 4.0).max(12.0);
+        let next = (self.geometry.scroll.get() - delta as f32 / 120.0 * step).clamp(0.0, max);
+        if next != self.geometry.scroll.get() {
+            self.geometry.scroll.set(next);
+            self.geometry.follow_caret.set(false);
+            self.rebuild();
+        }
+        true
     }
 
     fn on_key(&mut self, message: &MSG, pressed: bool) -> bool {
@@ -493,6 +551,7 @@ impl TextEditor {
     fn after_edit(&mut self) {
         self.caret_epoch = Instant::now();
         self.caret_visible = true;
+        self.geometry.follow_caret.set(true);
         self.sync_tsf();
         self.rebuild();
     }
@@ -535,7 +594,11 @@ impl TextEditor {
             let layout = layout.as_ref()?;
             let rect = layout.caret_rect_at(byte)?;
             let content = geometry.content.get();
-            Some((content.x + rect.x, content.y + rect.y, rect.height))
+            Some((
+                content.x + rect.x - geometry.scroll_x.get(),
+                content.y + rect.y - geometry.scroll.get(),
+                rect.height,
+            ))
         })));
     }
 
@@ -544,9 +607,12 @@ impl TextEditor {
             return;
         };
         let content = self.geometry.content.get();
+        let scroll = self.geometry.scroll.get();
+        let scroll_x = self.geometry.scroll_x.get();
         let point = POINT {
-            x: self.margin + ((content.x + caret.x) * self.scale).round() as i32,
-            y: self.margin + ((content.y + caret.y + caret.height) * self.scale).round() as i32,
+            x: self.margin + ((content.x + caret.x - scroll_x) * self.scale).round() as i32,
+            y: self.margin
+                + ((content.y + caret.y + caret.height - scroll) * self.scale).round() as i32,
         };
         let mut screen = point;
         unsafe {

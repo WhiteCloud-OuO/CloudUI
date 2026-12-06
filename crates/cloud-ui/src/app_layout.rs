@@ -282,6 +282,7 @@ impl LayoutState {
         std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
         std::rc::Rc<crate::view::text_edit::TextGeometry>,
     ) {
+        let focused = self.focused_text.as_deref() == Some(name);
         let entry = self.text_edits.entry(name.to_owned()).or_insert_with(|| {
             let editor = cloud_ui_text::Editor::new(text).numeric(numeric);
             TextEditState {
@@ -306,9 +307,15 @@ impl LayoutState {
             fresh.set_text(text);
             entry.editor = std::rc::Rc::new(std::cell::RefCell::new(fresh));
             entry.last_external = text.to_owned();
+            if focused {
+                entry.geometry.follow_caret.set(true);
+            }
         } else if entry.last_external != text && entry.preedit.is_none() {
             entry.editor.borrow_mut().set_text(text);
             entry.last_external = text.to_owned();
+            if focused {
+                entry.geometry.follow_caret.set(true);
+            }
         }
         (
             std::rc::Rc::clone(&entry.editor),
@@ -1282,7 +1289,14 @@ impl AppLayout {
             if let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret) {
                 // `TextGeometry` 存的是窗口坐标（taffy 绝对位置），不能再加面板偏移。
                 let content = state.geometry.content.get();
-                return Some((content.x + caret.x, content.y + caret.y, 2.0, caret.height));
+                let scroll = state.geometry.scroll.get();
+                let scroll_x = state.geometry.scroll_x.get();
+                return Some((
+                    content.x + caret.x - scroll_x,
+                    content.y + caret.y - scroll,
+                    2.0,
+                    caret.height,
+                ));
             }
         }
         self.state
@@ -1354,7 +1368,11 @@ impl AppLayout {
                 let layout = layout.as_ref()?;
                 let rect = layout.caret_rect_at(byte)?;
                 let content = geometry.content.get();
-                Some((content.x + rect.x, content.y + rect.y, rect.height))
+                Some((
+                    content.x + rect.x - geometry.scroll_x.get(),
+                    content.y + rect.y - geometry.scroll.get(),
+                    rect.height,
+                ))
             })));
             return;
         }
@@ -1574,6 +1592,7 @@ impl AppLayout {
         let Some((editor, geometry)) = self.text_edit_target(&name) else {
             return;
         };
+        geometry.follow_caret.set(true);
         let Some((x, y)) = geometry.clamped_content_position(point) else {
             return;
         };
@@ -1694,6 +1713,7 @@ impl AppLayout {
                     .as_ref()
                     .map(|layout| layout.hit_test(&editor.borrow(), content.0, content.1))
             {
+                geometry.follow_caret.set(true);
                 editor
                     .borrow_mut()
                     .set_cursor(cloud_ui_text::Cursor::span(anchor, cursor.caret));
@@ -1736,6 +1756,19 @@ impl AppLayout {
         let Some(name) = self.state.focused_text.clone() else {
             return false;
         };
+        if matches!(
+            event,
+            AppEvent::Key { pressed: true, .. }
+                | AppEvent::Text(_)
+                | AppEvent::ImePreedit(_)
+                | AppEvent::ImeCommit(_)
+                | AppEvent::ImeCancel
+                | AppEvent::ImeStore { .. }
+                | AppEvent::ImeSelection { .. }
+        ) && let Some(state) = self.state.text_edits.get(&name)
+        {
+            state.geometry.follow_caret.set(true);
+        }
         let Some(editor) = self
             .state
             .text_edits

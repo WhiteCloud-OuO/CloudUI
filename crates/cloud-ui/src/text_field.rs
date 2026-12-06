@@ -97,6 +97,9 @@ impl TextEditField {
         self.editor.borrow_mut().set_text(text.as_str());
         self.last_text = text;
         self.changed = None;
+        if self.focused {
+            self.geometry.follow_caret.set(true);
+        }
     }
 
     /// 取走用户上一次改出来的文本（只返回一次）。
@@ -111,6 +114,7 @@ impl TextEditField {
         }
         self.focused = true;
         self.caret_epoch = Instant::now();
+        self.geometry.follow_caret.set(true);
         if select_all {
             self.editor.borrow_mut().select_all();
         }
@@ -167,8 +171,8 @@ impl TextEditField {
         };
         let content = self.geometry.content.get();
         ctx.set_ime_caret(Some((
-            content.x + caret.x,
-            content.y + caret.y,
+            content.x + caret.x - self.geometry.scroll_x.get(),
+            content.y + caret.y - self.geometry.scroll.get(),
             2.0,
             caret.height,
         )));
@@ -182,7 +186,11 @@ impl TextEditField {
             let layout = layout.as_ref()?;
             let rect = layout.caret_rect_at(byte)?;
             let content = geometry.content.get();
-            Some((content.x + rect.x, content.y + rect.y, rect.height))
+            Some((
+                content.x + rect.x - geometry.scroll_x.get(),
+                content.y + rect.y - geometry.scroll.get(),
+                rect.height,
+            ))
         })));
     }
 
@@ -404,6 +412,7 @@ impl TextEditField {
         if self.style.numeric_mode {
             ctx.request_redraw();
         }
+        self.geometry.follow_caret.set(true);
         self.sync_changed();
     }
 
@@ -424,6 +433,7 @@ impl TextEditField {
             .borrow_mut()
             .set_cursor(Cursor::span(anchor, caret.caret));
         self.caret_epoch = Instant::now();
+        self.geometry.follow_caret.set(true);
         self.sync_changed();
     }
 
@@ -474,6 +484,7 @@ impl TextEditField {
 
     fn after_edit(&mut self) {
         self.caret_epoch = Instant::now();
+        self.geometry.follow_caret.set(true);
         self.sync_changed();
     }
 
