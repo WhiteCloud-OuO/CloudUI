@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      { "type": "label", "text": "脚本", "style": "title" },
+      { "type": "text_block", "text": "脚本列表、在线脚本获取与安装、全局热键。", "auto_wrap": true },
+      { "type": "spacer", "height": 18 },
+      { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+    ]
+  }
+}

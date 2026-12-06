@@ -588,7 +588,11 @@ mod tests {
 
     #[test]
     fn demo_layout_builds() {
-        let layout = AppLayout::parse(include_str!("demo.json")).expect("demo.json");
+        let layout = AppLayout::parse_with_sources(
+            include_str!("demo.json"),
+            &[("pages/demo-page.json", include_str!("pages/demo-page.json"))],
+        )
+        .expect("demo.json");
         let mut demo = Demo::new(layout);
         let theme = demo.theme();
         let data =

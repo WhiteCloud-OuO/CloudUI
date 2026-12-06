@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      { "type": "label", "text": "主题", "style": "title" },
+      { "type": "text_block", "text": "主题选择、颜色槽位、导入导出与预览。", "auto_wrap": true },
+      { "type": "spacer", "height": 18 },
+      { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+    ]
+  }
+}

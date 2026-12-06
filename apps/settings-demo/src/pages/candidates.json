@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      { "type": "label", "text": "候选", "style": "title" },
+      { "type": "text_block", "text": "候选窗排布、字体、序号样式、程序名单与本地模型。", "auto_wrap": true },
+      { "type": "spacer", "height": 18 },
+      { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+    ]
+  }
+}

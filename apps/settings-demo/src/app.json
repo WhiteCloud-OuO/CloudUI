@@ -39,13 +39,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "输入", "style": "title" },
-              { "type": "text_block", "text": "输入方案、模糊音、符号映射、成对补全与双键方案。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/input.json"
           },
           {
             "type": "scrollable_page",
@@ -54,13 +48,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "候选", "style": "title" },
-              { "type": "text_block", "text": "候选窗排布、字体、序号样式、程序名单与本地模型。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/candidates.json"
           },
           {
             "type": "scrollable_page",
@@ -69,13 +57,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "词库", "style": "title" },
-              { "type": "text_block", "text": "内置 / 导入词库、生僻项与词库状态。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/dictionary.json"
           },
           {
             "type": "scrollable_page",
@@ -84,13 +66,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "短语", "style": "title" },
-              { "type": "text_block", "text": "自带短语、自定义短语表格与编辑操作。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/phrases.json"
           },
           {
             "type": "scrollable_page",
@@ -99,99 +75,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "翻译", "style": "title" },
-              { "type": "text_block", "text": "本地词典的翻译 Tip：开关、词典、学习次数与重置。", "auto_wrap": true },
-              {
-                "type": "stem",
-                "width": "100%",
-                "layout": { "direction": "row", "gap": 8, "align": "center" },
-                "children": [
-                  { "type": "label", "text": "启用翻译 Tip", "width": 150 },
-                  {
-                    "type": "hint_box",
-                    "name": "hint-translate-enabled",
-                    "hint_text": "候选窗口底部那一行的左侧显示高亮候选在本地词典里的释义；按 Ctrl + 反引号 把译文上屏。"
-                  },
-                  { "type": "flex_spacer" },
-                  { "type": "switch", "name": "translate-enabled", "value": "{{translate_enabled}}" }
-                ]
-              },
-              {
-                "type": "stem",
-                "width": "100%",
-                "layout": { "direction": "row", "gap": 8, "align": "center" },
-                "children": [
-                  { "type": "label", "text": "本地词典", "width": 150 },
-                  {
-                    "type": "hint_box",
-                    "name": "hint-translate-dictionary",
-                    "hint_text": "选项来自安装目录 LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。"
-                  },
-                  { "type": "flex_spacer" },
-                  {
-                    "type": "combo_box",
-                    "name": "translate-dictionary",
-                    "items": ["默认词典", "示例词典"],
-                    "selected": 0,
-                    "width": 260
-                  }
-                ]
-              },
-              {
-                "type": "stem",
-                "width": "100%",
-                "layout": { "direction": "row", "gap": 8, "align": "center" },
-                "children": [
-                  { "type": "label", "text": "学会所需上屏次数", "width": 150 },
-                  {
-                    "type": "hint_box",
-                    "name": "hint-translate-need-times",
-                    "hint_text": "一个词条的译文上屏这么多次之后算「学会」，Tip 的颜色跟着变；缺省 3。"
-                  },
-                  { "type": "flex_spacer" },
-                  { "type": "label", "text": "{{translate_need_times}}", "style": "muted", "width": 20 },
-                  {
-                    "type": "numeric_slide_rail",
-                    "name": "translate-need-times",
-                    "width": 180,
-                    "minimum": 3,
-                    "maximum": 10,
-                    "value": "{{translate_need_times}}"
-                  }
-                ]
-              },
-              {
-                "type": "stem",
-                "width": "100%",
-                "layout": { "direction": "row", "gap": 8, "align": "center" },
-                "children": [
-                  { "type": "text_button", "name": "translate-reset", "text": "重置学习内容" },
-                  {
-                    "type": "hint_box",
-                    "name": "hint-translate-reset",
-                    "hint_text": "把这份词典里记过的词条全部清掉：上屏次数回到 0、重新按「没学会」上色。"
-                  },
-                  { "type": "flex_spacer" }
-                ]
-              },
-              { "type": "spacer", "height": 6 },
-              {
-                "type": "stem",
-                "width": "100%",
-                "layout": { "direction": "row", "gap": 8, "align": "center" },
-                "children": [
-                  { "type": "label", "text": "使用说明", "style": "muted" },
-                  {
-                    "type": "hint_box",
-                    "name": "hint-translate-usage",
-                    "hint_text": "翻译功能开启时，输入法会从对应词典中匹配项目，并在候选窗口左下角的位置输出。\n按下 Ctrl+反引号（`）可选中翻译 Tip 的内容。如果一个候选项对应多个翻译，则还会要求选择释义项。例如：\n候选项为“悲伤的”，对应释义为\n悲伤的，adj. sad; n. sorrow\n此时按下 Ctrl+反引号（`）会让候选窗口暂时变为\n悲伤的\n① sad (adj.)\n② sorrow (n.)\n此时再按对应数字键方可选中候选。"
-                  }
-                ]
-              },
-              { "type": "label", "text": "{{translate_notice}}", "style": "muted" }
-            ]
+            "subpage": "pages/translate.json"
           },
           {
             "type": "scrollable_page",
@@ -200,13 +84,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "主题", "style": "title" },
-              { "type": "text_block", "text": "主题选择、颜色槽位、导入导出与预览。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/theme.json"
           },
           {
             "type": "scrollable_page",
@@ -215,13 +93,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "脚本", "style": "title" },
-              { "type": "text_block", "text": "脚本列表、在线脚本获取与安装、全局热键。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/scripts.json"
           },
           {
             "type": "scrollable_page",
@@ -230,13 +102,7 @@
             "height": "{{page_height}}",
             "scrollbar": true,
             "padding": 16,
-            "gap": 12,
-            "children": [
-              { "type": "label", "text": "调试", "style": "title" },
-              { "type": "text_block", "text": "统计表、线程数、日志与数据目录操作。", "auto_wrap": true },
-              { "type": "spacer", "height": 18 },
-              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
-            ]
+            "subpage": "pages/debug.json"
           }
         ]
       }

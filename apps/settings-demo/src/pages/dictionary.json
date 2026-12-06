@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      { "type": "label", "text": "词库", "style": "title" },
+      { "type": "text_block", "text": "内置 / 导入词库、生僻项与词库状态。", "auto_wrap": true },
+      { "type": "spacer", "height": 18 },
+      { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+    ]
+  }
+}

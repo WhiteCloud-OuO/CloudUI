@@ -42,6 +42,7 @@ impl SettingsDemo {
             "page_height": page_height,
             "translate_enabled": self.translate_enabled,
             "translate_need_times": self.translate_need_times,
+            "translate_need_times_text": self.translate_need_times.to_string(),
             "translate_notice": self.translate_notice,
         })
     }

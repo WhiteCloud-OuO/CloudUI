@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 8 },
+    "children": [
+      { "type": "label", "text": "可滚动行 1 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 2 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 3 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 4 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 5 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 6 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 7 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 8 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 9 · 内容会超出视口" },
+      { "type": "label", "text": "可滚动行 10 · 内容会超出视口" }
+    ]
+  }
+}

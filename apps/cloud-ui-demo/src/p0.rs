@@ -29,7 +29,10 @@ pub(crate) struct P0Demo {
 
 impl P0Demo {
     pub(crate) fn new() -> Result<Self, LayoutError> {
-        let mut layout = AppLayout::parse(include_str!("p0.json"))?;
+        let mut layout = AppLayout::parse_with_sources(
+            include_str!("p0.json"),
+            &[("pages/p0-page.json", include_str!("pages/p0-page.json"))],
+        )?;
         // 自绘面板是规则允许的 Rust / 画布级例外：JSON 只留位置，绘制由后端注册。
         layout.register_custom("p0-canvas", |view, theme, _data, name| {
             let theme = *theme;

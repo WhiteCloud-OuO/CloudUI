@@ -50,56 +50,7 @@
         "type": "scrollable_page",
         "name": "p0-page",
         "height": "{{page_height}}",
-        "children": [
-          { "type": "label", "text": "text_block：自动换行 + 最多 3 行 + 省略号", "style": "muted" },
-          {
-            "type": "text_block",
-            "text": "这是一段用于测试自动换行的文字。cloud-ui 的 TextBlock 会按控件宽度折行，中文逐字、ASCII 按词；超过三行时最后一行补省略号。下面再放一段长英文：The quick brown fox jumps over the lazy dog, and this sentence is intentionally long enough to wrap several times.",
-            "max_lines": 3
-          },
-          { "type": "spacer", "height": 8 },
-          { "type": "label", "text": "尺寸 API：文本块按客户区剩余宽度自动换行", "style": "muted" },
-          {
-            "type": "text_block",
-            "text": "右侧文本块不再写死宽度，改为跟随客户区宽度换行；固定宽度由 Rust 后端在需要时设置。"
-          },
-          { "type": "spacer", "height": 8 },
-          { "type": "label", "text": "table：表头 + 数据行 + 跨列；列宽 Fixed / Fraction / Fixed", "style": "muted" },
-          {
-            "type": "table",
-            "columns": [100, "1fr", 90],
-            "header": ["名称", "说明", "状态"],
-            "separator": false,
-            "rows": [
-              ["甲", "表格第一行，第二列使用 Fraction", "正常"],
-              ["乙", "表格第二行", "正常"],
-              ["丙", "表格第三行，用来把内容撑高，让外层滚动页面出现滚动条", "正常"],
-              ["丁", "表格第四行", "正常"],
-              ["戊", "表格第五行", "正常"],
-              [{ "text": "跨 3 列的整行内容", "span": 3 }]
-            ]
-          },
-          { "type": "spacer", "height": 8 },
-          {
-            "type": "stem",
-            "layout": { "direction": "row", "gap": 12 },
-            "children": [
-              { "type": "label", "text": "text_type = 1：", "style": "muted" },
-              {
-                "type": "text_edit",
-                "name": "p0-number",
-                "text": "{{numeric}}",
-                "text_type": 1
-              },
-              { "type": "label", "text": "{{numeric_text}}", "style": "muted" }
-            ]
-          },
-          { "type": "label", "text": "提示：输入数字、最左侧 -、最多一个且左侧有数字的 .；非法粘贴或赋值保持原文本。", "style": "muted" },
-          { "type": "spacer", "height": 8 },
-          { "type": "label", "text": "self_drawing_panel：自绘背景、文字与命中区域", "style": "muted" },
-          { "type": "custom", "name": "p0-canvas" },
-          { "type": "label", "text": "{{canvas_text}}", "style": "muted" }
-        ]
+        "subpage": "pages/p0-page.json"
       }
     ]
   }

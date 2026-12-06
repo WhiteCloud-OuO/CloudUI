@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      { "type": "label", "text": "短语", "style": "title" },
+      { "type": "text_block", "text": "自带短语、自定义短语表格与编辑操作。", "auto_wrap": true },
+      { "type": "spacer", "height": 18 },
+      { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+    ]
+  }
+}

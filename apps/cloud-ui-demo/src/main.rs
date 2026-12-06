@@ -33,7 +33,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
         .try_init();
 
-    let layout = AppLayout::parse(include_str!("demo.json"))?;
+    let layout = AppLayout::parse_with_sources(
+        include_str!("demo.json"),
+        &[("pages/demo-page.json", include_str!("pages/demo-page.json"))],
+    )?;
     let mut options = layout.window();
     options.minimum_width = Some(420.0);
     options.minimum_height = Some(360.0);
@@ -53,7 +56,11 @@ mod tests {
 
     #[test]
     fn demo_layouts_parse() {
-        let demo = AppLayout::parse(include_str!("demo.json")).expect("demo.json");
+        let demo = AppLayout::parse_with_sources(
+            include_str!("demo.json"),
+            &[("pages/demo-page.json", include_str!("pages/demo-page.json"))],
+        )
+        .expect("demo.json");
         let _ = demo::Demo::new(demo);
         let _ = p0::P0Demo::new().expect("p0.json");
         let _ = child::Child::new().expect("child.json");
