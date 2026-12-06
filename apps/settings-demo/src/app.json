@@ -112,7 +112,7 @@
                   {
                     "type": "hint_box",
                     "name": "hint-translate-enabled",
-                    "text": "候选窗口底部那一行的左侧显示高亮候选在本地词典里的释义；按 Ctrl + 反引号 把译文上屏。"
+                    "hint_text": "候选窗口底部那一行的左侧显示高亮候选在本地词典里的释义；按 Ctrl + 反引号 把译文上屏。"
                   },
                   { "type": "flex_spacer" },
                   { "type": "switch", "name": "translate-enabled", "value": "{{translate_enabled}}" }
@@ -127,7 +127,7 @@
                   {
                     "type": "hint_box",
                     "name": "hint-translate-dictionary",
-                    "text": "选项来自安装目录 LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。"
+                    "hint_text": "选项来自安装目录 LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。"
                   },
                   { "type": "flex_spacer" },
                   {
@@ -148,9 +148,10 @@
                   {
                     "type": "hint_box",
                     "name": "hint-translate-need-times",
-                    "text": "一个词条的译文上屏这么多次之后算「学会」，Tip 的颜色跟着变；缺省 3。"
+                    "hint_text": "一个词条的译文上屏这么多次之后算「学会」，Tip 的颜色跟着变；缺省 3。"
                   },
                   { "type": "flex_spacer" },
+                  { "type": "label", "text": "{{translate_need_times}}", "style": "muted", "width": 20 },
                   {
                     "type": "numeric_slide_rail",
                     "name": "translate-need-times",
@@ -166,22 +167,28 @@
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
-                  { "type": "label", "text": "重置学习内容", "width": 150 },
+                  { "type": "text_button", "name": "translate-reset", "text": "重置学习内容" },
                   {
                     "type": "hint_box",
                     "name": "hint-translate-reset",
-                    "text": "把这份词典里记过的词条全部清掉：上屏次数回到 0、重新按「没学会」上色。"
+                    "hint_text": "把这份词典里记过的词条全部清掉：上屏次数回到 0、重新按「没学会」上色。"
                   },
-                  { "type": "flex_spacer" },
-                  { "type": "text_button", "name": "translate-reset", "text": "重置" }
+                  { "type": "flex_spacer" }
                 ]
               },
               { "type": "spacer", "height": 6 },
-              { "type": "label", "text": "使用说明", "style": "muted" },
               {
-                "type": "text_block",
-                "text": "翻译功能开启时，输入法会从对应词典中匹配项目，并在候选窗口左下角的位置输出。\n按下 Ctrl+反引号（`）可选中翻译 Tip 的内容。如果一个候选项对应多个翻译，则还会要求选择释义项。例如：\n候选项为“悲伤的”，对应释义为\n悲伤的，adj. sad; n. sorrow\n此时按下 Ctrl+反引号（`）会让候选窗口暂时变为\n悲伤的\n① sad (adj.)\n② sorrow (n.)\n此时再按对应数字键方可选中候选。",
-                "auto_wrap": true
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "使用说明", "style": "muted" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-translate-usage",
+                    "hint_text": "翻译功能开启时，输入法会从对应词典中匹配项目，并在候选窗口左下角的位置输出。\n按下 Ctrl+反引号（`）可选中翻译 Tip 的内容。如果一个候选项对应多个翻译，则还会要求选择释义项。例如：\n候选项为“悲伤的”，对应释义为\n悲伤的，adj. sad; n. sorrow\n此时按下 Ctrl+反引号（`）会让候选窗口暂时变为\n悲伤的\n① sad (adj.)\n② sorrow (n.)\n此时再按对应数字键方可选中候选。"
+                  }
+                ]
               },
               { "type": "label", "text": "{{translate_notice}}", "style": "muted" }
             ]

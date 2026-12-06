@@ -1,6 +1,8 @@
 //! 设置壳：布局在 `app.json`，这里只维护当前页面、页面高度和 Esc 关闭。
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
+use cloud_ui::{
+    AppEvent, AppLayout, Application, Context, LayoutEvent, MessageDialog, Theme, View,
+};
 use cloud_ui_render::Document;
 
 /// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
@@ -62,7 +64,18 @@ impl Application for SettingsDemo {
                     self.translate_need_times = (*value).clamp(3, 10);
                 }
                 AppEvent::RegionClicked(name) if name == "translate-reset" => {
-                    self.translate_notice = "已重置学习内容（演示）".to_owned();
+                    let answer = MessageDialog::new(
+                        "重置学习内容",
+                        "确定要清空这份词典里记过的所有词条吗？上屏次数会回到 0，并重新按「没学会」上色。",
+                        "warning",
+                        &["取消", "重置"],
+                    )
+                    .show();
+                    self.translate_notice = if answer == 1 {
+                        "已重置学习内容（演示）".to_owned()
+                    } else {
+                        "已取消重置".to_owned()
+                    };
                 }
                 _ => {}
             }
