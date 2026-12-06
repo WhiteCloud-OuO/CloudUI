@@ -9,9 +9,9 @@
 
 从后到前：
 
-1. 外层圆角矩形边框：`border` + `border_width`；
-2. 内部圆角填充：`background`；
-3. 选中项圆角滑块：`thumb`，按项目矩形内缩 `thumb_inset`；
+1. 外层圆角矩形边框：`border_color` + `border_width`；
+2. 内部圆角填充：`back_color`；
+3. 选中项圆角滑块：`slider_color`，按项目矩形内缩 `thumb_inset`；
 4. 每个文本项目：`list[i]`，居中绘制。
 
 滑块先画、文字后画，保证选中文字始终可见。
@@ -29,15 +29,16 @@
 | `padding` | 轨道内边距 |
 | `gap` | 项目间距 |
 | `radius` | 外框圆角 |
-| `border` / `border_width` | 外框颜色 / 线宽 |
-| `background` | 内部填充色 |
-| `thumb` / `thumb_inset` | 选中滑块颜色 / 相对项目矩形的内缩 |
+| `border_color` / `border_width` | 外框颜色 / 线宽 |
+| `back_color` | 内部填充色 |
+| `slider_color` / `thumb_inset` | 选中滑块颜色 / 相对项目矩形的内缩 |
 | `text_size` | 文字字号 |
-| `text_color` / `selected_text_color` | 普通 / 选中文字色 |
+| `normal_item_color` / `selected_item_color` | 未选中 / 选中文字色 |
 
 项目宽度 = `(控件宽度 - padding × 2 - gap × (n-1)) / n`。
 
-`Theme::button_slide_rail()` 提供颜色 / 字号 / 圆角默认值。
+`Theme::button_slide_rail()` 提供颜色 / 字号 / 圆角默认值。默认 `slider_color` 与
+`border_color` 相同；`ButtonSlideRailStyle::default()` 和 `Theme::button_slide_rail()` 都遵守这一点。
 
 ## 3. JSON 节点
 
@@ -48,14 +49,21 @@
   "list": ["输入", "候选", "词库", "短语", "翻译", "主题", "脚本", "调试"],
   "selected": 0,
   "width": "100%",
-  "height": 44
+  "height": 44,
+  "border_color": "#3a3a46",
+  "back_color": "#28282f",
+  "slider_color": "#3a3a46",
+  "selected_item_color": "#ececf2",
+  "normal_item_color": "#9696a2"
 }
 ```
 
 - `name` 必填；
 - `list` 必填，非空字符串数组；
 - `selected` 可选，缺省 0；
-- `width` / `height` 使用通用尺寸字段，通常宽度写 `"100%"`。
+- `width` / `height` 使用通用尺寸字段，通常宽度写 `"100%"`；
+- 颜色字段都可选，缺省用主题值；值支持 `#RRGGBB` 与 `#AARRGGBB`；
+- `slider_color` 缺省跟随 `border_color`（包括 JSON 里刚设置的边框色）。
 
 ## 4. 只读属性
 
@@ -91,13 +99,17 @@ AppEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }
 - 拖动不改变选中项；
 - 点击其他文本项目时，滑块在 220ms 内按 ease-out 阻尼平移到目标项目；
   动画期间 `Document.animating = true`，窗口壳用 16ms 定时器继续出帧；
+- 指针停在滑轨上时，滚轮优先交给滑轨：向上滚选上一项、向下滚选下一项，
+  效果等价于点击相邻项目；滑轨位于滚动容器里时也不会把滚轮传给容器；
+- 滑轨自身的滚轮处理在 `AppLayout` 内部完成；直接使用 `View` 的应用收到
+  `AppEvent::ButtonSlideRailWheel { name, delta }`（`delta < 0` 上一项，`delta > 0` 下一项），
+  第一项继续向上 / 最后一项继续向下不变化、不派发事件；
 - 选中状态由应用 / `AppLayout` 保存，每帧写回 `style.selected`；
 - 当前不做悬停高亮、键盘焦点、禁用态、图标。
 
 ## 6. 后续完善
 
 - 悬停 / 按下反馈；
-- 滑块过渡动画；
 - 禁用项与禁用颜色；
 - 图标 + 文字项目；
 - 键盘方向键 / Tab 焦点；

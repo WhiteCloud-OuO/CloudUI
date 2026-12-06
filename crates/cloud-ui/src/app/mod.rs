@@ -230,6 +230,9 @@ pub enum AppEvent {
     /// 按钮滑轨的选中项被单击，`selected_index` 是 `list` 下标。
     ButtonSlideRailSelectedIndexChanged { name: String, selected_index: u16 },
 
+    /// 鼠标滚轮在按钮滑轨上滚动；`delta < 0` 上一项，`delta > 0` 下一项。
+    ButtonSlideRailWheel { name: String, delta: i32 },
+
     /// 复选框被按下；`value` 是切换后的新值（在原来状态上取反）。
     CheckBoxChanged { name: String, value: bool },
 
@@ -1163,6 +1166,21 @@ impl AppWindow {
             .rev()
             .find(|target| target.contains(x, y) && target.hits_track(x, y))
             .cloned()
+    }
+
+    /// 指针落在按钮滑轨的项目上时返回控件名；滚轮优先交给它。
+    fn button_slide_rail_at(&self, x: f32, y: f32) -> Option<String> {
+        self.regions
+            .iter()
+            .rev()
+            .filter(|region| region.contains(x, y))
+            .find_map(|region| {
+                region
+                    .handlers
+                    .iter()
+                    .find(|(event, _)| event == "button_slide_rail_wheel")
+                    .map(|(_, name)| name.clone())
+            })
     }
 
     /// 指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
@@ -2136,7 +2154,14 @@ unsafe extern "system" fn wndproc(
                 ScrollAxis::Vertical
             };
             with_window(hwnd, |window| {
-                if let Some(target) = window.scroll_target_for_wheel(x, y, axis) {
+                if let Some(name) = window.button_slide_rail_at(x, y) {
+                    // 按钮滑轨自己的滚轮语义：向上滚 = 上一项，向下滚 = 下一项。
+                    if delta != 0.0 {
+                        let step = if delta > 0.0 { -1 } else { 1 };
+                        window.push(hwnd, AppEvent::ButtonSlideRailWheel { name, delta: step });
+                    }
+                    consumed = true;
+                } else if let Some(target) = window.scroll_target_for_wheel(x, y, axis) {
                     if target.smooth() {
                         window.start_scroll_animation(target, delta);
                     } else {

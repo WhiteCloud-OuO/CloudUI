@@ -97,16 +97,16 @@ pub struct ButtonSlideRailStyle {
     pub radius: f32,
 
     /// 外框颜色。
-    pub border: Color,
+    pub border_color: Color,
 
     /// 外框线宽。
     pub border_width: f32,
 
     /// 内部填充色。
-    pub background: Color,
+    pub back_color: Color,
 
-    /// 选中滑块颜色；建议带透明度，避免完全盖住文字。
-    pub thumb: Color,
+    /// 滑块颜色。
+    pub slider_color: Color,
 
     /// 滑块相对项目矩形的内缩。
     pub thumb_inset: f32,
@@ -115,14 +115,15 @@ pub struct ButtonSlideRailStyle {
     pub text_size: f32,
 
     /// 普通项目文字色。
-    pub text_color: Color,
+    pub normal_item_color: Color,
 
-    /// 选中项目文字色（滑块之后重绘）。
-    pub selected_text_color: Color,
+    /// 选中项目文字色。
+    pub selected_item_color: Color,
 }
 
 impl Default for ButtonSlideRailStyle {
     fn default() -> Self {
+        let border_color = Color::rgb(70, 70, 82);
         Self {
             list: Vec::new(),
             selected: 0,
@@ -131,14 +132,14 @@ impl Default for ButtonSlideRailStyle {
             padding: 4.0,
             gap: 2.0,
             radius: 12.0,
-            border: Color::rgb(70, 70, 82),
+            border_color,
             border_width: 1.0,
-            background: Color::rgb(40, 40, 50),
-            thumb: Color::rgba(48, 108, 220, 90),
+            back_color: Color::rgb(40, 40, 50),
+            slider_color: border_color,
             thumb_inset: 3.0,
             text_size: 14.0,
-            text_color: Color::rgb(190, 190, 200),
-            selected_text_color: Color::rgb(245, 245, 250),
+            normal_item_color: Color::rgb(190, 190, 200),
+            selected_item_color: Color::rgb(245, 245, 250),
         }
     }
 }
@@ -192,7 +193,7 @@ pub(super) fn add(
         width,
         height,
         radius,
-        color: style.border,
+        color: style.border_color,
     });
     let border = style.border_width.max(0.0).min(width.min(height) / 2.0);
     let inner_x = x + border;
@@ -206,7 +207,7 @@ pub(super) fn add(
         width: inner_width,
         height: inner_height,
         radius: inner_radius,
-        color: style.background,
+        color: style.back_color,
     });
 
     let count = style.list.len();
@@ -250,6 +251,9 @@ pub(super) fn add(
                 "button_slide_rail_index".to_owned(),
                 format!("{name}\u{1f}{index}"),
             ));
+            region
+                .handlers
+                .push(("button_slide_rail_wheel".to_owned(), name.to_owned()));
             regions.push(region);
         }
         items.push((item, text_x, text_y, text));
@@ -269,7 +273,7 @@ pub(super) fn add(
         width: (item_width - thumb_inset * 2.0).max(0.0),
         height: (content_height - thumb_inset * 2.0).max(0.0),
         radius: (item_radius - thumb_inset).max(0.0),
-        color: style.thumb,
+        color: style.slider_color,
     });
 
     for (index, (_, text_x, text_y, text)) in items.iter().enumerate() {
@@ -282,9 +286,9 @@ pub(super) fn add(
             family: None,
             ligatures: false,
             color: if index == selected {
-                style.selected_text_color
+                style.selected_item_color
             } else {
-                style.text_color
+                style.normal_item_color
             },
             italic: false,
         });
@@ -323,14 +327,72 @@ mod tests {
         );
         assert_eq!(
             document.regions[1].handlers,
-            [(
-                "button_slide_rail_index".to_owned(),
-                "nav\u{1f}1".to_owned()
-            )]
+            [
+                (
+                    "button_slide_rail_index".to_owned(),
+                    "nav\u{1f}1".to_owned()
+                ),
+                ("button_slide_rail_wheel".to_owned(), "nav".to_owned())
+            ]
         );
         assert!(document.elements.iter().any(|element| matches!(
             element,
-            Element::Rect { color, .. } if *color == ButtonSlideRailStyle::default().thumb
+            Element::Rect { color, .. } if *color == ButtonSlideRailStyle::default().slider_color
         )));
+    }
+
+    #[test]
+    fn slider_color_defaults_to_border_color() {
+        let style = ButtonSlideRailStyle::default();
+        assert_eq!(style.slider_color, style.border_color);
+    }
+
+    #[test]
+    fn draws_border_back_slider_then_text_with_custom_colors() {
+        let border = Color::rgb(0x11, 0x22, 0x33);
+        let back = Color::rgb(0x44, 0x55, 0x66);
+        let slider = Color::rgb(0x77, 0x88, 0x99);
+        let selected_text = Color::rgb(0xaa, 0xbb, 0xcc);
+        let normal_text = Color::rgb(0xdd, 0xee, 0xff);
+        let mut view = View::new(220.0, 160.0);
+        view.button_slide_rail(
+            "nav",
+            ButtonSlideRailStyle {
+                list: vec!["甲".to_owned(), "乙".to_owned()],
+                selected: 1,
+                border_color: border,
+                back_color: back,
+                slider_color: slider,
+                selected_item_color: selected_text,
+                normal_item_color: normal_text,
+                ..ButtonSlideRailStyle::default()
+            },
+        );
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.5, size));
+        let rects: Vec<Color> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        let border_at = rects.iter().position(|color| *color == border).unwrap();
+        let back_at = rects.iter().position(|color| *color == back).unwrap();
+        let slider_at = rects.iter().position(|color| *color == slider).unwrap();
+        assert!(border_at < back_at && back_at < slider_at);
+        let text_color = |needle: &str| {
+            document
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    Element::Text { text, color, .. } if text == needle => Some(*color),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(text_color("甲"), normal_text);
+        assert_eq!(text_color("乙"), selected_text);
     }
 }

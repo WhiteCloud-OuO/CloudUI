@@ -87,6 +87,7 @@ pub trait Application {
 | `RegionClicked(name)` | 左键在 `View` 的区域里触发；普通按钮按下并松开，单选 / 复选 / 开关 / 下拉按钮按下即派 |
 | `RadioButtonChanged { name, group, value }` | 原来未选中的单选按钮被按下 |
 | `ButtonSlideRailSelectedIndexChanged { name, selected_index }` | 按钮滑轨选中项被单击，`selected_index` 是 `list` 下标 |
+| `ButtonSlideRailWheel { name, delta }` | 滚轮停在按钮滑轨上；`delta < 0` 上一项，`delta > 0` 下一项 |
 | `CheckBoxChanged { name, value }` | 复选框被按下，`value` 是取反后的新值 |
 | `SwitchChanged { name, value }` | 开关被按下，`value` 是取反后的新值 |
 | `SlideRailChanged { name, value }` | 数值滑轨拖动中 / 松开时的 `i64` 新值 |

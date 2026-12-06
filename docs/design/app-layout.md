@@ -254,6 +254,11 @@ run_native(options, App { layout, ... })?;
 
 `button_slide_rail` 只支持横向排列；`list` 必须是非空字符串数组。每个文本项目都可单击，
 `AppLayout` 更新内部选中项并派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }`。
+指针停在滑轨上时滚轮也交给滑轨（`AppEvent::ButtonSlideRailWheel`），优先于外层滚动容器。
+
+颜色字段都可以在节点上覆盖主题：`border_color`、`back_color`、`slider_color`、
+`selected_item_color`、`normal_item_color`；值支持 `#RRGGBB` / `#AARRGGBB`。
+`slider_color` 缺省跟随 `border_color`。
 
 单行 `text_edit` 的总高度由所选字体的行高决定：行高 + 上下各一份「边框宽度 + 圆角半径」；
 `text_box` 仍用 `height` 指定总高度，文本类型固定为富文本（接受 emoji）。

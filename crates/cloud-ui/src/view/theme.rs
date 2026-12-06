@@ -200,14 +200,14 @@ impl Theme {
             padding: 4.0,
             gap: 2.0,
             radius: self.radius.min(14.0),
-            border: self.border,
+            border_color: self.border,
             border_width: 1.0,
-            background: self.surface,
-            thumb: Color::rgba(self.accent.r, self.accent.g, self.accent.b, 90),
+            back_color: self.surface,
+            slider_color: self.border,
             thumb_inset: 3.0,
             text_size: self.font_size,
-            text_color: self.muted,
-            selected_text_color: self.text,
+            normal_item_color: self.muted,
+            selected_item_color: self.text,
         }
     }
 

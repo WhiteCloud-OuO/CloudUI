@@ -880,6 +880,11 @@ enum Node {
         name: String,
         list: Vec<String>,
         selected: usize,
+        border_color: Option<Color>,
+        back_color: Option<Color>,
+        slider_color: Option<Color>,
+        selected_item_color: Option<Color>,
+        normal_item_color: Option<Color>,
     },
     DropDownButton {
         name: String,
@@ -1781,6 +1786,9 @@ impl AppLayout {
     fn handle_at(&mut self, ctx: &Context, event: &AppEvent, offset: (f32, f32), set_cursor: bool) {
         let translated = translate_event(event, -offset.0, -offset.1);
         let event = translated.as_ref().unwrap_or(event);
+        if let AppEvent::ButtonSlideRailWheel { name, delta } = event {
+            self.wheel_button_slide_rail(name, *delta);
+        }
         if self.handle_self_drawn_text(
             ctx.shift_down(),
             ctx.ctrl_down(),
@@ -3208,6 +3216,36 @@ impl AppLayout {
             .cloned()
     }
 
+    /// 滚轮切换按钮滑轨：`delta < 0` 上一项，`delta > 0` 下一项。
+    fn wheel_button_slide_rail(&mut self, name: &str, delta: i32) {
+        let Some(rail) = self.state.rails.get_mut(name) else {
+            return;
+        };
+        let count = rail.list.len();
+        if count == 0 {
+            return;
+        }
+        let next = if delta < 0 {
+            rail.selected.saturating_sub(1)
+        } else if delta > 0 {
+            (rail.selected + 1).min(count - 1)
+        } else {
+            return;
+        };
+        if next == rail.selected {
+            return;
+        }
+        rail.selected = next;
+        if let Ok(selected_index) = u16::try_from(next) {
+            self.state
+                .events
+                .push(LayoutEvent::ButtonSlideRailSelectedIndexChanged {
+                    name: name.to_owned(),
+                    selected_index,
+                });
+        }
+    }
+
     /// `combo_box` 当前选中项；控件还没建出来时为 `None`。
     pub fn combo_selected(&self, name: &str) -> Option<usize> {
         self.state
@@ -3698,6 +3736,11 @@ fn build_node(
             name,
             list,
             selected,
+            border_color,
+            back_color,
+            slider_color,
+            selected_item_color,
+            normal_item_color,
         } => {
             let selected = state
                 .rails
@@ -3707,6 +3750,19 @@ fn build_node(
             let mut style = theme.button_slide_rail();
             style.list = list.clone();
             style.selected = selected;
+            if let Some(color) = border_color {
+                style.border_color = *color;
+            }
+            if let Some(color) = back_color {
+                style.back_color = *color;
+            }
+            style.slider_color = slider_color.unwrap_or(style.border_color);
+            if let Some(color) = selected_item_color {
+                style.selected_item_color = *color;
+            }
+            if let Some(color) = normal_item_color {
+                style.normal_item_color = *color;
+            }
             view.button_slide_rail(name, style)
         }
         Node::DropDownButton {
@@ -4280,6 +4336,7 @@ fn collect_state(node: &ParsedNode, state: &mut LayoutState) {
             name,
             list,
             selected,
+            ..
         } => {
             let selected = (*selected).min(list.len().saturating_sub(1));
             state
@@ -4712,7 +4769,17 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "numeric_slide_rail" | "slide_rail" => Some(&[
             "type", "name", "width", "minimum", "maximum", "value", "enabled",
         ]),
-        "button_slide_rail" => Some(&["type", "name", "list", "selected"]),
+        "button_slide_rail" => Some(&[
+            "type",
+            "name",
+            "list",
+            "selected",
+            "border_color",
+            "back_color",
+            "slider_color",
+            "selected_item_color",
+            "normal_item_color",
+        ]),
         "drop_down_button" | "dropdown_button" => {
             Some(&["type", "name", "text", "width", "editable", "expanded"])
         }
@@ -5425,6 +5492,11 @@ fn parse_button_slide_rail(object: &serde_json::Map<String, Value>) -> Result<No
         name,
         list: items,
         selected,
+        border_color: color_attr(object, "border_color")?,
+        back_color: color_attr(object, "back_color")?,
+        slider_color: color_attr(object, "slider_color")?,
+        selected_item_color: color_attr(object, "selected_item_color")?,
+        normal_item_color: color_attr(object, "normal_item_color")?,
     })
 }
 
@@ -6613,6 +6685,136 @@ mod tests {
                 .iter()
                 .any(|region| region.name == "nav.button_slide_rail.2")
         );
+    }
+
+    #[test]
+    fn button_slide_rail_wheel_steps_selection_and_clamps() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "children": [{
+                        "type": "button_slide_rail",
+                        "name": "nav",
+                        "list": ["甲", "乙", "丙"],
+                        "selected": 1
+                    }]
+                }
+            }"#,
+        )
+        .expect("按钮滑轨布局");
+        layout.wheel_button_slide_rail("nav", 1);
+        assert_eq!(layout.button_slide_rail_selected_index("nav"), Some(2));
+        assert!(matches!(
+            layout.take_events().as_slice(),
+            [LayoutEvent::ButtonSlideRailSelectedIndexChanged {
+                name,
+                selected_index,
+            }] if name == "nav" && *selected_index == 2
+        ));
+
+        // 已经在最后一项：滚轮继续向下不改变、不派发事件。
+        layout.wheel_button_slide_rail("nav", 1);
+        assert_eq!(layout.button_slide_rail_selected_index("nav"), Some(2));
+        assert!(layout.take_events().is_empty());
+
+        layout.wheel_button_slide_rail("nav", -1);
+        assert_eq!(layout.button_slide_rail_selected_index("nav"), Some(1));
+        assert_eq!(
+            layout.button_slide_rail_selected_item("nav").as_deref(),
+            Some("乙")
+        );
+        assert_eq!(layout.take_events().len(), 1);
+
+        // 第一项再向上同样夹住。
+        layout.wheel_button_slide_rail("nav", -1);
+        assert_eq!(layout.button_slide_rail_selected_index("nav"), Some(0));
+        assert_eq!(layout.take_events().len(), 1);
+        layout.wheel_button_slide_rail("nav", -1);
+        assert_eq!(layout.button_slide_rail_selected_index("nav"), Some(0));
+        assert!(layout.take_events().is_empty());
+    }
+
+    #[test]
+    fn button_slide_rail_json_applies_color_attributes() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": {
+                    "scroll": false,
+                    "children": [{
+                        "type": "button_slide_rail",
+                        "name": "nav",
+                        "list": ["甲", "乙"],
+                        "selected": 0,
+                        "border_color": "#112233",
+                        "back_color": "#445566",
+                        "slider_color": "#778899",
+                        "selected_item_color": "#aabbcc",
+                        "normal_item_color": "#ddeeff"
+                    }]
+                }
+            }"##,
+        )
+        .expect("按钮滑轨颜色布局");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        let colors: Vec<Color> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                cloud_ui_render::Element::Rect { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        for color in [
+            Color::rgb(0x11, 0x22, 0x33),
+            Color::rgb(0x44, 0x55, 0x66),
+            Color::rgb(0x77, 0x88, 0x99),
+        ] {
+            assert!(colors.contains(&color), "缺少颜色 {color:?}");
+        }
+        let text_color = |needle: &str| {
+            document
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    cloud_ui_render::Element::Text { text, color, .. } if text == needle => {
+                        Some(*color)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(text_color("甲"), Color::rgb(0xaa, 0xbb, 0xcc));
+        assert_eq!(text_color("乙"), Color::rgb(0xdd, 0xee, 0xff));
+    }
+
+    #[test]
+    fn button_slide_rail_slider_defaults_to_border_color() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": {
+                    "scroll": false,
+                    "children": [{
+                        "type": "button_slide_rail",
+                        "name": "nav",
+                        "list": ["甲", "乙"],
+                        "border_color": "#112233"
+                    }]
+                }
+            }"##,
+        )
+        .expect("按钮滑轨默认滑块颜色");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        let border = Color::rgb(0x11, 0x22, 0x33);
+        let count = document
+            .elements
+            .iter()
+            .filter(|element| {
+                matches!(element, cloud_ui_render::Element::Rect { color, .. } if *color == border)
+            })
+            .count();
+        // 外框一次 + 滑块缺省跟随边框颜色一次。
+        assert_eq!(count, 2);
     }
 
     #[test]
