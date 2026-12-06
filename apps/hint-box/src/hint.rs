@@ -75,17 +75,21 @@ pub(crate) fn draw(panel: &mut SelfDrawingPanelContext<'_>, name: &str, style: H
     });
 
     // 2：`i` 上面的点。
-    panel.circle(
-        cx,
-        cy - diameter * 0.19,
-        DOT_DIAMETER_PX * 0.5 * px,
-        style.shape_color,
-    );
+    // 1 物理像素的图形落在两个像素边界上时会被抗锯齿摊成各 50% 覆盖，看起来比
+    // 圆环浅；这里把点和竖线都吸附到物理像素中心 / 边界，保证中心像素被完整覆盖。
+    let stem_x = snap_center(cx, px);
+    let dot_y = snap_center(cy - diameter * 0.19, px);
+    let dot_radius = DOT_DIAMETER_PX * 0.5 * px;
+    // 1.3px 的圆覆盖不满整像素，单独画会偏浅；叠两遍让观感与 1px 竖线一致。
+    panel.circle(stem_x, dot_y, dot_radius, style.shape_color);
+    panel.circle(stem_x, dot_y, dot_radius, style.shape_color);
 
     // 3：`i` 下面的竖线。
+    let stem_top = snap_edge(cy - diameter * 0.03, px);
+    let stem_bottom = snap_edge(cy + diameter * 0.28, px);
     panel.line(
-        (cx, cy - diameter * 0.03),
-        (cx, cy + diameter * 0.28),
+        (stem_x, stem_top),
+        (stem_x, stem_bottom),
         STEM_WIDTH_PX * px,
         style.shape_color,
     );
@@ -99,6 +103,16 @@ pub(crate) fn draw(panel: &mut SelfDrawingPanelContext<'_>, name: &str, style: H
             radius: outer_radius,
         },
     );
+}
+
+/// 把坐标吸附到**物理像素中心**：1px 宽的线 / 点落在像素中心才能完整覆盖整像素。
+fn snap_center(value: f32, px: f32) -> f32 {
+    (value / px).floor() * px + px * 0.5
+}
+
+/// 把坐标吸附到**物理像素边界**：用于线段的起止端。
+fn snap_edge(value: f32, px: f32) -> f32 {
+    (value / px).round() * px
 }
 
 /// 用内外两个反向绕行的圆组成一个圆环路径（`fill-rule: winding` 下中间会空出来）。
