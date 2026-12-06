@@ -3276,10 +3276,9 @@ impl AppLayout {
             let viewport = (self.host_size.1 - title_height).max(1.0);
             let style = ScrollablePageStyle {
                 height: viewport,
-                client_gap: 0.0,
+                client_gap: 2.0,
                 gap: 0.0,
                 scrollbar: true,
-                reserve_scrollbar: false,
                 ..ScrollablePageStyle::default()
             };
             let page_state = self.page_scroll.clone();
@@ -6194,6 +6193,7 @@ mod tests {
         let mut layout = AppLayout::parse(
             r#"{
                 "page": {
+                    "scroll": false,
                     "layout": { "direction": "row", "gap": 10, "align": "stretch" },
                     "children": [
                         { "type": "panel", "width": "25%", "height": 50, "children": [] },
@@ -6351,6 +6351,46 @@ mod tests {
         let mut narrow_rects = Vec::new();
         panel_rects(&narrow.elements, &mut narrow_rects, (300.0, 300.0));
         assert!(narrow_rects[1].1 > narrow_rects[0].1, "窄窗口单列换行");
+    }
+
+    #[test]
+    fn root_scrollbar_reserves_client_width() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "children": [{
+                        "type": "panel",
+                        "width": "100%",
+                        "height": 600,
+                        "children": []
+                    }]
+                }
+            }"#,
+        )
+        .expect("根滚动宽度");
+        let mut view = View::new(400.0, 200.0);
+        let theme = Theme::dark();
+        layout.build(&mut view, &theme, &serde_json::json!({}), false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let metrics = view
+            .scrollable_page_metrics("$page")
+            .expect("根滚动 metrics");
+        let client_right = metrics.rect.x + metrics.rect.width;
+        assert!(
+            (client_right - 392.0).abs() < 0.5,
+            "客户区右边应停在滚动条左侧：{client_right}"
+        );
+        let mut rects = Vec::new();
+        panel_rects(&document.elements, &mut rects, (400.0, 200.0));
+        let panel = rects
+            .iter()
+            .find(|rect| rect.2 >= 100.0 && rect.3 >= 100.0)
+            .expect("面板背景");
+        assert!(
+            panel.0 + panel.2 <= metrics.rect.x + metrics.rect.width + 0.5,
+            "控件不能压到滚动条上"
+        );
     }
 
     #[test]
