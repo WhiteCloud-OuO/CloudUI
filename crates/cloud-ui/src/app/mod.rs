@@ -1095,13 +1095,23 @@ impl AppWindow {
             .cloned()
     }
 
-    /// 滚轮只滚纵向：指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
-    fn scroll_target_for_wheel(&self, x: f32, y: f32) -> Option<ShellScrollTarget> {
-        self.scroll_targets
-            .iter()
-            .rev()
-            .find(|target| target.axis() == ScrollAxis::Vertical && target.contains(x, y))
-            .cloned()
+    /// 指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
+    ///
+    /// `Shift+滚轮` 优先找横向目标；没有横向可滚时退回纵向，纵向目标也能正常滚。
+    fn scroll_target_for_wheel(
+        &self,
+        x: f32,
+        y: f32,
+        axis: ScrollAxis,
+    ) -> Option<ShellScrollTarget> {
+        let find = |axis| {
+            self.scroll_targets
+                .iter()
+                .rev()
+                .find(|target| target.axis() == axis && target.contains(x, y))
+                .cloned()
+        };
+        find(axis).or_else(|| find(ScrollAxis::Vertical))
     }
 
     /// 开始 / 延长滚轮动画；同一目标连续滚轮会把终点继续外推。
@@ -2003,8 +2013,13 @@ unsafe extern "system" fn wndproc(
             let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32 / 120.0;
             let (x, y) = wheel_point(hwnd, lparam.0);
             let mut consumed = false;
+            let axis = if key_down(VK_SHIFT) {
+                ScrollAxis::Horizontal
+            } else {
+                ScrollAxis::Vertical
+            };
             with_window(hwnd, |window| {
-                if let Some(target) = window.scroll_target_for_wheel(x, y) {
+                if let Some(target) = window.scroll_target_for_wheel(x, y, axis) {
                     if target.smooth() {
                         window.start_scroll_animation(target, delta);
                     } else {

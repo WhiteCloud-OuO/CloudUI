@@ -47,6 +47,8 @@ pub struct TextEditField {
     /// 上一次对外报告过的文本，用于 `take_changed` 去重。
     last_text: String,
     changed: Option<String>,
+    /// 最近一次鼠标位置（窗口坐标）；独立窗口滚轮判断指针是否在框内。
+    pointer: Option<(f32, f32)>,
 }
 
 impl TextEditField {
@@ -92,6 +94,7 @@ impl TextEditField {
             commit_until: None,
             last_text: text,
             changed: None,
+            pointer: None,
             vertical_goal: None,
         }
     }
@@ -311,6 +314,7 @@ impl TextEditField {
                 true
             }
             AppEvent::MouseMoved { x, y } => {
+                self.pointer = Some((*x, *y));
                 if self.geometry.on_scrollbar((*x, *y)) {
                     ctx.set_cursor(None);
                     return false;
@@ -335,8 +339,16 @@ impl TextEditField {
                 false
             }
             AppEvent::MouseLeft => {
+                self.pointer = None;
                 ctx.set_cursor(None);
                 false
+            }
+            AppEvent::MouseWheel { delta } => {
+                if !self.multiline || !self.pointer.is_some_and(|(x, y)| self.contains(x, y)) {
+                    return false;
+                }
+                self.scroll_wheel(*delta);
+                true
             }
             AppEvent::Focused(true) => {
                 ctx.set_ime_disabled(self.ime_disabled());
@@ -597,6 +609,20 @@ impl TextEditField {
         self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         self.sync_changed();
+    }
+
+    /// 滚轮每格滚动可见高度的四分之一；`delta` 正数向上。
+    fn scroll_wheel(&mut self, delta: f32) {
+        let max = self.geometry.scroll_max.get();
+        if max <= 0.0 {
+            return;
+        }
+        let step = (self.geometry.content.get().height / 4.0).max(12.0);
+        let next = (self.geometry.scroll.get() - delta * step).clamp(0.0, max);
+        if next != self.geometry.scroll.get() {
+            self.geometry.scroll.set(next);
+            self.geometry.follow_caret.set(false);
+        }
     }
 
     fn auto_scroll(&mut self, point: (f32, f32)) {
