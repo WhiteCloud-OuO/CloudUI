@@ -46,6 +46,10 @@
 - 多窗口各自加载自己的布局文件，不把多个窗口塞进同一份 JSON。
 - 建议对应这个页面布局的后端逻辑 Rust 文件与布局文件**同名（不含后缀）**：
   `cloud-ui.json` ↔ `cloud-ui.rs`；目录可以不同，但文件主名保持一致，方便按页面成对查找和修改。
+- **强制**：`scrollable_page` / `list_box` 这类页面容器不允许写 `children`；页面内容必须放在独立的
+  子页面 JSON 里，用 `subpage` 字段绑定。子页面路径相对当前布局文件；`include_str!` 内嵌的 demo
+  用 `AppLayout::parse_with_sources` 提供路径到文本的映射。同一节点同时写 `children` 和 `subpage`
+  直接报错。
 
 ## 窗口内浮层（ActivePanel）
 

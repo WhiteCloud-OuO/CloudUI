@@ -927,6 +927,8 @@ enum Node {
         scrollbar: Option<bool>,
         /// 可见性；`false` 时不建控件、只留一个 0×0 占位。
         visible: BoolSpec,
+        /// 绑定的子页面文件；与 `children` 二选一。
+        subpage: Option<String>,
         children: Vec<ParsedNode>,
     },
     /// 圆形提示图标 + 悬停提示小窗。
@@ -1235,6 +1237,55 @@ fn contains_active_panel(node: &ParsedNode) -> bool {
     node_children(node).is_some_and(|children| children.iter().any(contains_active_panel))
 }
 
+fn contains_subpage(node: &ParsedNode) -> bool {
+    if matches!(
+        &node.node,
+        Node::ScrollablePage {
+            subpage: Some(_),
+            ..
+        }
+    ) {
+        return true;
+    }
+    node_children(node).is_some_and(|children| children.iter().any(contains_subpage))
+}
+
+/// 把 `scrollable_page.subpage` 指向的页面文件展开成容器的唯一子节点。
+fn expand_subpages(
+    node: &mut ParsedNode,
+    root: &LayoutRoot,
+    bindings: &mut Vec<Binding>,
+    depth: usize,
+) -> Result<(), LayoutError> {
+    if depth > 8 {
+        return Err(LayoutError::new("subpage 嵌套超过 8 层"));
+    }
+    match &mut node.node {
+        Node::ScrollablePage {
+            subpage, children, ..
+        } if subpage.is_some() => {
+            let src = subpage.as_deref().unwrap().to_owned();
+            let (text, next_root) = read_child_layout(root, &src)?;
+            let (_window, mut page, _scroll, mut sub_bindings) = parse_parts(&text)?;
+            expand_subpages(&mut page, &next_root, &mut sub_bindings, depth + 1)?;
+            // 子页面根节点占满容器宽度；高度按内容自动。
+            page.attrs.width = Some(Dimension::Percent(1.0));
+            *children = vec![page];
+            *subpage = None;
+            bindings.append(&mut sub_bindings);
+        }
+        Node::Stack { children, .. }
+        | Node::Panel { children, .. }
+        | Node::ScrollablePage { children, .. } => {
+            for child in children {
+                expand_subpages(child, root, bindings, depth)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn ensure_active_panel_placement(page: &ParsedNode) -> Result<(), LayoutError> {
     fn check(node: &ParsedNode, direct_child: bool) -> Result<(), LayoutError> {
         if let Node::ActivePanel(spec) = &node.node
@@ -1411,6 +1462,11 @@ impl AppLayout {
                 "active_panel 需要从文件加载（src 相对布局文件），请使用 AppLayout::load",
             ));
         }
+        if contains_subpage(&page) {
+            return Err(LayoutError::new(
+                "scrollable_page.subpage 需要从文件加载（路径相对布局文件），请使用 AppLayout::load 或 AppLayout::parse_with_sources",
+            ));
+        }
         validate_unique_names(&page)?;
         let mut state = LayoutState::default();
         collect_state(&page, &mut state);
@@ -1442,6 +1498,13 @@ impl AppLayout {
     ) -> Result<Self, LayoutError> {
         if depth > 8 {
             return Err(LayoutError::new("active_panel 嵌套超过 8 层"));
+        }
+        if let Some(root) = &root {
+            expand_subpages(&mut page, root, &mut bindings, depth)?;
+        } else if contains_subpage(&page) {
+            return Err(LayoutError::new(
+                "scrollable_page.subpage 需要从文件加载（路径相对布局文件）",
+            ));
         }
         if !prefix.is_empty() {
             prefix_node(&mut page, &prefix);
@@ -3963,6 +4026,7 @@ fn build_node(
             client_gap,
             scrollbar,
             visible: _,
+            subpage: _,
             children,
         } => {
             let height = match node.attrs.height.as_ref().and_then(|h| h.resolve(data)) {
@@ -4889,6 +4953,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "client_gap",
             "scrollbar",
             "visible",
+            "subpage",
             "children",
         ]),
         "combo_box" | "combobox" | "combo" => Some(&[
@@ -5199,7 +5264,30 @@ fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node
     let client_gap = optional_number(object, "client_gap")?;
     let scrollbar = object.get("scrollbar").and_then(Value::as_bool);
     let visible = bool_spec_or(object, "visible", true)?;
-    let children = parse_children(object)?;
+    let subpage = object
+        .get("subpage")
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| LayoutError::new("scrollable_page.subpage 必须是文件路径字符串"))
+        })
+        .transpose()?;
+    let children = if object.get("children").is_some() {
+        parse_children(object)?
+    } else {
+        Vec::new()
+    };
+    if subpage.is_some() && !children.is_empty() {
+        return Err(LayoutError::new(
+            "scrollable_page 不能同时写 children 和 subpage；页面内容请放进 subpage 指向的文件",
+        ));
+    }
+    if subpage.is_none() && object.get("children").is_none() {
+        return Err(LayoutError::new(
+            "scrollable_page 缺 children 或 subpage；页面内容必须放在子页面文件里",
+        ));
+    }
     Ok(Node::ScrollablePage {
         name,
         padding,
@@ -5207,6 +5295,7 @@ fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node
         client_gap,
         scrollbar,
         visible,
+        subpage,
         children,
     })
 }
@@ -9308,6 +9397,54 @@ mod tests {
         )
         .expect_err("hint_box 缺 hint_text");
         assert!(error.to_string().contains("hint_box"));
+    }
+
+    #[test]
+    fn scrollable_page_subpage_loads_from_sources() {
+        let mut layout = AppLayout::parse_with_sources(
+            r#"{
+                "page": { "scroll": false, "children": [
+                    {
+                        "type": "scrollable_page",
+                        "name": "page",
+                        "height": 100,
+                        "subpage": "sub.json"
+                    }
+                ] }
+            }"#,
+            &[(
+                "sub.json",
+                r#"{
+                    "page": {
+                        "layout": { "direction": "column", "gap": 4 },
+                        "children": [{ "type": "label", "text": "子页面内容" }]
+                    }
+                }"#,
+            )],
+        )
+        .expect("scrollable_page 子页面");
+        let document = build_document(&mut layout, 400.0, 200.0);
+        assert!(contains_text(&document.elements, "子页面内容"));
+    }
+
+    #[test]
+    fn scrollable_page_rejects_children_with_subpage() {
+        let error = AppLayout::parse_with_sources(
+            r#"{
+                "page": { "children": [
+                    {
+                        "type": "scrollable_page",
+                        "name": "page",
+                        "height": 100,
+                        "subpage": "sub.json",
+                        "children": [{ "type": "label", "text": "内联内容" }]
+                    }
+                ] }
+            }"#,
+            &[("sub.json", r#"{ "page": { "children": [] } }"#)],
+        )
+        .expect_err("children 与 subpage 同时出现");
+        assert!(error.to_string().contains("不能同时"));
     }
 
     #[test]

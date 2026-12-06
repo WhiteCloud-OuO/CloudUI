@@ -329,9 +329,7 @@ data 里取；`text` 字段同理。
   "height": 360,
   "gap": 8,
   "padding": 4,
-  "children": [
-    { "type": "label", "text": "页内内容" }
-  ]
+  "subpage": "pages/settings-page.json"
 }
 ```
 
@@ -344,9 +342,18 @@ data 里取；`text` 字段同理。
 | `client_gap` | 主题值 | 客户区与控件边界的间隙 |
 | `scrollbar` | `true` | 是否显示右侧滚动条 |
 | `visible` | `true` | 可见性；bool 或 `{{path}}` bool 绑定；`false` 时不建控件，只留 0×0 占位 |
-| `children` | 必填 | 页面内容，节点规则与普通容器相同 |
+| `subpage` | **必填** | 绑定一个独立的子页面 JSON 文件；路径相对当前布局文件 |
 
 滚动偏移由 `AppLayout` 跨帧保存，窗口壳的滚轮 / 拖动直接写这份状态。
+
+**强制规则**：`scrollable_page` / `list_box` 这类页面容器**不允许写 `children`**；页面内容必须放到独立 JSON 文件里，用 `subpage` 绑定。
+
+- `scrollable_page.subpage` 指向该页面的内容布局；子页面根节点自动占满容器宽度；
+- `list_box` 不允许 `children`；文本行仍由 `items` 描述，行模板的 `subpage` 会随通用
+  `SubpageContainer` 一起接入（当前尚未实现，不能写）；
+- `AppLayout::load` 会按文件相对路径递归加载 `subpage`；`include_str!` 内嵌的 demo 用
+  `AppLayout::parse_with_sources` 提供 `subpage` 路径到文本的映射；
+- 同一节点同时写 `children` 和 `subpage` 会直接报错。
 
 ### 3.5 下拉框 `combo_box`
 
