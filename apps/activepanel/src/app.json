@@ -14,7 +14,7 @@
       { "type": "label", "text": "ActivePanel", "style": "title" },
       {
         "type": "label",
-        "text": "拖动标题栏移动；拖边 / 角缩放；拖到左右 / 顶部边缘释放可停靠；点右上减号收缩，点胶囊加号展开；点过面板后方向键移动、Ctrl+方向键缩放。",
+        "text": "拖动标题栏移动；拖边 / 角缩放；拖到左右 / 顶部边缘释放可停靠；点右上减号收缩，点胶囊加号展开。",
         "style": "muted"
       },
       { "type": "label", "text": "{{status}}", "style": "muted" },

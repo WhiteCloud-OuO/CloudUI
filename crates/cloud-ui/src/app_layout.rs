@@ -1393,9 +1393,6 @@ impl AppLayout {
     fn handle_at(&mut self, ctx: &Context, event: &AppEvent, offset: (f32, f32), set_cursor: bool) {
         let translated = translate_event(event, -offset.0, -offset.1);
         let event = translated.as_ref().unwrap_or(event);
-        if self.handle_panel_keys(event, ctx.shift_down(), ctx.ctrl_down()) {
-            return;
-        }
         #[cfg(feature = "self-drawn-text")]
         if self.handle_self_drawn_text(
             ctx.shift_down(),
@@ -1490,69 +1487,6 @@ impl AppLayout {
             events.extend(panel.layout.take_events());
         }
         events
-    }
-
-    /// 键盘移动 / 缩放当前聚焦的面板；方向键移动，Ctrl + 方向键缩放。
-    ///
-    /// 返回 `true` 表示按键已被面板消费，后续控件不再处理。
-    fn handle_panel_keys(&mut self, event: &AppEvent, shift: bool, ctrl: bool) -> bool {
-        let AppEvent::Key { vk, pressed: true } = event else {
-            return false;
-        };
-        if !matches!(*vk, 0x25..=0x28) || self.popup_open() {
-            return false;
-        }
-        let Some(name) = self.state.focused_panel.clone() else {
-            return false;
-        };
-        let step = if shift { 16.0 } else { 4.0 };
-        let resize = ctrl;
-        let host = self.host_size;
-        let Some(panel) = self.state.panels.get_mut(&name) else {
-            self.state.focused_panel = None;
-            return false;
-        };
-        if !panel.visible || panel.collapsed {
-            return false;
-        }
-        panel.animation = None;
-        panel.fade_started = None;
-        panel.content_ready = true;
-        let mut rect = panel.rect;
-        let mut changed = true;
-        if resize {
-            match *vk {
-                0x25 => rect.width = (rect.width - step).max(1.0),
-                0x27 => rect.width += step,
-                0x26 => rect.height = (rect.height - step).max(1.0),
-                0x28 => rect.height += step,
-                _ => changed = false,
-            }
-            if changed {
-                rect = clamp_panel_rect(rect, PanelLimits::of(panel, host));
-                panel.expanded_size = (rect.width, rect.height);
-            }
-        } else {
-            match *vk {
-                0x25 => rect.x -= step,
-                0x27 => rect.x += step,
-                0x26 => rect.y -= step,
-                0x28 => rect.y += step,
-                _ => changed = false,
-            }
-            if changed {
-                rect = clamp_position(rect, host);
-            }
-        }
-        if !changed {
-            return false;
-        }
-        panel.rect = rect;
-        let collapsed = panel.collapsed;
-        self.state
-            .events
-            .push(panel_changed_event(&name, rect, collapsed));
-        true
     }
 
     /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
@@ -5515,46 +5449,6 @@ mod tests {
         );
         assert_eq!(layout.panel_cursor(200.0, 180.0), None, "内容区");
         assert_eq!(layout.panel_cursor(1000.0, 10.0), None, "面板外");
-    }
-
-    #[test]
-    fn keyboard_moves_and_resizes_the_focused_panel() {
-        let mut layout = panel_layout();
-        layout.host_size = (640.0, 480.0);
-        layout.start_panel_press(100.0, 70.0);
-        assert!(layout.handle_panel_keys(
-            &AppEvent::Key {
-                vk: 0x27,
-                pressed: true,
-            },
-            false,
-            false,
-        ));
-        assert_eq!(
-            layout.active_panel_rect("settings"),
-            Some((44.0, 60.0, 320.0, 240.0))
-        );
-
-        assert!(layout.handle_panel_keys(
-            &AppEvent::Key {
-                vk: 0x28,
-                pressed: true,
-            },
-            true,
-            true,
-        ));
-        assert_eq!(
-            layout.active_panel_rect("settings"),
-            Some((44.0, 60.0, 320.0, 256.0)),
-            "Ctrl + 下方向键增高"
-        );
-        assert!(matches!(
-            layout.take_events().as_slice(),
-            [
-                LayoutEvent::ActivePanelChanged { .. },
-                LayoutEvent::ActivePanelChanged { .. }
-            ]
-        ));
     }
 
     #[test]

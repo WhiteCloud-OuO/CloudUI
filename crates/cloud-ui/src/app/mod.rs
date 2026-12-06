@@ -513,12 +513,12 @@ impl Context {
         self.ime_caret.set(area);
     }
 
-    /// Shift 是否按下；面板键盘移动 / 缩放用。
+    /// Shift 是否按下；自绘编辑框按词选择 / 移动用。
     pub fn shift_down(&self) -> bool {
         key_down(VK_SHIFT)
     }
 
-    /// Ctrl 是否按下；面板键盘缩放用。
+    /// Ctrl 是否按下；自绘编辑框的全选 / 复制 / 按词移动用。
     pub fn ctrl_down(&self) -> bool {
         key_down(VK_CONTROL)
     }
