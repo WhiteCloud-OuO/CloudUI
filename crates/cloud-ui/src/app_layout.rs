@@ -201,6 +201,14 @@ pub enum LayoutEvent {
 }
 
 /// 跨帧保存的控件状态；窗口句柄、滚动偏移、弹出窗都在这里。
+#[derive(Debug, Clone)]
+struct TextDrag {
+    name: String,
+    anchor: usize,
+    /// 双击后拖动按词扩展。
+    by_word: bool,
+}
+
 #[derive(Default)]
 struct LayoutState {
     lists: HashMap<String, ListBoxState>,
@@ -221,8 +229,8 @@ struct LayoutState {
     text_order: Vec<String>,
     /// 实验性自绘编辑框的当前焦点。
     focused_text: Option<String>,
-    /// 自绘编辑框的拖选状态：(控件名, 锚点)。
-    text_drag: Option<(String, usize)>,
+    /// 自绘编辑框的拖选状态。
+    text_drag: Option<TextDrag>,
     /// 上一次点击编辑框，用于双击选词。
     last_text_click: Option<(String, Instant, (f32, f32))>,
     /// 连续点击次数（三击全选）。
@@ -1798,6 +1806,7 @@ impl AppLayout {
             1
         };
         let shift_extend = shift && was_focused;
+        let mut word_anchor = None;
         {
             let mut editor = editor.borrow_mut();
             if shift_extend {
@@ -1809,17 +1818,34 @@ impl AppLayout {
                 editor.set_cursor(cursor);
                 if count == 2 {
                     let word = editor.word_at(cursor.caret);
+                    if word.start < word.end {
+                        word_anchor = Some(word.start);
+                    }
                     editor.set_cursor(cloud_ui_text::Cursor::span(word.start, word.end));
                 }
             }
         }
         self.state.text_click_count = if shift_extend { 0 } else { count };
         self.state.text_drag = if shift_extend {
-            Some((name.clone(), editor.borrow().cursor().anchor))
-        } else if count >= 2 {
+            Some(TextDrag {
+                name: name.clone(),
+                anchor: editor.borrow().cursor().anchor,
+                by_word: false,
+            })
+        } else if count >= 3 {
             None
+        } else if count == 2 {
+            Some(TextDrag {
+                name: name.clone(),
+                anchor: word_anchor.unwrap_or(cursor.caret),
+                by_word: word_anchor.is_some(),
+            })
         } else {
-            Some((name.clone(), editor.borrow().cursor().caret))
+            Some(TextDrag {
+                name: name.clone(),
+                anchor: editor.borrow().cursor().caret,
+                by_word: false,
+            })
         };
         self.state.last_text_click = Some((name, now, point));
         self.state.caret_epoch = Some(now);
@@ -1960,11 +1986,11 @@ impl AppLayout {
             return false;
         }
         if let AppEvent::MouseMoved { x, y } = event
-            && let Some((name, anchor)) = self.state.text_drag.clone()
+            && let Some(drag) = self.state.text_drag.clone()
         {
             let window = (*x + offset.0, *y + offset.1);
-            self.auto_scroll_text(&name, window);
-            if let Some((editor, geometry)) = self.text_edit_target(&name)
+            self.auto_scroll_text(&drag.name, window);
+            if let Some((editor, geometry)) = self.text_edit_target(&drag.name)
                 && let Some(content) = geometry.clamped_content_position(window)
                 && let Some(cursor) = geometry
                     .layout
@@ -1973,9 +1999,19 @@ impl AppLayout {
                     .map(|layout| layout.hit_test(&editor.borrow(), content.0, content.1))
             {
                 geometry.follow_caret.set(true);
-                editor
-                    .borrow_mut()
-                    .set_cursor(cloud_ui_text::Cursor::span(anchor, cursor.caret));
+                let mut editor = editor.borrow_mut();
+                let end = if drag.by_word {
+                    let word = editor.word_at(cursor.caret);
+                    if cursor.caret >= drag.anchor {
+                        word.end.max(cursor.caret)
+                    } else {
+                        word.start.min(cursor.caret)
+                    }
+                } else {
+                    cursor.caret
+                };
+                editor.set_cursor(cloud_ui_text::Cursor::span(drag.anchor, end));
+                drop(editor);
                 self.state.caret_epoch = Some(Instant::now());
             }
             return true;
@@ -6697,6 +6733,35 @@ mod tests {
         assert_eq!(layout.state.focused_text.as_deref(), Some("second"));
         assert!(layout.handle_self_drawn_text(true, false, None, (0.0, 0.0), &tab));
         assert_eq!(layout.state.focused_text.as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn double_click_drag_extends_by_word() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "one two" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let content = layout.state.text_edits["input"].geometry.content.get();
+        let point = (content.x + 2.0, content.y + 2.0);
+        layout.press_text_edit(point, None, false);
+        layout.press_text_edit(point, None, false);
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert_eq!(editor.cursor().selection(), 0..3);
+        drop(editor);
+
+        let moved = AppEvent::MouseMoved {
+            x: content.x + content.width - 1.0,
+            y: content.y + 2.0,
+        };
+        layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &moved);
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert_eq!(editor.cursor().selection(), 0..7);
     }
 
     #[test]

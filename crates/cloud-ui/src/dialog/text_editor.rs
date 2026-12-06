@@ -57,6 +57,8 @@ pub(super) struct TextEditor {
     caret_visible: bool,
     caret_epoch: Instant,
     drag: Option<usize>,
+    /// 双击后拖动按词扩展。
+    drag_word: bool,
     last_click: Option<(Instant, (f32, f32))>,
     click_count: u8,
     /// 数字 / 整数范围 / 只读：不接输入法。
@@ -136,6 +138,7 @@ impl TextEditor {
             caret_visible: true,
             caret_epoch: Instant::now(),
             drag: None,
+            drag_word: false,
             last_click: None,
             click_count: 0,
             ime_off,
@@ -688,6 +691,7 @@ impl TextEditor {
             1
         };
         self.click_count = if shift { 0 } else { count };
+        let mut word_anchor = None;
         {
             let mut editor = self.editor.borrow_mut();
             if shift {
@@ -699,14 +703,20 @@ impl TextEditor {
                 editor.set_cursor(cursor);
                 if count == 2 {
                     let word = editor.word_at(cursor.caret);
+                    if word.start < word.end {
+                        word_anchor = Some(word.start);
+                    }
                     editor.set_cursor(Cursor::span(word.start, word.end));
                 }
             }
         }
+        self.drag_word = !shift && count == 2 && word_anchor.is_some();
         self.drag = if shift {
             Some(self.editor.borrow().cursor().anchor)
-        } else if count >= 2 {
+        } else if count >= 3 {
             None
+        } else if count == 2 {
+            Some(word_anchor.unwrap_or(cursor.caret))
         } else {
             Some(self.editor.borrow().cursor().caret)
         };
@@ -721,9 +731,20 @@ impl TextEditor {
         let Some(cursor) = self.hit_cursor(point) else {
             return;
         };
-        self.editor
-            .borrow_mut()
-            .set_cursor(Cursor::span(anchor, cursor.caret));
+        {
+            let mut editor = self.editor.borrow_mut();
+            let end = if self.drag_word {
+                let word = editor.word_at(cursor.caret);
+                if cursor.caret >= anchor {
+                    word.end.max(cursor.caret)
+                } else {
+                    word.start.min(cursor.caret)
+                }
+            } else {
+                cursor.caret
+            };
+            editor.set_cursor(Cursor::span(anchor, end));
+        }
         self.caret_epoch = Instant::now();
         self.after_edit();
     }
