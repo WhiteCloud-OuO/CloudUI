@@ -143,9 +143,13 @@ pub fn layout_shaped(
     let range = display_range(editor, editor.cursor());
     let mut selection = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        let start = range.start.max(line.start).min(line.end);
-        let end = range.end.min(line.end).max(start);
-        if end > start {
+        let raw_start = range.start.max(line.start).min(line.end);
+        let raw_end = range.end.min(line.end).max(raw_start);
+        if raw_end > raw_start {
+            // 连字时一个字形簇无法只高亮一部分：选区对齐到簇边界。
+            let bounds = &clusters[index];
+            let start = cluster_floor(bounds, raw_start);
+            let end = cluster_ceil(bounds, raw_end);
             let x = x_at(&stops[index], start);
             let end_x = x_at(&stops[index], end);
             selection.push(LayoutRect {
@@ -312,6 +316,23 @@ fn last_pos(row: &[TextStop]) -> usize {
     row.last().map_or(0, |stop| stop.pos)
 }
 
+fn cluster_floor(bounds: &[usize], pos: usize) -> usize {
+    bounds
+        .iter()
+        .copied()
+        .take_while(|bound| *bound <= pos)
+        .last()
+        .unwrap_or(pos)
+}
+
+fn cluster_ceil(bounds: &[usize], pos: usize) -> usize {
+    bounds
+        .iter()
+        .copied()
+        .find(|bound| *bound >= pos)
+        .unwrap_or(pos)
+}
+
 /// 某个字节位置的 x；位置落在 grapheme 中间时取前一个 stop。
 fn x_at(row: &[TextStop], pos: usize) -> f32 {
     let mut previous = row.first().copied().unwrap_or(TextStop { pos, x: 0.0 });
@@ -371,6 +392,18 @@ impl TextLayout {
     /// 当前光标所在行。
     pub fn caret_line(&self) -> usize {
         self.caret.line.min(self.lines.len().saturating_sub(1))
+    }
+
+    /// 行内不超过 `pos` 的最近字形簇边界。
+    pub fn cluster_floor(&self, line: usize, pos: usize) -> usize {
+        let bounds = self.clusters.get(line).map_or(&[][..], Vec::as_slice);
+        cluster_floor(bounds, pos)
+    }
+
+    /// 行内不小于 `pos` 的最近字形簇边界。
+    pub fn cluster_ceil(&self, line: usize, pos: usize) -> usize {
+        let bounds = self.clusters.get(line).map_or(&[][..], Vec::as_slice);
+        cluster_ceil(bounds, pos)
     }
 
     /// 当前视觉行的行首 / 行尾（自动换行后的行，不只是 `\n`）。
@@ -499,7 +532,12 @@ mod tests {
 
         editor.set_cursor(Cursor::span(0, 1));
         let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
-        assert!((layout.selection[0].width - 10.0).abs() < 0.01);
+        assert!(
+            (layout.selection[0].width - 20.0).abs() < 0.01,
+            "选区对齐到字形簇边界"
+        );
+        assert_eq!(layout.cluster_floor(0, 1), 0);
+        assert_eq!(layout.cluster_ceil(0, 1), 2);
     }
 
     #[test]

@@ -513,8 +513,17 @@ fn add_self_drawn_impl(
             continue;
         }
         // 选区内的文字用独立的选中色，其余用正文色。
-        let selected_start = selection.start.max(line.start).min(line.end);
-        let selected_end = selection.end.max(selected_start).min(line.end);
+        // 连字字形不能只切一半：选区边界对齐到簇边界。
+        let raw_start = selection.start.max(line.start).min(line.end);
+        let raw_end = selection.end.max(raw_start).min(line.end);
+        let (selected_start, selected_end) = if raw_end > raw_start {
+            (
+                layout.cluster_floor(index, raw_start),
+                layout.cluster_ceil(index, raw_end),
+            )
+        } else {
+            (raw_start, raw_start)
+        };
         let mut cuts = vec![line.start];
         if selected_start > line.start {
             cuts.push(selected_start);
