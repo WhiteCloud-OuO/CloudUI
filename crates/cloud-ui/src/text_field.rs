@@ -50,7 +50,7 @@ impl TextEditField {
     pub fn new(name: impl Into<String>, text: impl Into<String>, style: TextEditStyle) -> Self {
         let text = text.into();
         let editor = Editor::new(text.as_str()).numeric(style.numeric_mode);
-        let field = Self {
+        Self {
             name: name.into(),
             style,
             multiline: false,
@@ -64,9 +64,7 @@ impl TextEditField {
             commit_until: None,
             last_text: text,
             changed: None,
-        };
-        field.editor.borrow_mut().select_all();
-        field
+        }
     }
 
     /// 控件名；`View` 里的命中区域与 TSF 文本存储都用它。
@@ -491,5 +489,17 @@ impl TextEditField {
     fn contains(&self, x: f32, y: f32) -> bool {
         let rect = self.geometry.rect.get();
         x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_field_starts_without_selection() {
+        let field = TextEditField::new("value", "51", TextEditStyle::default());
+        assert_eq!(field.text(), "51");
+        assert!(!field.editor.borrow().cursor().has_selection());
     }
 }
