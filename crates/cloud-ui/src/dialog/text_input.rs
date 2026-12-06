@@ -42,6 +42,12 @@ pub struct TextInputDialog {
     /// 打开时编辑框里的文本；取消时也返回它。
     pub default_text: String,
 
+    /// 编辑框字族；`None` = 跟随主题。
+    pub font_family: Option<String>,
+
+    /// 是否启用连字。
+    pub ligatures: bool,
+
     /// 字体 / 颜色等可见属性。
     pub style: DialogStyle,
 }
@@ -59,6 +65,8 @@ impl TextInputDialog {
             text: text.into(),
             allow_multiline,
             default_text: default_text.into(),
+            font_family: None,
+            ligatures: true,
             style: DialogStyle::default(),
         }
     }
@@ -73,6 +81,8 @@ impl TextInputDialog {
             text,
             allow_multiline,
             default_text,
+            font_family,
+            ligatures,
             style,
         } = self;
         let Some(current) = current::get() else {
@@ -97,6 +107,8 @@ impl TextInputDialog {
                 allow_multiline,
                 &editor,
                 &geometry,
+                &font_family,
+                ligatures,
                 true,
                 scale,
             )
@@ -116,6 +128,7 @@ impl TextInputDialog {
             let style = style.clone();
             let title = title.clone();
             let text = text.clone();
+            let font_family = font_family.clone();
             let geometry = Rc::clone(&geometry);
             move |editor: &Rc<RefCell<Editor>>, _focused: bool, caret: bool| -> Document {
                 let mut painter = painter.borrow_mut();
@@ -131,6 +144,8 @@ impl TextInputDialog {
                     allow_multiline,
                     editor,
                     &geometry,
+                    &font_family,
+                    ligatures,
                     caret,
                     scale,
                 )
@@ -180,6 +195,8 @@ fn build_layout(
     allow_multiline: bool,
     editor: &Rc<RefCell<Editor>>,
     geometry: &Rc<TextGeometry>,
+    font_family: &Option<String>,
+    ligatures: bool,
     caret_visible: bool,
     scale: f32,
 ) -> Content {
@@ -196,9 +213,13 @@ fn build_layout(
     };
     style.font = font;
     style.size = text_size;
+    style.family = font_family.clone();
+    style.ligatures = ligatures;
     if !allow_multiline {
         // 单行高度跟随所选字体：字体行高 + 上下各一份「边框 + 圆角」间隙。
-        let line_height = painter.measure_text("国", font, text_size).1;
+        let line_height = painter
+            .measure_text_family("国", font, text_size, font_family.as_deref())
+            .1;
         style.height = line_height + (style.border_width.max(0.0) + style.radius.max(0.0)) * 2.0;
     }
     let content_top = title_bar.height + layout::PADDING;

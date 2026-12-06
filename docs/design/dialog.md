@@ -28,12 +28,14 @@ let index = dialog.show();           // u8：被点按钮下标 0..=3
 
 let mut input = TextInputDialog::new(title, text, allow_multiline, default_text);
 input.style.title_color = Some(color);
+input.font_family = Some("Cascadia Code".to_owned());
+input.ligatures = true;
 let text = input.show();             // String
 ```
 
 - `show(self)` **吃掉实例**：Rust 借编译器保证 `show` 之后不能再改属性。
-- 实例上的内容字段（`title` / `text` / `icon` / `buttons` / `allow_multiline` / `default_text`）
-  和 `style` 都是公开的，`show` 之前随便改。
+- 实例上的内容字段（`title` / `text` / `icon` / `buttons` / `allow_multiline` / `default_text` /
+  `font_family` / `ligatures`）和 `style` 都是公开的，`show` 之前随便改。
 
 ### 1.1 `DialogStyle`
 
