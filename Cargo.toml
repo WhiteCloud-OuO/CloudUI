@@ -11,6 +11,7 @@ members = [
     "apps/calendarbox",
     "apps/quickcolorbox",
     "apps/activepanel",
+    "apps/text_edit-text_box",
 ]
 
 [workspace.package]

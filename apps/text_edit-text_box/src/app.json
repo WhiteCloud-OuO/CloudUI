@@ -1,0 +1,119 @@
+{
+  "version": 2,
+  "window": {
+    "title": "text_edit / text_box 真机测试",
+    "size": [1000, 920],
+    "decorations": "system"
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 10, "padding": 16 },
+    "children": [
+      { "type": "label", "text": "text_edit / text_box 能力测试", "style": "title" },
+      {
+        "type": "label",
+        "text": "Tab / Shift+Tab 切换编辑框；菜单键或 Shift+F10 打开编辑菜单；Esc 关闭窗口。Cascadia Code 未安装时会自动回退。",
+        "style": "muted"
+      },
+      {
+        "type": "scrollable_page",
+        "name": "test-page",
+        "height": 760,
+        "children": [
+          { "type": "label", "text": "1. text_edit 纯文本，ligature = true，Cascadia Code：观察 -> != => fi ffi", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-pure",
+            "text": "office -> != => fi ffi",
+            "placeholder": "纯文本：中文、英文、符号；emoji 会被拒绝",
+            "ligature": true,
+            "font_family": "Cascadia Code"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "2. text_edit 富文本，text_type = 3，ligature = true：接受 emoji", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-rich",
+            "text": "富文本 😀 office -> != fi",
+            "text_type": 3,
+            "ligature": true,
+            "font_family": "Cascadia Code"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "3. text_edit 数值，text_type = 1，integer_range = [0, 255]", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-number",
+            "text": "42",
+            "text_type": 1,
+            "integer_range": [0, 255],
+            "placeholder": "0 - 255"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "4. text_edit 密码，text_type = 2，max_length = 12：显示 *，禁止复制/剪切/粘贴", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-password",
+            "text": "Secret123",
+            "text_type": 2,
+            "max_length": 12
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "5. text_edit 只读：可选中、复制、右键菜单，不能修改", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-readonly",
+            "text": "只读文本：可以选中、复制、移动光标，但不能输入或删除",
+            "read_only": true
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "6. text_edit 超长单行，ligature = false：测试光标横向跟随", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-long",
+            "text": "This is a deliberately very long single-line text used to test horizontal caret following and Home/End/Ctrl+Home/Ctrl+End behavior in text_edit."
+          },
+          { "type": "spacer", "height": 10 },
+          { "type": "label", "text": "7. text_box 多行富文本，ligature = false（默认）：竖向滚动", "style": "muted" },
+          {
+            "type": "text_box",
+            "name": "box-default",
+            "height": 92,
+            "text": "第一行：text_box 默认富文本，接受 emoji 😀。\n第二行：office -> != => fi ffi 在这里不启用连字。\n第三行：继续输入，测试自动换行、拖选和滚轮。\n第四行：Shift+滚轮横向滚动只在关闭自动换行时出现。\n第五行：PageUp / PageDown / Ctrl+Home / Ctrl+End。"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "8. text_box 多行，ligature = true，Cascadia Code：观察连字与滚动", "style": "muted" },
+          {
+            "type": "text_box",
+            "name": "box-ligature",
+            "height": 96,
+            "text": "office -> != => fi ffi\nfirst -> second != third => fourth\nfor (i = 0; i < n; i++) { fi fl ffi }\n第六行：继续输入，测试竖向滚动、拖选自动滚动与右键菜单。",
+            "ligature": true,
+            "font_family": "Cascadia Code"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "9. text_box 关闭自动换行，ligature = true：底部横向滚动条", "style": "muted" },
+          {
+            "type": "text_box",
+            "name": "box-nowrap",
+            "height": 88,
+            "auto_wrap": false,
+            "text": "office -> != => fi ffi This line is intentionally long enough to force a horizontal scrollbar. first second third fourth fifth sixth seventh eighth.",
+            "ligature": true,
+            "font_family": "Cascadia Code"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "10. text_box 只读 + placeholder + max_length", "style": "muted" },
+          {
+            "type": "text_box",
+            "name": "box-readonly",
+            "height": 70,
+            "text": "只读多行文本：可选中、复制、滚动；不能修改。\n第二行用于测试滚动。\n第三行。",
+            "read_only": true,
+            "placeholder": "不会显示，因为已有文本"
+          }
+        ]
+      },
+      { "type": "label", "text": "{{status}}", "style": "muted" }
+    ]
+  }
+}
