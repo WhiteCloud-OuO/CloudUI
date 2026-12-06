@@ -1482,7 +1482,11 @@ impl AppWindow {
     }
 
     fn apply_cursor(&self) {
-        set_system_cursor(self.cursor.unwrap_or_default());
+        if let Some(drag) = &self.resize_drag {
+            set_system_cursor(drag.cursor);
+        } else {
+            set_system_cursor(self.cursor.unwrap_or_default());
+        }
     }
 
     fn sync_mask(&mut self, hwnd: HWND) {
