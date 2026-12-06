@@ -177,13 +177,13 @@ pub(crate) fn add_self_drawn<F>(
         (local.width - width * 2.0).max(1.0),
         (local.height - width * 2.0).max(1.0),
     );
-    // 文字 / 选区 / 光标与控件四周至少留 2 点（96 DPI 下 2 物理像素）。
-    const TEXT_PADDING: f32 = 2.0;
+    // 文字 / 选区 / 光标与控件四周至少留「圆角半径」的间隙（高 DPI 下按比例只多不少）。
+    let padding = style.radius.max(0.0);
     let content = cloud_ui_core::Rect::new(
-        inner.x + TEXT_PADDING,
-        inner.y + TEXT_PADDING,
-        (inner.width - TEXT_PADDING * 2.0).max(1.0),
-        (inner.height - TEXT_PADDING * 2.0).max(1.0),
+        inner.x + padding,
+        inner.y + padding,
+        (inner.width - padding * 2.0).max(1.0),
+        (inner.height - padding * 2.0).max(1.0),
     );
 
     let editor = editor.borrow();
@@ -516,6 +516,7 @@ mod tests {
         let geometry = Rc::new(TextGeometry::default());
         let style = TextEditStyle {
             border_width: 1.0,
+            radius: 6.0,
             ..TextEditStyle::default()
         };
         view.self_drawn_text_edit(
@@ -561,8 +562,8 @@ mod tests {
             })
             .expect("正文元素");
         assert!(
-            (text_x - 3.0).abs() < f32::EPSILON,
-            "文字区与边框留 2 点间隙"
+            (text_x - 7.0).abs() < f32::EPSILON,
+            "文字区与边框之间留一个圆角半径（6 点）"
         );
     }
 
