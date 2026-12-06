@@ -3,6 +3,8 @@
 
 mod app;
 mod hint;
+mod hint_box;
+mod hint_popup;
 
 use cloud_ui::{AppLayout, run_native};
 

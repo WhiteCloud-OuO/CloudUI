@@ -17,7 +17,7 @@
       { "type": "label", "text": "hint 原型", "style": "title" },
       {
         "type": "text_block",
-        "text": "16 × 16 圆形提示图标：1 物理像素圆环边框 + 内部透明区域；边框、i 的点与竖线统一由 shape_color 控制（缺省 #FF333333），点直径 1.3 物理像素。",
+        "text": "17 × 17 圆形提示图标：1 物理像素圆环边框 + 内部透明区域；边框、i 的点与竖线统一由 shape_color 控制（缺省 #FF333333），点直径 1.3 物理像素。鼠标移到 hint 上会显示提示辅助窗口。",
         "auto_wrap": true
       },
       { "type": "spacer", "height": 8 },
@@ -25,8 +25,8 @@
         "type": "stem",
         "layout": { "direction": "row", "gap": 12, "align": "center" },
         "children": [
-          { "type": "custom", "name": "hint", "width": 16, "height": 16 },
-          { "type": "label", "text": "16 × 16（设计尺寸）", "style": "muted" }
+          { "type": "custom", "name": "hint", "width": "{{hint_size}}", "height": "{{hint_size}}" },
+          { "type": "label", "text": "17 × 17（设计尺寸）", "style": "muted" }
         ]
       },
       { "type": "spacer", "height": 8 },
@@ -35,7 +35,7 @@
         "type": "stem",
         "layout": { "direction": "row", "gap": 16, "align": "center" },
         "children": [
-          { "type": "custom", "name": "hint-zoom", "width": 64, "height": 64 },
+          { "type": "custom", "name": "hint-zoom", "width": "{{hint_zoom_size}}", "height": "{{hint_zoom_size}}" },
           { "type": "label", "text": "同一套绘制逻辑随尺寸等比缩放", "style": "muted" }
         ]
       }
