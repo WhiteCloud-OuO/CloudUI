@@ -15,6 +15,7 @@ pub trait TextShaper {
         slot: FontSlot,
         size: f32,
         family: Option<&str>,
+        ligatures: bool,
     ) -> (f32, f32);
 
     #[allow(clippy::too_many_arguments)]
@@ -56,6 +57,7 @@ where
         slot: FontSlot,
         size: f32,
         _family: Option<&str>,
+        _ligatures: bool,
     ) -> (f32, f32) {
         (self.measure)(text, slot, size)
     }
@@ -86,8 +88,10 @@ impl TextShaper for PainterShaper<'_> {
         slot: FontSlot,
         size: f32,
         family: Option<&str>,
+        ligatures: bool,
     ) -> (f32, f32) {
-        self.painter.measure_text_family(text, slot, size, family)
+        self.painter
+            .measure_text_family(text, slot, size, family, ligatures)
     }
 
     fn shape(

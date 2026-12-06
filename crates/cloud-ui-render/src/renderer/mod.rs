@@ -669,7 +669,20 @@ impl Renderer {
     ///
     /// 给上层用：脚本的 `cloudime.ui.measure` 拿它算「窗口要多宽才装得下这段译文」。
     pub fn measure_font(&self, text: &str, font: &FontSpec, family: Option<&String>) -> (f32, f32) {
-        let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0).with_family(family);
+        self.measure_font_with_ligatures(text, font, family, true)
+    }
+
+    /// 带连字开关的测量；宽度缓存会按 `ligatures` 区分。
+    pub fn measure_font_with_ligatures(
+        &self,
+        text: &str,
+        font: &FontSpec,
+        family: Option<&String>,
+        ligatures: bool,
+    ) -> (f32, f32) {
+        let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0)
+            .with_family(family)
+            .with_ligatures(ligatures);
         let size = self.text.borrow_mut().measure(text, &style);
         (size.width, size.height)
     }

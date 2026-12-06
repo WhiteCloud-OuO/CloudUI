@@ -258,22 +258,24 @@ impl Painter {
 
     /// 量一段文字（点）：给独立应用 / view 布局用。
     pub fn measure_text(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
-        self.measure_text_family(text, slot, size, None)
+        self.measure_text_family(text, slot, size, None, true)
     }
 
-    /// 带字族覆盖的测量；`family = None` 时用槽位默认字族。
+    /// 带字族覆盖 / 连字开关的测量；`family = None` 时用槽位默认字族。
     pub fn measure_text_family(
         &mut self,
         text: &str,
         slot: FontSlot,
         size: f32,
         family: Option<&str>,
+        ligatures: bool,
     ) -> (f32, f32) {
         let (slot_family, _) = self.text_font(slot);
         let family = family.map(str::to_owned).or(slot_family);
         self.ensure_family(family.as_deref());
         let font = FontSpec::with_size(size);
-        self.renderer.measure_font(text, &font, family.as_ref())
+        self.renderer
+            .measure_font_with_ligatures(text, &font, family.as_ref(), ligatures)
     }
 
     /// 整形一段文字（可多行），返回每行的字形簇；宽 / 换行 / 行距与 `layout` 一致。

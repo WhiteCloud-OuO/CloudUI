@@ -218,7 +218,7 @@ fn build_layout(
     if !allow_multiline {
         // 单行高度跟随所选字体：字体行高 + 上下各一份「边框 + 圆角」间隙。
         let line_height = painter
-            .measure_text_family("国", font, text_size, font_family.as_deref())
+            .measure_text_family("国", font, text_size, font_family.as_deref(), ligatures)
             .1;
         style.height = line_height + (style.border_width.max(0.0) + style.radius.max(0.0)) * 2.0;
     }

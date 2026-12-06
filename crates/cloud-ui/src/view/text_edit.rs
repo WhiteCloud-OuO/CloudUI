@@ -215,7 +215,13 @@ impl TextEditStyle {
 
 /// 单行编辑框的正文行高（点）：取实际字体的行高。
 fn single_line_height(style: &TextEditStyle, shaper: &mut dyn TextShaper) -> f32 {
-    let (_, font_height) = shaper.measure("国", style.font, style.size, style.family.as_deref());
+    let (_, font_height) = shaper.measure(
+        "国",
+        style.font,
+        style.size,
+        style.family.as_deref(),
+        style.ligatures,
+    );
     font_height.max(style.size.max(1.0))
 }
 
@@ -573,6 +579,7 @@ fn add_self_drawn_impl(
                 style.font,
                 style.size,
                 style.family.as_deref(),
+                ligatures,
             )
             .0;
         children.push(Element::Text {
@@ -822,7 +829,14 @@ mod tests {
     struct LigatureShaper;
 
     impl TextShaper for LigatureShaper {
-        fn measure(&mut self, text: &str, _: FontSlot, size: f32, _: Option<&str>) -> (f32, f32) {
+        fn measure(
+            &mut self,
+            text: &str,
+            _: FontSlot,
+            size: f32,
+            _: Option<&str>,
+            _: bool,
+        ) -> (f32, f32) {
             (text.chars().count() as f32 * size * 0.5, size * 1.25)
         }
 

@@ -398,21 +398,22 @@ impl Context {
 
     /// 量一段文字（点）：`View::build` 的布局用。
     pub fn measure_text(&self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
-        self.measure_text_family(text, slot, size, None)
+        self.measure_text_family(text, slot, size, None, true)
     }
 
-    /// 带字族覆盖的测量；`family = None` 时用槽位默认字族。
+    /// 带字族覆盖 / 连字开关的测量；`family = None` 时用槽位默认字族。
     pub fn measure_text_family(
         &self,
         text: &str,
         slot: FontSlot,
         size: f32,
         family: Option<&str>,
+        ligatures: bool,
     ) -> (f32, f32) {
         self.painter
             .borrow_mut()
             .as_mut()
-            .map(|painter| painter.measure_text_family(text, slot, size, family))
+            .map(|painter| painter.measure_text_family(text, slot, size, family, ligatures))
             .unwrap_or((0.0, 0.0))
     }
 
@@ -2688,8 +2689,9 @@ impl crate::view::TextShaper for &Context {
         slot: FontSlot,
         size: f32,
         family: Option<&str>,
+        ligatures: bool,
     ) -> (f32, f32) {
-        (*self).measure_text_family(text, slot, size, family)
+        (*self).measure_text_family(text, slot, size, family, ligatures)
     }
 
     #[allow(clippy::too_many_arguments)]
