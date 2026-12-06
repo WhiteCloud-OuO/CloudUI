@@ -540,6 +540,22 @@ fn add_self_drawn_impl(
         if text.is_empty() {
             continue;
         }
+        // RTL 行按逻辑位置切成多段会破坏 bidi 的视觉顺序；整行一次绘制，
+        // 选区只画背景，文字颜色暂不区分选中 / 未选中。
+        if layout.line_is_rtl(index) {
+            children.push(Element::Text {
+                x: -scroll_x,
+                y: top_inner + line.y - scroll,
+                text: text.to_owned(),
+                size: style.size,
+                slot: style.font,
+                family: style.family.clone(),
+                ligatures,
+                color: text_color,
+                italic: false,
+            });
+            continue;
+        }
         // 选区内的文字用独立的选中色，其余用正文色。
         // 连字字形不能只切一半：选区边界对齐到簇边界。
         let raw_start = selection.start.max(line.start).min(line.end);

@@ -154,12 +154,12 @@ pub fn layout_shaped(
             let bounds = &clusters[index];
             let start = cluster_floor(bounds, raw_start);
             let end = cluster_ceil(bounds, raw_end);
-            let x = x_at(&stops[index], start);
-            let end_x = x_at(&stops[index], end);
+            let a = x_at(&stops[index], start);
+            let b = x_at(&stops[index], end);
             selection.push(LayoutRect {
-                x,
+                x: a.min(b),
                 y: line.y,
-                width: (end_x - x).max(0.0),
+                width: (a - b).abs(),
                 height: line_height,
             });
         }
@@ -610,6 +610,11 @@ mod tests {
         assert!(layout.caret_rect_at(2).expect("caret").x.abs() < 0.01);
         assert_eq!(layout.hit_test(&editor, 18.0, 0.0).caret, 0);
         assert_eq!(layout.hit_test(&editor, 2.0, 0.0).caret, 2);
+
+        let mut editor = Editor::new("ab");
+        editor.set_cursor(Cursor::span(0, 1));
+        let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
+        assert!(layout.selection[0].width > 0.0, "RTL 选区宽度不能为负");
     }
 
     #[test]
