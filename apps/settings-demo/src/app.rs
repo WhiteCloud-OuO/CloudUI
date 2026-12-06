@@ -1,18 +1,15 @@
-//! 设置壳：布局在 `app.json`，这里只维护当前页面和 Esc 关闭。
+//! 设置壳：布局在 `app.json`，这里只维护当前页面、页面高度和 Esc 关闭。
 
 use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
 use cloud_ui_render::Document;
 
-const PAGES: [(&str, &str); 8] = [
-    ("输入", "输入方案、模糊音、符号映射、成对补全与双键方案。"),
-    ("候选", "候选窗排布、字体、序号样式、程序名单与本地模型。"),
-    ("词库", "内置 / 导入词库、生僻项与词库状态。"),
-    ("短语", "自带短语、自定义短语表格与编辑操作。"),
-    ("翻译", "翻译开关、词典与学习次数。"),
-    ("主题", "主题选择、颜色槽位、导入导出与预览。"),
-    ("脚本", "脚本列表、在线脚本获取与安装、全局热键。"),
-    ("调试", "统计表、线程数、日志与数据目录操作。"),
-];
+/// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
+const PAGE_COUNT: usize = 8;
+
+/// 页面布局的固定占高（点）：与 `app.json` 里的 page padding / 导航高度 / 列间距保持一致。
+const PAGE_PADDING: f32 = 16.0;
+const RAIL_HEIGHT: f32 = 44.0;
+const COLUMN_GAP: f32 = 12.0;
 
 pub(crate) struct SettingsDemo {
     layout: AppLayout,
@@ -29,21 +26,12 @@ impl SettingsDemo {
         }
     }
 
-    fn data(&self) -> serde_json::Value {
-        let (title, description) = PAGES[self.page.min(PAGES.len() - 1)];
-        let selected_index = self
-            .layout
-            .button_slide_rail_selected_index("settings-nav")
-            .unwrap_or(0);
-        let selected_item = self
-            .layout
-            .button_slide_rail_selected_item("settings-nav")
-            .unwrap_or_default();
+    fn data(&self, page_height: f32) -> serde_json::Value {
+        let mut visible = [false; PAGE_COUNT];
+        visible[self.page.min(PAGE_COUNT - 1)] = true;
         serde_json::json!({
-            "page_title": title,
-            "page_desc": description,
-            "selected_index": selected_index,
-            "selected_item": selected_item,
+            "page_visible": visible,
+            "page_height": page_height,
         })
     }
 }
@@ -68,15 +56,19 @@ impl Application for SettingsDemo {
             } = event
                 && name == "settings-nav"
             {
-                self.page = usize::from(selected_index).min(PAGES.len() - 1);
+                self.page = usize::from(selected_index).min(PAGE_COUNT - 1);
             }
         }
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
         let theme = Theme::light();
-        let data = self.data();
         let (width, height) = ctx.size();
+        // 页面高度 = 客户区 − 标题栏 − 页面上下 padding − 导航高度 − 导航与页面的间距。
+        let page_height =
+            (height - theme.title_bar().height - PAGE_PADDING * 2.0 - RAIL_HEIGHT - COLUMN_GAP)
+                .max(120.0);
+        let data = self.data(page_height);
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
         if let Some((x, y)) = self.pointer {

@@ -282,7 +282,7 @@ run_native(options, App { layout, ... })?;
 `text_box` 仍用 `height` 指定总高度，文本类型固定为富文本（接受 emoji）。
 
 样式（颜色、字号、圆角、按钮底色）来自应用当前的 `view::Theme`；JSON 只管结构与内容，
-所以同一份界面可以直接跑深色 / 浅色主题。`value` / `expanded` / `auto_wrap` /
+所以同一份界面可以直接跑深色 / 浅色主题。`value` / `expanded` / `auto_wrap` / `visible` /
 `scrollable_page.height` 这类 bool / 数字字段既可以直接写值，也可以写 `{{path}}` 从每帧
 data 里取；`text` 字段同理。
 
@@ -336,6 +336,7 @@ data 里取；`text` 字段同理。
 | `gap` | 主题值 | 子节点间距 |
 | `client_gap` | 主题值 | 客户区与控件边界的间隙 |
 | `scrollbar` | `true` | 是否显示右侧滚动条 |
+| `visible` | `true` | 可见性；bool 或 `{{path}}` bool 绑定；`false` 时不建控件，只留 0×0 占位 |
 | `children` | 必填 | 页面内容，节点规则与普通容器相同 |
 
 滚动偏移由 `AppLayout` 跨帧保存，窗口壳的滚轮 / 拖动直接写这份状态。
@@ -572,7 +573,7 @@ self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
 ## 5. 数据绑定与校验
 
 - 文本字段支持 `{{path.to.value}}`，路径按 `.` 取对象字段，数字下标取数组元素；
-- bool / 数字字段（`value` / `expanded` / `auto_wrap` / `scrollable_page.height` 等）也支持同样的绑定；
+- bool / 数字字段（`value` / `expanded` / `auto_wrap` / `visible` / `scrollable_page.height` 等）也支持同样的绑定；
 - 值来自 `build` 每帧传入的 `serde_json::Value`；
 - 不支持表达式、函数调用或嵌套 `{{}}`。
 

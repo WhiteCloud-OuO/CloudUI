@@ -22,28 +22,128 @@
         "height": 44
       },
       {
-        "type": "panel",
+        "type": "stem",
         "grow": 1,
-        "height": 520,
+        "layout": { "direction": "column", "gap": 0 },
         "children": [
-          { "type": "label", "text": "{{page_title}}", "style": "title" },
-          { "type": "spacer", "height": 6 },
-          { "type": "label", "text": "当前选中：{{page_title}}", "style": "muted" },
-          { "type": "label", "text": "selected_index = {{selected_index}}，selected_item = {{selected_item}}", "style": "muted" },
-          { "type": "spacer", "height": 18 },
-          { "type": "text_block", "text": "{{page_desc}}", "auto_wrap": true },
-          { "type": "spacer", "height": 18 },
           {
-            "type": "panel",
+            "type": "scrollable_page",
+            "name": "page-input",
+            "visible": "{{page_visible.0}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
             "padding": 16,
+            "gap": 12,
             "children": [
-              { "type": "label", "text": "页面内容待迁移" },
-              { "type": "spacer", "height": 6 },
-              {
-                "type": "text_block",
-                "text": "词库、翻译、调试、短语、候选、输入、主题、脚本页面的表单与状态会在后续阶段逐步接入。",
-                "auto_wrap": true
-              }
+              { "type": "label", "text": "输入", "style": "title" },
+              { "type": "text_block", "text": "输入方案、模糊音、符号映射、成对补全与双键方案。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-candidates",
+            "visible": "{{page_visible.1}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "候选", "style": "title" },
+              { "type": "text_block", "text": "候选窗排布、字体、序号样式、程序名单与本地模型。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-dictionary",
+            "visible": "{{page_visible.2}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "词库", "style": "title" },
+              { "type": "text_block", "text": "内置 / 导入词库、生僻项与词库状态。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-phrases",
+            "visible": "{{page_visible.3}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "短语", "style": "title" },
+              { "type": "text_block", "text": "自带短语、自定义短语表格与编辑操作。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-translate",
+            "visible": "{{page_visible.4}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "翻译", "style": "title" },
+              { "type": "text_block", "text": "翻译开关、词典与学习次数。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-theme",
+            "visible": "{{page_visible.5}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "主题", "style": "title" },
+              { "type": "text_block", "text": "主题选择、颜色槽位、导入导出与预览。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-scripts",
+            "visible": "{{page_visible.6}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "脚本", "style": "title" },
+              { "type": "text_block", "text": "脚本列表、在线脚本获取与安装、全局热键。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+            ]
+          },
+          {
+            "type": "scrollable_page",
+            "name": "page-debug",
+            "visible": "{{page_visible.7}}",
+            "height": "{{page_height}}",
+            "scrollbar": true,
+            "padding": 16,
+            "gap": 12,
+            "children": [
+              { "type": "label", "text": "调试", "style": "title" },
+              { "type": "text_block", "text": "统计表、线程数、日志与数据目录操作。", "auto_wrap": true },
+              { "type": "spacer", "height": 18 },
+              { "type": "label", "text": "页面内容待迁移", "style": "muted" }
             ]
           }
         ]

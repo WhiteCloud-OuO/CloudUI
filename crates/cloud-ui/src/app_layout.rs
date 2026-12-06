@@ -919,6 +919,8 @@ enum Node {
         gap: Option<f32>,
         client_gap: Option<f32>,
         scrollbar: Option<bool>,
+        /// 可见性；`false` 时不建控件、只留一个 0×0 占位。
+        visible: BoolSpec,
         children: Vec<ParsedNode>,
     },
     ComboBox {
@@ -3542,6 +3544,12 @@ fn build_node(
     host_width: f32,
     default_min_width: Option<f32>,
 ) -> NodeId {
+    if let Node::ScrollablePage { visible, .. } = &node.node
+        && !visible.resolve(data)
+    {
+        // 不可见的可滚动页面不参与布局：只留一个 0×0 占位，兄弟页面的 flex 尺寸不受影响。
+        return view.spacer(0.0, 0.0);
+    }
     let id = match &node.node {
         Node::Stack { layout, children } => {
             let layout = layout.resolved(host_width);
@@ -3876,6 +3884,7 @@ fn build_node(
             gap,
             client_gap,
             scrollbar,
+            visible: _,
             children,
         } => {
             let height = match node.attrs.height.as_ref().and_then(|h| h.resolve(data)) {
@@ -4523,7 +4532,13 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
                 }
             }
         }
-        Node::ScrollablePage { children, .. } => {
+        Node::ScrollablePage {
+            name,
+            visible,
+            children,
+            ..
+        } => {
+            collect_bool_binding(visible, format!("scrollable_page {name}.visible"), bindings);
             for child in children {
                 collect_bindings(child, bindings);
             }
@@ -4789,6 +4804,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "gap",
             "client_gap",
             "scrollbar",
+            "visible",
             "children",
         ]),
         "combo_box" | "combobox" | "combo" => Some(&[
@@ -5088,6 +5104,7 @@ fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node
     let gap = optional_number(object, "gap")?;
     let client_gap = optional_number(object, "client_gap")?;
     let scrollbar = object.get("scrollbar").and_then(Value::as_bool);
+    let visible = bool_spec_or(object, "visible", true)?;
     let children = parse_children(object)?;
     Ok(Node::ScrollablePage {
         name,
@@ -5095,6 +5112,7 @@ fn parse_scrollable_page(object: &serde_json::Map<String, Value>) -> Result<Node
         gap,
         client_gap,
         scrollbar,
+        visible,
         children,
     })
 }
@@ -8986,6 +9004,77 @@ mod tests {
             assert_eq!(editor.cursor().anchor, 1);
             assert_eq!(editor.cursor().caret, 3);
         }
+    }
+
+    #[test]
+    fn scrollable_page_visibility_skips_hidden_pages() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "scroll": false, "children": [
+                    {
+                        "type": "scrollable_page",
+                        "name": "hidden",
+                        "height": 100,
+                        "visible": false,
+                        "children": [{ "type": "label", "text": "隐藏页" }]
+                    },
+                    {
+                        "type": "scrollable_page",
+                        "name": "shown",
+                        "height": 100,
+                        "visible": "{{show_page}}",
+                        "children": [{ "type": "label", "text": "显示页" }]
+                    }
+                ] }
+            }"#,
+        )
+        .expect("可滚动页面可见性布局");
+
+        let hidden = panel_view(&mut layout, &serde_json::json!({ "show_page": false }));
+        assert!(!contains_text(&hidden.elements, "隐藏页"));
+        assert!(!contains_text(&hidden.elements, "显示页"));
+
+        let shown = panel_view(&mut layout, &serde_json::json!({ "show_page": true }));
+        assert!(contains_text(&shown.elements, "显示页"));
+        assert!(!contains_text(&shown.elements, "隐藏页"));
+    }
+
+    #[test]
+    fn scrollable_page_is_visible_by_default() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "scroll": false, "children": [
+                    {
+                        "type": "scrollable_page",
+                        "name": "page",
+                        "height": 100,
+                        "children": [{ "type": "label", "text": "默认可见" }]
+                    }
+                ] }
+            }"#,
+        )
+        .expect("默认可见的可滚动页面");
+        let document = panel_view(&mut layout, &serde_json::json!({}));
+        assert!(contains_text(&document.elements, "默认可见"));
+    }
+
+    #[test]
+    fn scrollable_page_visible_must_be_bool_or_binding() {
+        let error = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    {
+                        "type": "scrollable_page",
+                        "name": "page",
+                        "height": 100,
+                        "visible": "yes",
+                        "children": []
+                    }
+                ] }
+            }"#,
+        )
+        .expect_err("visible 写错");
+        assert!(error.to_string().contains("visible"));
     }
 
     #[test]
