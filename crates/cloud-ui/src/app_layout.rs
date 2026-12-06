@@ -595,7 +595,7 @@ enum Node {
         integer_range: Option<(u32, u32)>,
         placeholder: String,
         family: Option<String>,
-        ligatures: bool,
+        ligature: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
@@ -611,7 +611,7 @@ enum Node {
         read_only: bool,
         placeholder: String,
         family: Option<String>,
-        ligatures: bool,
+        ligature: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
         selection_background: Option<Color>,
@@ -3198,7 +3198,7 @@ fn build_node(
             integer_range,
             placeholder,
             family,
-            ligatures,
+            ligature,
             max_length,
             keep_selection_on_blur,
             selection_background,
@@ -3214,7 +3214,7 @@ fn build_node(
             style.integer_range = *integer_range;
             style.placeholder = placeholder.clone();
             style.family = family.clone();
-            style.ligatures = *ligatures;
+            style.ligature = *ligature;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
@@ -3245,7 +3245,7 @@ fn build_node(
             read_only,
             placeholder,
             family,
-            ligatures,
+            ligature,
             max_length,
             keep_selection_on_blur,
             selection_background,
@@ -3260,7 +3260,7 @@ fn build_node(
             style.read_only = *read_only;
             style.placeholder = placeholder.clone();
             style.family = family.clone();
-            style.ligatures = *ligatures;
+            style.ligature = *ligature;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
             style.selection_background = *selection_background;
@@ -4209,7 +4209,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "integer_range",
             "placeholder",
             "font_family",
-            "ligatures",
+            "ligature",
             "max_length",
             "keep_selection_on_blur",
             "selection_background",
@@ -4226,7 +4226,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
             "read_only",
             "placeholder",
             "font_family",
-            "ligatures",
+            "ligature",
             "max_length",
             "keep_selection_on_blur",
             "selection_background",
@@ -4350,7 +4350,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                     .unwrap_or("")
                     .to_owned(),
                 family: font_family_attr(object)?,
-                ligatures: bool_attr_or(object, "ligatures", true)?,
+                ligature: bool_attr_or(object, "ligature", false)?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
@@ -4387,7 +4387,7 @@ fn parse_node(value: &Value) -> Result<Node, LayoutError> {
                     .unwrap_or("")
                     .to_owned(),
                 family: font_family_attr(object)?,
-                ligatures: bool_attr_or(object, "ligatures", true)?,
+                ligature: bool_attr_or(object, "ligature", false)?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
                 selection_background: color_attr(object, "selection_background")?,
@@ -6581,6 +6581,7 @@ mod tests {
         panel_view(&mut layout, &serde_json::json!({}));
         let state = &layout.state.text_edits["notes"];
         assert_eq!(state.style.text_type, TextType::RichText);
+        assert!(!state.style.ligature, "ligature 缺省关闭");
         assert!(state.editor.borrow_mut().insert("😀"));
         assert_eq!(state.editor.borrow().text(), "😀");
     }
@@ -6618,12 +6619,12 @@ mod tests {
     }
 
     #[test]
-    fn text_edit_json_supports_font_family_and_ligatures() {
+    fn text_edit_json_supports_font_family_and_ligature() {
         let mut layout = AppLayout::parse(
             r#"{
                 "page": { "children": [
                     { "type": "text_edit", "name": "input", "text": "",
-                      "font_family": "Cascadia Code", "ligatures": false }
+                      "font_family": "Cascadia Code", "ligature": true }
                 ] }
             }"#,
         )
@@ -6632,7 +6633,7 @@ mod tests {
         panel_view(&mut layout, &serde_json::json!({}));
         let state = &layout.state.text_edits["input"];
         assert_eq!(state.style.family.as_deref(), Some("Cascadia Code"));
-        assert!(!state.style.ligatures);
+        assert!(state.style.ligature);
     }
 
     #[test]

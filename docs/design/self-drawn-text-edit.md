@@ -287,9 +287,9 @@ grapheme 累加宽度，而是使用渲染层返回的字形簇：
 - `TextLayout` 的 `stops` 在簇内按 grapheme 均分，光标可以落在簇内部；`clusters`
   记录簇边界，选区绘制只在簇边界切分，避免把连字字形切成两半。
 
-`TextEditStyle.family` 可以覆盖槽位字族；`TextEditStyle.ligatures`（缺省 `true`）控制是否启用
+`TextEditStyle.family` 可以覆盖槽位字族；`TextEditStyle.ligature`（缺省 `false`）控制是否启用
 `liga` / `clig` / `calt`。关闭时显式禁用这些 feature，退回逐 grapheme 整形。
-JSON `text_edit` / `text_box` 对应 `font_family` 与 `ligatures` 属性。
+JSON `text_edit` / `text_box` 对应 `font_family` 与 `ligature` 属性；多行始终按它生效，单行只对纯文本 / 富文本生效。
 
 只有使用 `View::build_with_shaper`（或 `TextInputDialog` 的 `PainterShaper`）时才会走真实整形；
 旧的 `View::build(measure)` 只有测量能力，仍按 grapheme 布局，并自动关闭连字渲染，

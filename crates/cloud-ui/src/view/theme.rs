@@ -282,7 +282,7 @@ impl Theme {
             size: 14.0,
             font: FontSlot::Candidate,
             family: None,
-            ligatures: true,
+            ligature: false,
             read_only: false,
             placeholder: String::new(),
             max_length: None,

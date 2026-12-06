@@ -143,8 +143,10 @@ pub struct TextEditStyle {
     pub font: FontSlot,
     /// 覆盖 `font` 槽位解析出的字族；`None` = 跟随主题 / 槽位。
     pub family: Option<String>,
-    /// 是否启用标准 / 上下文连字（`liga` / `clig` / `calt`）；缺省开启。
-    pub ligatures: bool,
+    /// 是否启用标准 / 上下文连字（`liga` / `clig` / `calt`）。
+    ///
+    /// 缺省 `false`；多行编辑框始终按它启用，单行只对纯文本 / 富文本生效。
+    pub ligature: bool,
     pub read_only: bool,
 
     /// 空文本时显示的提示文字；空串 = 不显示。
@@ -189,7 +191,7 @@ impl Default for TextEditStyle {
             size: 14.0,
             font: FontSlot::Candidate,
             family: None,
-            ligatures: true,
+            ligature: false,
             read_only: false,
             placeholder: String::new(),
             max_length: None,
@@ -211,6 +213,14 @@ impl TextEditStyle {
             ..Self::default()
         }
     }
+
+    /// `ligature` 在当前编辑框是否真正生效。
+    ///
+    /// 多行始终按开关生效；单行只对纯文本 / 富文本生效。
+    pub fn ligature_enabled(&self, multiline: bool) -> bool {
+        self.ligature
+            && (multiline || matches!(self.text_type, TextType::PureText | TextType::RichText))
+    }
 }
 
 /// 单行编辑框的正文行高（点）：取实际字体的行高。
@@ -220,7 +230,7 @@ fn single_line_height(style: &TextEditStyle, shaper: &mut dyn TextShaper) -> f32
         style.font,
         style.size,
         style.family.as_deref(),
-        style.ligatures,
+        style.ligature,
     );
     font_height.max(style.size.max(1.0))
 }
@@ -401,7 +411,7 @@ fn add_self_drawn_impl(
     let editor = editor.borrow();
     let display = editor.display_text();
     // 只有真正按字形簇整形时才允许绘制连字；否则布局会与绘制不一致。
-    let ligatures = style.ligatures && shaper.supports_shaping();
+    let ligatures = style.ligature_enabled(multiline) && shaper.supports_shaping();
     let line_height = if multiline {
         style.size * 1.35
     } else {
@@ -804,6 +814,24 @@ mod tests {
                 _ => None,
             })
             .expect("文字内容面板")
+    }
+
+    #[test]
+    fn ligature_only_applies_to_plain_and_rich_single_line() {
+        let with = |text_type| TextEditStyle {
+            ligature: true,
+            text_type,
+            ..TextEditStyle::default()
+        };
+        assert!(with(TextType::PureText).ligature_enabled(false));
+        assert!(with(TextType::RichText).ligature_enabled(false));
+        assert!(!with(TextType::NumericText).ligature_enabled(false));
+        assert!(!with(TextType::PasswordText).ligature_enabled(false));
+        assert!(
+            with(TextType::NumericText).ligature_enabled(true),
+            "多行始终按开关生效"
+        );
+        assert!(!TextEditStyle::default().ligature_enabled(true), "缺省关闭");
     }
 
     #[test]

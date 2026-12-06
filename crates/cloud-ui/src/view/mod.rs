@@ -3041,7 +3041,7 @@ fn add_drop_down_button(
         size: style.size,
         font: FontSlot::Candidate,
         family: None,
-        ligatures: true,
+        ligature: false,
         read_only: false,
         placeholder: String::new(),
         max_length: None,
