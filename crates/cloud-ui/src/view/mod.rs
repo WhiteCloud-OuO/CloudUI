@@ -1849,6 +1849,28 @@ impl View {
                     client.height,
                 );
                 let client_clip = intersect_rect(clip, client_clip);
+                // 外层页面的滚动目标先登记：子控件（text_box / 列表）后登记，
+                // 指针在子控件上时滚轮 / 滑块优先给子控件。
+                if let Some(rects) = scrollable_page::scrollbar_rects(
+                    style,
+                    local.width,
+                    local.height,
+                    metrics,
+                    offset,
+                ) {
+                    let origin = (drawn.0 + local.x, drawn.1 + local.y);
+                    scroll_targets.push(ScrollTarget {
+                        name: name.clone(),
+                        axis: ScrollAxis::Vertical,
+                        area: origin_add(origin, (0.0, 0.0, local.width, local.height)),
+                        track: origin_add(origin, rects.track),
+                        thumb: origin_add(origin, rects.thumb),
+                        max: metrics.max_scroll(),
+                        step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
+                        smooth: true,
+                        handle: state.offset.clone(),
+                    });
+                }
                 let mut client_panel = scrollable_page::client_panel(client);
                 {
                     let mut child_target = Target {
@@ -1873,26 +1895,6 @@ impl View {
                 }
                 panel.children.push(Element::SelfDrawingPanel(client_panel));
                 scrollable_page::push_scrollbar(&mut panel, style, metrics, offset);
-                if let Some(rects) = scrollable_page::scrollbar_rects(
-                    style,
-                    local.width,
-                    local.height,
-                    metrics,
-                    offset,
-                ) {
-                    let origin = (drawn.0 + local.x, drawn.1 + local.y);
-                    scroll_targets.push(ScrollTarget {
-                        name: name.clone(),
-                        axis: ScrollAxis::Vertical,
-                        area: origin_add(origin, (0.0, 0.0, local.width, local.height)),
-                        track: origin_add(origin, rects.track),
-                        thumb: origin_add(origin, rects.thumb),
-                        max: metrics.max_scroll(),
-                        step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
-                        smooth: true,
-                        handle: state.offset.clone(),
-                    });
-                }
                 target.elements.push(Element::SelfDrawingPanel(panel));
                 pages.insert(name.clone(), metrics);
                 return;
@@ -2090,9 +2092,17 @@ impl View {
                 focused,
                 caret_visible,
             }) => {
+                // `rect` 是布局坐标（滚动容器里是内容坐标）；几何 / 命中 / 滚动条
+                // 都要用窗口坐标，否则滚过外层页面后点击和滑块都会错位。
+                let screen = Rect::new(
+                    drawn.0 + local.x,
+                    drawn.1 + local.y,
+                    local.width,
+                    local.height,
+                );
                 text_edit::add_self_drawn(
                     target.elements,
-                    rect,
+                    screen,
                     local,
                     editor,
                     geometry,
@@ -2103,7 +2113,7 @@ impl View {
                     self.scale,
                     shaper,
                 );
-                text_edit::push_scroll_target(scroll_targets, name, rect, geometry, *multiline);
+                text_edit::push_scroll_target(scroll_targets, name, screen, geometry, *multiline);
                 push_region(
                     regions,
                     name,
