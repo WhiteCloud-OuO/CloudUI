@@ -124,6 +124,9 @@ pub struct WindowOptions {
     /// 最小客户区高度（点）；`None` = 用创建时的 `size.1`。
     pub minimum_height: Option<f32>,
 
+    /// 初始窗口不透明度（0.0 - 1.0）；缺省 1.0（完全不透明）。
+    pub opacity: f32,
+
     /// 是否显示标题栏关闭按钮；缺省 true。
     pub show_close: bool,
 
@@ -177,6 +180,7 @@ impl Default for WindowOptions {
             size: (800.0, 600.0),
             minimum_width: None,
             minimum_height: None,
+            opacity: 1.0,
             show_close: true,
             show_maximize: true,
             show_minimize: true,
@@ -613,6 +617,28 @@ impl WindowId {
         }
     }
 
+    /// 设置窗口不透明度（0.0 - 1.0）并立刻重绘；用于淡入 / 淡出动画。
+    pub fn set_opacity(self, opacity: f32) {
+        if !self.is_open() {
+            return;
+        }
+        let alpha = opacity_byte(opacity);
+        WINDOWS.with(|windows| {
+            let windows = windows.borrow_mut();
+            let Some(window) = windows.get(&self.0) else {
+                return;
+            };
+            let mut window = window.borrow_mut();
+            if window.opacity == alpha {
+                return;
+            }
+            window.opacity = alpha;
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd()), None, false);
+            }
+        });
+    }
+
     /// 按 `delta` 格平滑滚自己的竖向滚动条；辅助窗口（如 ComboBox 列表）把滚轮转回来用。
     pub fn scroll_by(self, delta: f32) {
         if self.is_open() {
@@ -709,6 +735,11 @@ fn document_background(document: &Document) -> Option<Color> {
         }
         _ => None,
     }
+}
+
+/// 0.0 - 1.0 的不透明度换算成图层贴图用的 0 - 255。
+fn opacity_byte(opacity: f32) -> u8 {
+    (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 fn create_window(
@@ -813,6 +844,7 @@ fn create_window(
         events: Vec::new(),
         dpi,
         minimum_size: options.minimum_size(),
+        opacity: opacity_byte(options.opacity),
         regions: Vec::new(),
         pressed_region: None,
         shadow,
@@ -924,6 +956,8 @@ struct AppWindow {
     dpi: u32,
     /// 最小客户区尺寸（点）；哪一维没显式设置就用创建时的 `size`。
     minimum_size: (f32, f32),
+    /// 当前窗口不透明度（0 - 255）；图层贴图时用。
+    opacity: u8,
     regions: Vec<Region>,
     pressed_region: Option<String>,
     shadow: bool,
@@ -1366,7 +1400,9 @@ impl AppWindow {
             // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
             // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
             let position = (window_rect.left, window_rect.top);
-            if let Err(error) = layered::present(hwnd, &rendered.rendered.pixmap, position, 255) {
+            if let Err(error) =
+                layered::present(hwnd, &rendered.rendered.pixmap, position, self.opacity)
+            {
                 tracing::warn!(%error, "无边框窗口贴图失败");
             }
         }
@@ -2995,6 +3031,15 @@ mod tests {
         assert_eq!(resize_cursor_kind(HTBOTTOMLEFT), Some(CursorKind::SizeNesw));
         assert_eq!(resize_cursor_kind(HTCLIENT), None);
         assert_eq!(resize_cursor_kind(HTCAPTION), None);
+    }
+
+    #[test]
+    fn opacity_is_clamped_and_rounded() {
+        assert_eq!(opacity_byte(-1.0), 0);
+        assert_eq!(opacity_byte(0.0), 0);
+        assert_eq!(opacity_byte(0.5), 128);
+        assert_eq!(opacity_byte(1.0), 255);
+        assert_eq!(opacity_byte(2.0), 255);
     }
 
     #[test]

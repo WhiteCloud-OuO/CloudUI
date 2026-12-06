@@ -47,6 +47,7 @@ pub trait Application {
 | `title` | `"Cloud UI"` | 窗口标题（自绘标题栏与托盘提示缺省也用它） |
 | `size` | `(800, 600)` | 初始客户区尺寸（点） |
 | `minimum_width` / `minimum_height` | `None` | 最小客户区宽 / 高（点）；`None` = 用创建时的 `size` 对应维度，创建尺寸不会小于最小值 |
+| `opacity` | `1.0` | 初始不透明度（0.0 - 1.0）；创建后可用 `WindowId::set_opacity` 修改 |
 | `show_close` | `true` | 是否显示标题栏关闭按钮 |
 | `show_maximize` | `true` | 是否显示标题栏最大化 / 还原按钮 |
 | `show_minimize` | `true` | 是否显示标题栏最小化按钮 |
@@ -140,6 +141,7 @@ pub trait Application {
 - 线程本地表是 `WINDOWS`（`HWND` → 窗口状态），窗口过程按 `HWND` 找自己那块，不再假设线程上只有一个窗口；
 - 每块窗口有自己的 `Application`、`Painter`、`Document`、标题栏和窗口命令；
 - `WindowId` 支持 `is_open` / `close` / `focus` / `is_maximized`；
+- `WindowId::set_opacity(0.0 - 1.0)` 设置整块窗口（含阴影）的不透明度并立刻重绘，窗口淡入 / 淡出动画用；
 - `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
 - 新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束后再统一 `ShowWindow`，避免同步焦点消息重入；
 - 最后一个窗口销毁时才退出消息循环。
