@@ -850,6 +850,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "settings-demo"
+version = "0.0.3"
+dependencies = [
+ "cloud-ui",
+ "cloud-ui-render",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "sharded-slab"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
