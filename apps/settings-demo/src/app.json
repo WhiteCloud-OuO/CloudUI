@@ -11,6 +11,7 @@
     "allow_resize": true
   },
   "page": {
+    "scroll": false,
     "layout": { "direction": "column", "gap": 12, "padding": 16 },
     "children": [
       {
