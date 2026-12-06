@@ -1,12 +1,76 @@
 //! 按钮滑轨：一组文字按钮 + 一个选中滑块。
 //!
-//! 绘制顺序：外层圆角边框 → 内部填充 → 文本项目 → 滑块 → 选中文本。
-//! 文本项目按 `list` 均分在主轴方向；单击某一项切换选中项，拖动不改变选中。
+//! 绘制顺序：外层圆角边框 → 内部填充 → 选中滑块 → 文本项目。
+//! 文本项目按 `list` 横向均分；单击某一项切换选中项，滑块带阻尼平移动画。
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use cloud_ui_core::{Node, NodeId, NodeKind, Rect, SizeSpec};
 use cloud_ui_render::{Color, Element, FontSlot, HitShape, Region};
 
 use super::View;
+
+/// 滑块平移到新选中项的时长。
+const BUTTON_SLIDE_RAIL_ANIMATION: Duration = Duration::from_millis(220);
+
+#[derive(Debug, Clone, Copy)]
+struct ButtonSlideRailAnimation {
+    target: usize,
+    position: f32,
+    from: f32,
+    to: f32,
+    started: Instant,
+    running: bool,
+}
+
+thread_local! {
+    static BUTTON_SLIDE_RAIL_ANIMATIONS: RefCell<HashMap<String, ButtonSlideRailAnimation>> =
+        RefCell::new(HashMap::new());
+}
+
+/// 返回当前滑块位置（单位是项目下标，可为小数）。
+fn slide_position(name: &str, selected: usize, count: usize) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    let target = selected.min(count - 1);
+    BUTTON_SLIDE_RAIL_ANIMATIONS.with(|animations| {
+        let now = Instant::now();
+        let mut animations = animations.borrow_mut();
+        let animation = animations
+            .entry(name.to_owned())
+            .or_insert(ButtonSlideRailAnimation {
+                target,
+                position: target as f32,
+                from: target as f32,
+                to: target as f32,
+                started: now,
+                running: false,
+            });
+        if animation.target != target {
+            animation.from = animation.position;
+            animation.to = target as f32;
+            animation.target = target;
+            animation.started = now;
+            animation.running = true;
+        }
+        if animation.running {
+            let elapsed = now.duration_since(animation.started).as_secs_f32();
+            let t = (elapsed / BUTTON_SLIDE_RAIL_ANIMATION.as_secs_f32()).min(1.0);
+            if t >= 1.0 {
+                animation.position = animation.to;
+                animation.running = false;
+            } else {
+                animation.position =
+                    animation.from + (animation.to - animation.from) * super::ease_out(t);
+                super::FILL_ANIMATING.with(|flag| flag.set(true));
+            }
+        }
+        animation.position.clamp(0.0, (count - 1) as f32)
+    })
+}
 
 /// 按钮滑轨样式。
 #[derive(Debug, Clone)]
@@ -86,14 +150,17 @@ impl View {
         name: impl Into<String>,
         style: ButtonSlideRailStyle,
     ) -> NodeId {
+        let name = name.into();
+        let position = slide_position(&name, style.selected, style.list.len());
         let mut node = Node::new(NodeKind::Control);
         node.width = SizeSpec::Fixed(style.width.max(1.0));
         node.height = SizeSpec::Fixed(style.height.max(1.0));
         self.push(
             node,
             super::Widget::ButtonSlideRail {
-                name: name.into(),
+                name,
                 style,
+                position,
             },
         )
     }
@@ -109,6 +176,7 @@ pub(super) fn add(
     clip: Option<Rect>,
     name: &str,
     style: &ButtonSlideRailStyle,
+    position: f32,
     measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
 ) {
     let x = rect.x;
@@ -187,18 +255,19 @@ pub(super) fn add(
         items.push((item, text_x, text_y, text));
     }
 
-    // 滑块先画，文字后画，保证文字始终可见。
+    // 滑块先画，文字后画，保证文字始终可见。`position` 是动画中的小数下标。
+    let position = position.clamp(0.0, (count - 1) as f32);
     let selected = style.selected.min(count - 1);
-    let item = items[selected].0;
     let thumb_inset = style
         .thumb_inset
         .max(0.0)
-        .min(item.width.min(item.height) / 2.0);
+        .min(item_width.min(content_height) / 2.0);
+    let thumb_x = content_x + position * (item_width + gap) + thumb_inset;
     elements.push(Element::Rect {
-        x: item.x + thumb_inset,
-        y: item.y + thumb_inset,
-        width: (item.width - thumb_inset * 2.0).max(0.0),
-        height: (item.height - thumb_inset * 2.0).max(0.0),
+        x: thumb_x,
+        y: content_y + thumb_inset,
+        width: (item_width - thumb_inset * 2.0).max(0.0),
+        height: (content_height - thumb_inset * 2.0).max(0.0),
         radius: (item_radius - thumb_inset).max(0.0),
         color: style.thumb,
     });

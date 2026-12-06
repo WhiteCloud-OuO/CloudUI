@@ -89,6 +89,8 @@ AppEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }
 ```
 
 - 拖动不改变选中项；
+- 点击其他文本项目时，滑块在 220ms 内按 ease-out 阻尼平移到目标项目；
+  动画期间 `Document.animating = true`，窗口壳用 16ms 定时器继续出帧；
 - 选中状态由应用 / `AppLayout` 保存，每帧写回 `style.selected`；
 - 当前不做悬停高亮、键盘焦点、禁用态、图标。
 

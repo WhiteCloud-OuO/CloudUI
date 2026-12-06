@@ -916,6 +916,8 @@ enum Widget {
     ButtonSlideRail {
         name: String,
         style: ButtonSlideRailStyle,
+        /// 动画中的滑块位置，单位是项目下标，可为小数。
+        position: f32,
     },
     DropDownButton {
         name: String,
@@ -2021,7 +2023,11 @@ impl View {
                 style,
                 self.scale,
             ),
-            Some(Widget::ButtonSlideRail { name, style }) => button_slide_rail::add(
+            Some(Widget::ButtonSlideRail {
+                name,
+                style,
+                position,
+            }) => button_slide_rail::add(
                 target.elements,
                 regions,
                 local,
@@ -2029,6 +2035,7 @@ impl View {
                 clip,
                 name,
                 style,
+                *position,
                 &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
             Some(Widget::DropDownButton {
