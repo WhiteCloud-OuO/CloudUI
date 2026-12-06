@@ -141,6 +141,8 @@ pub struct NumericSlideRailStyle {
 - 在滑块上按下：窗口壳进入 `SlideDrag`，`SetCapture` 捕获鼠标，不再派 `RegionClicked`；
   `WM_MOUSEMOVE` 按 `x - grab` 换算新值并派 `AppEvent::SlideRailChanged { name, value }`；
   松开时补最后一帧；`WM_CAPTURECHANGED` 直接结束拖拽。移出控件也能继续拖。
+- 拖动期间滑块按**连续位置**跟手（不按整数值跳动），`value` 仍按 `step=1` 取整；松开后
+  滑块回到整数值对应的位置。连续位置按 `(窗口句柄, 控件名)` 保存在线程本地，窗口之间互不影响。
 - 禁用时滑槽灰阶半透明，圆形滑块固定 `0xff888888`；区域带 `disabled`，点击被吞掉。
 
 ## 6. drop_down_button（下拉式按钮）

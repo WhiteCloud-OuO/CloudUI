@@ -1887,6 +1887,16 @@ unsafe extern "system" fn wndproc(
                         drag.minimum,
                         drag.maximum,
                     );
+                    let fraction = if drag.right > drag.left {
+                        ((x - drag.grab - drag.left) / (drag.right - drag.left)).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    crate::view::set_numeric_slide_rail_drag(
+                        hwnd.0 as isize,
+                        &name,
+                        Some(fraction),
+                    );
                     window.push(hwnd, AppEvent::SlideRailChanged { name, value });
                     window.redraw(hwnd);
                     return;
@@ -1957,6 +1967,7 @@ unsafe extern "system" fn wndproc(
                         drag.minimum,
                         drag.maximum,
                     );
+                    crate::view::set_numeric_slide_rail_drag(hwnd.0 as isize, &drag.name, None);
                     window.push(
                         hwnd,
                         AppEvent::SlideRailChanged {
@@ -2006,6 +2017,7 @@ unsafe extern "system" fn wndproc(
                             })
                     });
                     if let Some((name, left, right, grab, minimum, maximum)) = slide {
+                        crate::view::set_numeric_slide_rail_drag(hwnd.0 as isize, &name, None);
                         window.slide_drag = Some(SlideDrag {
                             name,
                             left,
@@ -2195,9 +2207,12 @@ unsafe extern "system" fn wndproc(
             // 捕获被系统或别的窗口拿走时，拖拽不会再收到松开消息，直接结束。
             with_window(hwnd, |window| {
                 let scroll = window.scroll_drag.take().is_some();
-                let slide = window.slide_drag.take().is_some();
+                let slide = window.slide_drag.take();
+                if let Some(drag) = &slide {
+                    crate::view::set_numeric_slide_rail_drag(hwnd.0 as isize, &drag.name, None);
+                }
                 let resize = window.resize_drag.take().is_some();
-                if scroll || slide || resize {
+                if scroll || slide.is_some() || resize {
                     window.redraw(hwnd);
                 }
             });

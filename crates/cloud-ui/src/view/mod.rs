@@ -347,6 +347,32 @@ const SLIDE_RAIL_THUMB_SIZE: f32 = 18.0;
 /// 禁用态数值滑轨的圆形滑块颜色（0xff888888）。
 const DISABLED_SLIDE_RAIL_THUMB: Color = Color::rgb(0x88, 0x88, 0x88);
 
+thread_local! {
+    /// 正在拖拽的数值滑轨：(窗口句柄, 控件名) → 连续位置（0–1）。
+    static NUMERIC_SLIDE_RAIL_DRAGS: RefCell<HashMap<(isize, String), f32>> = RefCell::new(HashMap::new());
+}
+
+/// 窗口壳拖拽数值滑轨时写入连续位置；`None` 表示结束拖拽，回到整数值位置。
+pub(crate) fn set_numeric_slide_rail_drag(window: isize, name: &str, fraction: Option<f32>) {
+    NUMERIC_SLIDE_RAIL_DRAGS.with(|drags| {
+        let mut drags = drags.borrow_mut();
+        let key = (window, name.to_owned());
+        match fraction {
+            Some(fraction) => {
+                drags.insert(key, fraction.clamp(0.0, 1.0));
+            }
+            None => {
+                drags.remove(&key);
+            }
+        }
+    });
+}
+
+fn numeric_slide_rail_drag(name: &str) -> Option<f32> {
+    let window = crate::current::get()?.hwnd.0 as isize;
+    NUMERIC_SLIDE_RAIL_DRAGS.with(|drags| drags.borrow().get(&(window, name.to_owned())).copied())
+}
+
 /// 数值滑轨样式：底层胶囊滑槽 + 顶层圆形滑块。
 ///
 /// 宽度、滑槽高度、滑块尺寸都按**物理像素**解释，`View::set_dpi` 负责换算成点。
@@ -3020,6 +3046,8 @@ fn add_numeric_slide_rail(
     } else {
         ((value as f64 - minimum as f64) / (maximum as f64 - minimum as f64)) as f32
     };
+    // 拖动期间用窗口壳给的连续位置，滑块跟手而不是按整数值跳动。
+    let fraction = numeric_slide_rail_drag(name).unwrap_or(fraction);
     let center_x = left + (right - left) * fraction;
     let slot_color = if style.enabled {
         style.sliding_slot_color
