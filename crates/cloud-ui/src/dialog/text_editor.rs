@@ -1,0 +1,744 @@
+//! 对话框里的自绘文本输入：键鼠 / IME / 光标闪烁 / 重绘都走这一个循环。
+//!
+//! 对话框窗口是分层的辅助窗口，没有 `WM_PAINT`，内容由 `AuxiliaryWindowTemplate` 整块贴图；
+//! 所以每次编辑后重建 `Document` 再 `show_centered`。键盘 / IME / 鼠标消息在 `BlockingPanel`
+//! 的嵌套消息循环里先交给这里，消费掉的不再派发。
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::Ime::{
+    GCS_COMPSTR, GCS_RESULTSTR, HIMC, ImmAssociateContext, ImmGetCompositionStringW, ImmGetContext,
+    ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
+    VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDC_IBEAM, KillTimer, LoadCursorW, MSG, SetCursor, SetTimer, WM_CHAR, WM_IME_CHAR,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_TIMER,
+};
+
+use cloud_ui_render::{Document, Element, FontSlot};
+use cloud_ui_text::{Cursor, Editor};
+
+use crate::auxiliary_window_template::AuxiliaryWindowTemplate;
+use crate::clipboard;
+use crate::dialog::blocking::FilterAction;
+use crate::view::text_edit::{self, TextEditStyle, TextGeometry};
+
+/// 光标闪烁计时器。
+const CARET_TIMER: usize = 0x51A2;
+
+/// 用当前编辑状态重建整个对话框文档。
+type BuildDocument = Box<dyn FnMut(&Rc<RefCell<Editor>>, bool, bool) -> Document>;
+
+/// 正在编辑的一块对话框输入。
+pub(super) struct TextEditor {
+    template: Rc<AuxiliaryWindowTemplate>,
+    owner: HWND,
+    /// 输入框在对话框文档里的矩形（点）。
+    rect: (f32, f32, f32, f32),
+    multiline: bool,
+    editor: Rc<RefCell<Editor>>,
+    geometry: Rc<TextGeometry>,
+    /// 用当前编辑状态重建整个对话框文档。
+    build: BuildDocument,
+    caret_visible: bool,
+    caret_epoch: Instant,
+    drag: Option<usize>,
+    last_click: Option<(Instant, (f32, f32))>,
+    numeric: bool,
+    /// IMM32 组合串在正文里的字节范围。
+    preedit: Option<Range<usize>>,
+    /// IME 提交后短暂屏蔽 WM_CHAR。
+    commit_until: Option<Instant>,
+    /// 上一条按键是否被 TSF 吃掉：随后的 WM_CHAR 要屏蔽。
+    ime_key_eaten: bool,
+    tsf: Option<TsfSession>,
+    scale: f32,
+    margin: i32,
+}
+
+struct TsfSession {
+    context: crate::text_edit::tsf::TsfContext,
+    _store: windows::core::ComObject<crate::text_tsf::text_store::TextStore>,
+}
+
+impl TextEditor {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        template: Rc<AuxiliaryWindowTemplate>,
+        owner: HWND,
+        rect: (f32, f32, f32, f32),
+        style: TextEditStyle,
+        multiline: bool,
+        text: &str,
+        geometry: Rc<TextGeometry>,
+        build: BuildDocument,
+    ) -> Rc<RefCell<Self>> {
+        let hwnd = template.hwnd();
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+        let scale = dpi as f32 / 96.0;
+        let margin = template.margin();
+        let editor = Rc::new(RefCell::new(Editor::new(text).numeric(style.numeric_mode)));
+        editor.borrow_mut().select_all();
+        let numeric = style.numeric_mode;
+        if numeric {
+            // 数字输入不要输入法：关掉这个窗口的输入上下文。
+            unsafe {
+                let _ = ImmAssociateContext(hwnd, HIMC::default());
+            }
+        }
+        let tsf = if numeric || ime_uses_imm32() {
+            None
+        } else {
+            tsf_session(hwnd)
+        };
+        // 对话框输入期间共用同一个文本存储：主窗口的 TSF 同步 / 事件全部让位。
+        crate::text_tsf::set_blocked(true);
+        let mut this = Self {
+            template,
+            owner,
+            rect,
+            multiline,
+            editor,
+            geometry,
+            build,
+            caret_visible: true,
+            caret_epoch: Instant::now(),
+            drag: None,
+            last_click: None,
+            numeric,
+            preedit: None,
+            commit_until: None,
+            ime_key_eaten: false,
+            tsf,
+            scale,
+            margin,
+        };
+        this.sync_tsf();
+        this.rebuild();
+        unsafe {
+            let _ = SetTimer(Some(hwnd), CARET_TIMER, 500, None);
+        }
+        Rc::new(RefCell::new(this))
+    }
+
+    /// 当前文本（确定时返回）。
+    pub(super) fn text(&self) -> String {
+        self.editor.borrow().text().to_owned()
+    }
+
+    /// 处理一条对话框消息：读取键鼠 / IME / 光标闪烁。
+    pub(super) fn handle(&mut self, message: &MSG) -> FilterAction {
+        if self.apply_tsf_events() {
+            self.rebuild();
+        }
+        match message.message {
+            WM_KEYDOWN if message.wParam.0 as u32 == VK_ESCAPE.0 as u32 => {
+                if self.tsf_key(message) {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Finish(1)
+                }
+            }
+            WM_KEYDOWN
+                if message.wParam.0 as u32 == VK_RETURN.0 as u32
+                    && (!self.multiline || key_down(VK_CONTROL)) =>
+            {
+                if self.tsf_key(message) {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Finish(0)
+                }
+            }
+            WM_KEYDOWN => {
+                if self.on_key(message, true) {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Pass
+                }
+            }
+            WM_KEYUP => {
+                if self.on_key(message, false) {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Pass
+                }
+            }
+            WM_CHAR | WM_IME_CHAR => {
+                if std::mem::take(&mut self.ime_key_eaten)
+                    || self
+                        .commit_until
+                        .is_some_and(|until| Instant::now() < until)
+                {
+                    return FilterAction::Consumed;
+                }
+                if let Some(text) = char::from_u32(message.wParam.0 as u32)
+                    && !text.is_control()
+                {
+                    let changed = self.editor.borrow_mut().insert(&text.to_string());
+                    if changed {
+                        self.after_edit();
+                    }
+                }
+                FilterAction::Consumed
+            }
+            WM_IME_COMPOSITION => {
+                // TSF 输入法走文本存储，不再处理 IMM32 组合串（和主窗口一致）。
+                if self.tsf.is_none() && !self.numeric {
+                    self.on_composition(message.lParam.0 as u32);
+                }
+                FilterAction::Consumed
+            }
+            WM_IME_ENDCOMPOSITION => {
+                self.cancel_preedit();
+                FilterAction::Consumed
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let Some(point) = self.logical_point(message.lParam.0) else {
+                    return FilterAction::Pass;
+                };
+                if !self.inside(point) {
+                    return FilterAction::Pass;
+                }
+                self.press(point, message.message == WM_LBUTTONDBLCLK);
+                FilterAction::Consumed
+            }
+            WM_MOUSEMOVE => {
+                let point = self.logical_point(message.lParam.0);
+                if let (Some(drag), Some(point)) = (self.drag, point)
+                    && self.inside(point)
+                {
+                    self.extend_selection(drag, point);
+                    return FilterAction::Consumed;
+                }
+                if point.is_some_and(|point| self.inside(point)) {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Pass
+                }
+            }
+            WM_LBUTTONUP => {
+                if self.drag.take().is_some() {
+                    return FilterAction::Consumed;
+                }
+                if self
+                    .logical_point(message.lParam.0)
+                    .is_some_and(|point| self.inside(point))
+                {
+                    FilterAction::Consumed
+                } else {
+                    FilterAction::Pass
+                }
+            }
+            WM_SETCURSOR => {
+                let Some(client) = cursor_client_point() else {
+                    return FilterAction::Pass;
+                };
+                let point = (
+                    (client.0 - self.margin) as f32 / self.scale,
+                    (client.1 - self.margin) as f32 / self.scale,
+                );
+                if !self.inside(point) {
+                    return FilterAction::Pass;
+                }
+                if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_IBEAM) } {
+                    unsafe {
+                        let _ = SetCursor(Some(cursor));
+                    }
+                }
+                FilterAction::Consumed
+            }
+            WM_TIMER if message.wParam.0 == CARET_TIMER => {
+                self.caret_visible = !self.caret_visible;
+                self.rebuild();
+                FilterAction::Consumed
+            }
+            _ => FilterAction::Pass,
+        }
+    }
+
+    fn on_key(&mut self, message: &MSG, pressed: bool) -> bool {
+        let vk = message.wParam.0 as u32;
+        if self.tsf_key(message) {
+            return true;
+        }
+        if !pressed {
+            return false;
+        }
+        let ctrl = key_down(VK_CONTROL);
+        let shift = key_down(VK_SHIFT);
+        let mut changed = false;
+        let mut handled = false;
+        {
+            let mut editor = self.editor.borrow_mut();
+            match vk {
+                v if v == VK_BACK.0 as u32 => {
+                    handled = true;
+                    changed = editor.backspace();
+                }
+                v if v == VK_DELETE.0 as u32 => {
+                    handled = true;
+                    changed = editor.delete();
+                }
+                v if v == VK_LEFT.0 as u32 => {
+                    handled = true;
+                    editor.move_horizontal(false, ctrl, shift);
+                }
+                v if v == VK_RIGHT.0 as u32 => {
+                    handled = true;
+                    editor.move_horizontal(true, ctrl, shift);
+                }
+                v if v == VK_HOME.0 as u32 => {
+                    handled = true;
+                    editor.move_home(shift);
+                }
+                v if v == VK_END.0 as u32 => {
+                    handled = true;
+                    editor.move_end(shift);
+                }
+                v if v == VK_UP.0 as u32 || v == VK_DOWN.0 as u32 => {
+                    handled = true;
+                }
+                v if v == VK_RETURN.0 as u32 && self.multiline => {
+                    handled = true;
+                    changed = editor.insert("\n");
+                }
+                0x41 if ctrl => {
+                    handled = true;
+                    editor.select_all();
+                }
+                0x43 if ctrl => {
+                    handled = true;
+                    if let Some(text) = editor.copy() {
+                        clipboard::set(self.template.hwnd(), text);
+                    }
+                }
+                0x58 if ctrl => {
+                    handled = true;
+                    if let Some(text) = editor.cut() {
+                        clipboard::set(self.template.hwnd(), &text);
+                        changed = true;
+                    }
+                }
+                0x56 if ctrl => {
+                    handled = true;
+                    if let Some(text) = clipboard::text(self.template.hwnd()) {
+                        changed = editor.insert(&text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // 普通字符不消费键消息，让 `TranslateMessage` 继续生成 `WM_CHAR`。
+        if !handled {
+            return false;
+        }
+        if changed {
+            self.after_edit();
+        } else {
+            self.rebuild();
+        }
+        true
+    }
+
+    /// 把按键先交给 TSF；返回 `true` 表示输入法吃掉了（组合中、候选选择等）。
+    fn tsf_key(&mut self, message: &MSG) -> bool {
+        let Some(tsf) = &self.tsf else {
+            return false;
+        };
+        if !tsf
+            .context
+            .key(message.message, message.wParam, message.lParam)
+        {
+            return false;
+        }
+        if message.message == WM_KEYDOWN {
+            self.ime_key_eaten = true;
+        }
+        self.apply_tsf_events();
+        self.rebuild();
+        true
+    }
+
+    fn press(&mut self, point: (f32, f32), double: bool) {
+        let Some(cursor) = self.hit_cursor(point) else {
+            return;
+        };
+        let now = Instant::now();
+        let double = double
+            || self.last_click.as_ref().is_some_and(|(at, at_point)| {
+                now.duration_since(*at) <= Duration::from_millis(400)
+                    && (at_point.0 - point.0).hypot(at_point.1 - point.1) < 4.0
+            });
+        {
+            let mut editor = self.editor.borrow_mut();
+            editor.set_cursor(cursor);
+            if double {
+                let word = editor.word_at(cursor.caret);
+                editor.set_cursor(Cursor::span(word.start, word.end));
+            }
+        }
+        self.drag = if double {
+            None
+        } else {
+            Some(self.editor.borrow().cursor().caret)
+        };
+        self.last_click = Some((now, point));
+        self.caret_epoch = now;
+        self.caret_visible = true;
+        self.after_edit();
+    }
+
+    fn extend_selection(&mut self, anchor: usize, point: (f32, f32)) {
+        let Some(cursor) = self.hit_cursor(point) else {
+            return;
+        };
+        self.editor
+            .borrow_mut()
+            .set_cursor(Cursor::span(anchor, cursor.caret));
+        self.caret_epoch = Instant::now();
+        self.after_edit();
+    }
+
+    fn hit_cursor(&self, point: (f32, f32)) -> Option<Cursor> {
+        let content = self.geometry.content.get();
+        let local = (
+            point.0.clamp(content.x, content.x + content.width) - content.x,
+            point.1.clamp(content.y, content.y + content.height) - content.y,
+        );
+        let editor = self.editor.borrow();
+        self.geometry
+            .layout
+            .borrow()
+            .as_ref()
+            .map(|layout| layout.hit_test(&editor, local.0, local.1))
+    }
+
+    fn on_composition(&mut self, flags: u32) {
+        let himc = unsafe { ImmGetContext(self.template.hwnd()) };
+        if himc.is_invalid() {
+            return;
+        }
+        let result = (flags & GCS_RESULTSTR.0 != 0)
+            .then(|| composition_string(himc, GCS_RESULTSTR))
+            .flatten()
+            .filter(|text| !text.is_empty());
+        if let Some(text) = result {
+            self.commit_until = Some(Instant::now() + Duration::from_millis(100));
+            self.commit_preedit(&text);
+        } else if flags & GCS_COMPSTR.0 != 0 {
+            let text = composition_string(himc, GCS_COMPSTR).unwrap_or_default();
+            self.set_preedit(&text);
+        }
+        unsafe {
+            let _ = ImmReleaseContext(self.template.hwnd(), himc);
+        }
+        self.apply_ime_caret();
+    }
+
+    fn set_preedit(&mut self, text: &str) {
+        let mut editor = self.editor.borrow_mut();
+        if let Some(range) = self.preedit.take() {
+            editor.set_cursor(Cursor::span(range.start, range.end));
+            editor.delete();
+        }
+        if text.is_empty() {
+            drop(editor);
+            self.after_edit();
+            return;
+        }
+        let at = editor.cursor().caret;
+        if editor.insert(text) {
+            let end = editor.cursor().caret;
+            drop(editor);
+            self.preedit = Some(at..end);
+            self.after_edit();
+        }
+    }
+
+    fn commit_preedit(&mut self, text: &str) {
+        let mut editor = self.editor.borrow_mut();
+        if let Some(range) = self.preedit.take() {
+            editor.set_cursor(Cursor::span(range.start, range.end));
+            editor.delete();
+            editor.set_cursor(Cursor::at(range.start));
+        }
+        if !text.is_empty() {
+            editor.insert(text);
+        }
+        drop(editor);
+        self.after_edit();
+    }
+
+    fn cancel_preedit(&mut self) {
+        let mut editor = self.editor.borrow_mut();
+        if let Some(range) = self.preedit.take() {
+            editor.set_cursor(Cursor::span(range.start, range.end));
+            editor.delete();
+        }
+        drop(editor);
+        self.after_edit();
+    }
+
+    fn after_edit(&mut self) {
+        self.caret_epoch = Instant::now();
+        self.caret_visible = true;
+        self.sync_tsf();
+        self.rebuild();
+    }
+
+    fn rebuild(&mut self) {
+        let document = (self.build)(&self.editor, true, self.caret_visible);
+        self.template.set_document(document);
+        let mut owner = RECT::default();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.owner, &mut owner);
+        }
+        self.template
+            .show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+        self.apply_ime_caret();
+    }
+
+    /// 把焦点编辑框同步给 TSF 文本存储（只有 TSF 后端时）。
+    fn sync_tsf(&self) {
+        if self.tsf.is_none() {
+            return;
+        }
+        let editor = self.editor.borrow();
+        let cursor = editor.cursor();
+        crate::text_tsf::sync(
+            "text_input.value",
+            editor.text(),
+            cursor.anchor,
+            cursor.caret,
+        );
+        drop(editor);
+        let hwnd = self.template.hwnd();
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut origin);
+        }
+        crate::text_tsf::set_transform(self.scale, self.margin, (origin.x, origin.y));
+        let geometry = Rc::clone(&self.geometry);
+        crate::text_tsf::set_rect_provider(Some(Box::new(move |byte| {
+            let layout = geometry.layout.borrow();
+            let layout = layout.as_ref()?;
+            let rect = layout.caret_rect_at(byte)?;
+            let content = geometry.content.get();
+            Some((content.x + rect.x, content.y + rect.y, rect.height))
+        })));
+    }
+
+    fn apply_ime_caret(&self) {
+        let Some(caret) = self.geometry.layout.borrow().as_ref().map(|l| l.caret) else {
+            return;
+        };
+        let content = self.geometry.content.get();
+        let point = POINT {
+            x: self.margin + ((content.x + caret.x) * self.scale).round() as i32,
+            y: self.margin + ((content.y + caret.y + caret.height) * self.scale).round() as i32,
+        };
+        let mut screen = point;
+        unsafe {
+            let _ = ClientToScreen(self.template.hwnd(), &mut screen);
+        }
+        if self.tsf.is_some() {
+            crate::text_tsf::set_caret_rect(RECT {
+                left: screen.x,
+                top: screen.y,
+                right: screen.x + 1,
+                bottom: screen.y + (caret.height * self.scale).round().max(1.0) as i32,
+            });
+            return;
+        }
+        // IMM32：组合窗用客户区坐标，候选窗也用客户区坐标（和主窗口一致）。
+        let himc = unsafe { ImmGetContext(self.template.hwnd()) };
+        if himc.is_invalid() {
+            return;
+        }
+        let composition = windows::Win32::UI::Input::Ime::COMPOSITIONFORM {
+            dwStyle: windows::Win32::UI::Input::Ime::CFS_POINT,
+            ptCurrentPos: point,
+            rcArea: RECT::default(),
+        };
+        let candidate = windows::Win32::UI::Input::Ime::CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: windows::Win32::UI::Input::Ime::CFS_CANDIDATEPOS,
+            ptCurrentPos: point,
+            rcArea: RECT::default(),
+        };
+        unsafe {
+            let _ = ImmSetCompositionWindow(himc, &composition);
+            let _ = ImmSetCandidateWindow(himc, &candidate);
+            let _ = ImmReleaseContext(self.template.hwnd(), himc);
+        }
+    }
+
+    /// 收 TSF 文本存储事件；返回是否有改动。
+    fn apply_tsf_events(&mut self) -> bool {
+        if self.tsf.is_none() {
+            return false;
+        }
+        let mut changed = false;
+        for event in crate::text_tsf::take_events() {
+            match event {
+                crate::text_tsf::StoreEvent::Edited {
+                    name: Some(name),
+                    text,
+                    anchor,
+                    caret,
+                } if name == "text_input.value" => {
+                    let mut editor = self.editor.borrow_mut();
+                    changed |= editor.set_text(&text);
+                    editor.set_cursor(Cursor::span(anchor, caret));
+                }
+                crate::text_tsf::StoreEvent::Selection {
+                    name: Some(name),
+                    anchor,
+                    caret,
+                } if name == "text_input.value" => {
+                    let text = self.editor.borrow().text().to_owned();
+                    let max = text.len();
+                    self.editor
+                        .borrow_mut()
+                        .set_cursor(Cursor::span(anchor.min(max), caret.min(max)));
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+
+    fn inside(&self, point: (f32, f32)) -> bool {
+        let (x, y, width, height) = self.rect;
+        point.0 >= x && point.0 < x + width && point.1 >= y && point.1 < y + height
+    }
+
+    /// 鼠标消息的 lparam → 文档逻辑坐标；不在窗口内为 `None`。
+    fn logical_point(&self, lparam: isize) -> Option<(f32, f32)> {
+        let x = (lparam & 0xFFFF) as i16 as i32;
+        let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+        if x < 0 || y < 0 {
+            return None;
+        }
+        Some((
+            (x - self.margin) as f32 / self.scale,
+            (y - self.margin) as f32 / self.scale,
+        ))
+    }
+}
+
+impl Drop for TextEditor {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.template.hwnd()), CARET_TIMER);
+        }
+        if self.tsf.is_some() {
+            crate::text_tsf::clear_focus();
+        }
+        crate::text_tsf::set_blocked(false);
+    }
+}
+
+fn tsf_session(hwnd: HWND) -> Option<TsfSession> {
+    let store = windows::core::ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
+    let store_unknown: windows::core::IUnknown = store.to_interface();
+    let context = crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown).ok()?;
+    let session = TsfSession {
+        context,
+        _store: store,
+    };
+    session.context.focus();
+    Some(session)
+}
+
+fn ime_uses_imm32() -> bool {
+    crate::text_edit::tsf::active_profile_clsid()
+        == Some(windows::core::GUID::from_u128(
+            0x81D4E9C9_1D3B_41BC_9E6C_4B40BF79E35E,
+        ))
+}
+
+fn key_down(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+fn cursor_client_point() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+    }
+    let hwnd = unsafe { GetFocus() };
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let mut local = point;
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut local);
+    }
+    Some((local.x, local.y))
+}
+
+fn composition_string(
+    himc: HIMC,
+    flag: windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING,
+) -> Option<String> {
+    let bytes = unsafe { ImmGetCompositionStringW(himc, flag, None, 0) };
+    if bytes <= 1 {
+        return Some(String::new());
+    }
+    let units = bytes as usize / 2;
+    let mut buffer = vec![0u16; units];
+    let copied = unsafe {
+        ImmGetCompositionStringW(
+            himc,
+            flag,
+            Some(buffer.as_mut_ptr().cast()),
+            (units * 2) as u32,
+        )
+    };
+    if copied < 0 {
+        return None;
+    }
+    let units = copied as usize / 2;
+    Some(String::from_utf16_lossy(&buffer[..units]))
+}
+
+/// 供 `text_input` 构建文档时调用：把自绘编辑框写进元素列表。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_elements(
+    elements: &mut Vec<Element>,
+    rect: cloud_ui_core::Rect,
+    editor: &Rc<RefCell<Editor>>,
+    geometry: &Rc<TextGeometry>,
+    style: &TextEditStyle,
+    multiline: bool,
+    caret_visible: bool,
+    scale: f32,
+    measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
+) {
+    let mut measure_fn = |text: &str, slot: FontSlot, size: f32| measure(text, slot, size);
+    text_edit::add_self_drawn(
+        elements,
+        rect,
+        rect,
+        editor,
+        geometry,
+        style,
+        multiline,
+        true,
+        caret_visible,
+        scale,
+        &mut measure_fn,
+    );
+}

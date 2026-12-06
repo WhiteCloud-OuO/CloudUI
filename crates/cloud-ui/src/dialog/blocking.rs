@@ -35,6 +35,19 @@ const WAKE: u32 = WM_APP + 0x62;
 /// 对话框里的非按钮事件处理器（行点击 / 滚轮）。
 type RegionEvents = Box<dyn FnMut(&PanelEvent, &DialogHandle)>;
 
+/// 对话框内控件对一条消息的处理结果。
+pub(super) enum FilterAction {
+    /// 不是控件的事，继续派发。
+    Pass,
+    /// 已被控件消化，不再派发。
+    Consumed,
+    /// 结束对话框并返回这个结果。
+    Finish(i32),
+}
+
+/// 对话框内的自绘控件：拦消息、消费消息、或直接结束对话框。
+type MessageFilter = Box<dyn FnMut(&MSG) -> FilterAction>;
+
 /// 对话框内容的更新入口：换文档后重新渲染并贴图。
 ///
 /// 辅助窗口模板是分层的、没有 `WM_PAINT` 重绘路径，内容变了必须再走一次
@@ -104,6 +117,8 @@ pub(super) struct BlockingPanel {
     pending: Arc<Mutex<VecDeque<PanelEvent>>>,
     /// 处理行点击 / 滚轮（可更新对话框内容）；只在 UI 线程的 `pump_value` 里调用。
     on_event: RefCell<Option<RegionEvents>>,
+    /// 消息过滤器：对话框内的自绘控件先拦键鼠 / IME / 光标计时。
+    filter: RefCell<Option<MessageFilter>>,
 }
 
 impl BlockingPanel {
@@ -212,6 +227,10 @@ impl BlockingPanel {
             host.set_input_blocked(true);
         }
         template.show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+        // 键盘焦点要落在对话框上：自绘编辑框在嵌套循环里直接读键鼠 / IME 消息。
+        unsafe {
+            let _ = SetFocus(Some(template.hwnd()));
+        }
         Ok(Self {
             template,
             result,
@@ -221,11 +240,22 @@ impl BlockingPanel {
             previous_focus,
             pending,
             on_event: RefCell::new(on_event),
+            filter: RefCell::new(None),
         })
     }
 
+    /// 装一个消息过滤器（对话框内的自绘编辑框用）。
+    pub(super) fn set_filter(&self, filter: MessageFilter) {
+        *self.filter.borrow_mut() = Some(filter);
+    }
+
+    /// 卸掉消息过滤器；对话框内的编辑器要在恢复所有者焦点之前先析构。
+    pub(super) fn clear_filter(&self) {
+        *self.filter.borrow_mut() = None;
+    }
+
     /// 面板模板；给需要在其上摆宿主窗口的对话框用。
-    pub(super) fn template(&self) -> &AuxiliaryWindowTemplate {
+    pub(super) fn template(&self) -> &Rc<AuxiliaryWindowTemplate> {
         &self.template
     }
 
@@ -256,9 +286,22 @@ impl BlockingPanel {
                 }
                 return -1;
             }
-            unsafe {
-                let _ = TranslateMessage(&message);
-                DispatchMessageW(&message);
+            // 对话框内的自绘编辑框先处理键鼠 / IME / 光标计时。
+            let action = self
+                .filter
+                .borrow_mut()
+                .as_mut()
+                .map_or(FilterAction::Pass, |filter| filter(&message));
+            match action {
+                FilterAction::Pass => unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                },
+                FilterAction::Consumed => continue,
+                FilterAction::Finish(value) => {
+                    self.result.store(value, Ordering::SeqCst);
+                    continue;
+                }
             }
             if !unsafe { IsWindow(Some(self.template.hwnd())) }.as_bool() {
                 return -1;

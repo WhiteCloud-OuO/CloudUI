@@ -69,7 +69,7 @@ let text = input.show();             // String
 4. 挡住所有者名下的 RichEdit 宿主：它们是**独立顶层窗口**，`EnableWindow` 管不到，
    需要从当前窗口上下文拿到宿主列表，逐个 `set_input_blocked(true)`（鼠标穿透 + 放掉键盘焦点）；
 5. 记录当前焦点，居中显示对话框；
-6. 跑嵌套 `GetMessageW` 循环，直到按钮回调设置结果并 post 唤醒消息，或窗口被销毁；
+6. 跑嵌套 `GetMessageW` 循环，直到按钮回调（或编辑框里的回车 / `Esc`）设置结果并 post 唤醒消息，或窗口被销毁；
 7. 恢复：取消宿主屏蔽、重新启用所有者、把焦点还给打开前的窗口。
 
 `buttons` 为空或超过 4 个、没有当前窗口、渲染器未就绪等非法状态一律
@@ -99,9 +99,12 @@ TextInputDialog::new(title, text, allow_multiline, default_text) -> TextInputDia
 
 - **布局**：标题栏 / 说明文字 + 编辑框 / 确定 + 取消；
 - `allow_multiline = true` 用多行 `text_box`（高 110 点），否则用单行 `text_edit`（高 34 点）；
-- 背景与边框由 `Element::TextEdit` / `Element::TextBox` 画，真正的输入由 `TextHostWindow`
-  盖在元素的 `edit_rect()` 上（避开边框与圆角）；
+- 编辑框是**自绘控件**（和 JSON 的 `text_edit` / `text_box` 同一套 `cloud-ui-text::Editor` 与排版），
+  背景、边框、光标、选区、组合串都由 `dialog::text_editor::TextEditor` 画进对话框文档；
+- 对话框的嵌套消息循环在 `DispatchMessageW` 之前把键鼠 / IME / `WM_TIMER` 先交给编辑器，
+  编辑框消费的消息不再派发；鼠标在编辑框内是 I 型光标；
 - 打开即把焦点交给编辑框并**全选缺省文本**，直接输入就是替换；
+- 键盘：单行 `Enter`、多行 `Ctrl+Enter` 确定；`Esc` 取消（输入法组合中先取消组合，再按一次才关对话框）；
 - **确定** → 编辑框当前内容；
 - **取消** → `default_text`；`default_text` 为空时返回空串；
 - 单行模式下，`default_text` 里的真实换行显示为字面量 `\n`，确定后原样返回。
@@ -120,8 +123,7 @@ TextInputDialog::new(title, text, allow_multiline, default_text) -> TextInputDia
 编辑框宿主与窗口蒙版都是独立顶层窗口，不会跟着父窗口或所有者移动。对话框拖拽时按相同位移搬运：
 
 - 所有者名下的 RichEdit 宿主（通过当前窗口上下文传入，`TextHostWindow::move_by` 保持 bounds 缓存一致）；
-- 所有者当前的窗口蒙版；
-- 文本输入对话框自己的编辑框宿主。
+- 所有者当前的窗口蒙版。
 
 宿主窗口不能在下一帧再按窗口位置重算一次，否则会**二次位移**；`move_by` 同时更新宿主的 bounds 缓存，
 后续 `sync_text_edits` 看到位置已一致就跳过。
@@ -129,7 +131,7 @@ TextInputDialog::new(title, text, allow_multiline, default_text) -> TextInputDia
 ## 6. 光标
 
 - 辅助窗口类注册箭头光标，窗口过程在 `WM_SETCURSOR` / `HTCLIENT` 时显式恢复箭头；
-- 编辑框宿主的 I 型光标由 `text_edit` 自己设置；
+- 文本输入对话框的自绘编辑框在鼠标位于输入区时自己设置 I 型光标；
 - 鼠标从编辑框移回对话框面板时，光标恢复箭头，不会停在 I 型。
 
 ## 7. 生命周期与模态栈

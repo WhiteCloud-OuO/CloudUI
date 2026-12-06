@@ -1,10 +1,12 @@
 # 自绘文本编辑框（self-drawn text edit）
 
-状态：阶段 0 / 1 已完成：编辑核心、`TextLayout`、`View::self_drawn_text_edit` 和
-`self-drawn-text` feature 下的 JSON `text_edit` / `text_box` 已接通；支持点击 / 拖动定位光标、
-双击选词、基础键盘编辑、剪贴板复制 / 剪切 / 粘贴、光标闪烁、Windows IMM32 组合串与候选窗跟随、
+状态：编辑核心、`TextLayout`、`View::self_drawn_text_edit`、JSON `text_edit` / `text_box` 与
+`TextInputDialog` 的编辑框都已改为自绘；支持点击 / 拖动定位光标、双击选词、基础键盘编辑、
+剪贴板复制 / 剪切 / 粘贴、光标闪烁、Windows TSF 文本存储 / IMM32 组合串与候选窗跟随、
 `TextChanged` / `TextFocusChanged` / `TextPreedit`。macOS / Linux 桥尚未接入。
-feature 默认关闭。
+
+旧的 windowless RichEdit 宿主（`text_edit` 模块）只剩可编辑 `ComboBox` 与公开
+`View::text_edit` / `View::text_box` 两条入口，后续迁完后整体删除。
 
 ## 1. 目标
 
@@ -14,7 +16,7 @@ feature 默认关闭。
 - 文字、选区、光标、placeholder、IME preedit 全部画进窗口位图；
 - 编辑状态归 `AppLayout`，输入法只负责 composition；
 - 编辑核心不依赖窗口系统，可以纯 Rust 单测；
-- 迁移期保留 RichEdit 后端，用 feature flag 或版本过渡。
+- 迁移期旧的 RichEdit 入口与自绘实现并存，剩余入口逐步迁完后删除。
 
 ## 2. 分层
 

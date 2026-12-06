@@ -1255,6 +1255,10 @@ impl AppWindow {
 
     /// 把文本存储里输入法做过的修改转成应用事件。
     fn drain_tsf_events(&mut self, hwnd: HWND) {
+        // 对话框输入期间事件归对话框，主窗口不要抢。
+        if crate::text_tsf::is_blocked() {
+            return;
+        }
         let events = crate::text_tsf::take_events();
         for event in events {
             match event {
@@ -1560,6 +1564,10 @@ impl AppWindow {
     /// 让蒙版窗跟住内容区、可见性和层级；主窗口隐藏 / 最小化时一起收起。
     /// 把 IME 组合窗 / 候选窗定位到自绘光标。
     fn apply_ime_caret(&mut self, hwnd: HWND) {
+        // 对话框输入期间由对话框写光标矩形，主窗口不要覆盖。
+        if crate::text_tsf::is_blocked() {
+            return;
+        }
         let Some((x, y, _width, height)) = self.ime_caret else {
             return;
         };

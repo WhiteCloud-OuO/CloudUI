@@ -576,11 +576,6 @@ impl AuxiliaryWindowTemplate {
         *self.follow_windows.borrow_mut() = windows;
     }
 
-    /// 让一个额外顶层窗口跟着 dialog 平移（文本输入对话框自己的编辑框宿主）。
-    pub(crate) fn follow_edit_host(&self, host: Rc<TextHostWindow>) {
-        self.follow_hosts.borrow_mut().push(host);
-    }
-
     /// dialog 拖拽：按下时记起点；按在按钮 / 区域上留给点击，不拖窗口。
     fn begin_drag(&self, client_x: i32, client_y: i32) {
         if self.kind != AssetKind::Dialog {

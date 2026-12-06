@@ -1315,6 +1315,10 @@ impl AppLayout {
 
     /// 把获得焦点的编辑框文本与选区同步给 TSF 文本存储。
     pub(crate) fn sync_text_store(&self) {
+        // 对话框里的自绘输入正在用同一个文本存储：主窗口这一帧让位。
+        if crate::text_tsf::is_blocked() {
+            return;
+        }
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
         {

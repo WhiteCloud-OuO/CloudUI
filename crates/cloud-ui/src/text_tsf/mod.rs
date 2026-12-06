@@ -77,6 +77,17 @@ thread_local! {
         origin_x: 0,
         origin_y: 0,
     }) };
+    /// 对话框等自绘输入正在占用文本存储：主窗口这一帧不要同步 / 收事件。
+    static BLOCKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 对话框输入打开时调用；主窗口的 IME / 文本存储同步暂停。
+pub(crate) fn set_blocked(blocked: bool) {
+    BLOCKED.with(|flag| flag.set(blocked));
+}
+
+pub(crate) fn is_blocked() -> bool {
+    BLOCKED.with(Cell::get)
 }
 
 /// 由窗口层在定位 IME 时写入屏幕坐标的光标矩形。
