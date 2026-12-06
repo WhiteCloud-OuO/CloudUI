@@ -15,7 +15,7 @@ const TOGGLE: &str = "toggle";
 const RESET: &str = "reset";
 /// 子页面里的控件名（事件里带 `settings/` 前缀）。
 const NOTE_EDIT: &str = "settings/note";
-const COUNT_EDIT: &str = "settings/count";
+const COUNT_EDIT: &str = "count";
 const APPLY: &str = "settings/apply";
 const ADVANCED_APPLY: &str = "settings/advanced/apply";
 
@@ -292,31 +292,13 @@ mod tests {
                 "{name} 应登记命中区域"
             );
         }
-        let edit_names: Vec<String> = document
-            .text_edits()
-            .iter()
-            .filter_map(
-                |placement| match document.element_at_path(&placement.path) {
-                    Some(cloud_ui_render::Element::TextEdit(edit)) => {
-                        Some(edit.region_name.clone())
-                    }
-                    _ => None,
-                },
-            )
-            .collect();
-        if cfg!(feature = "self-drawn-text") {
-            assert!(
-                document
-                    .regions
-                    .iter()
-                    .any(|region| region.name == "settings/note")
-            );
-        } else {
-            assert!(
-                edit_names.iter().any(|name| name == "settings/note"),
-                "子页面编辑框要带前缀：{edit_names:?}"
-            );
-        }
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "settings/note"),
+            "子页面编辑框要带前缀"
+        );
         assert_eq!(layout.active_panel_collapsed(NOTES), Some(true));
     }
 

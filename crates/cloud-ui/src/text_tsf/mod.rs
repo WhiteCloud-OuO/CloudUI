@@ -233,7 +233,6 @@ pub(crate) fn set_selection(anchor: usize, caret: usize) {
 }
 
 /// 调试开关：设置 `CLOUDUI_IME_DEBUG=1` 时把 IME 定位过程写到临时目录。
-#[cfg(all(windows, feature = "self-drawn-text"))]
 pub(crate) fn debug_log(message: impl FnOnce() -> String) {
     use std::io::Write;
     use std::sync::OnceLock;
@@ -250,9 +249,6 @@ pub(crate) fn debug_log(message: impl FnOnce() -> String) {
         let _ = writeln!(file, "{}", message());
     }
 }
-
-#[cfg(not(all(windows, feature = "self-drawn-text")))]
-pub(crate) fn debug_log(_message: impl FnOnce() -> String) {}
 
 /// UTF-16 码元偏移 → UTF-8 字节偏移（落在字符边界上）。
 pub(crate) fn utf16_to_byte(text: &str, units: usize) -> usize {

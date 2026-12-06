@@ -69,7 +69,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
-#[cfg(all(windows, feature = "self-drawn-text"))]
 use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -823,11 +822,8 @@ fn create_window(
         ime_disabled: false,
         saved_ime_context: HIMC::default(),
         ime_caret_applied: None,
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         tsf: self_drawn_tsf(hwnd),
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         self_drawn_focus: false,
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         ime_key_eaten: false,
         caret_timer: false,
         last_pointer: None,
@@ -842,12 +838,10 @@ fn create_window(
 
 /// 微软拼音的 TSF 组字在当前 Windows 上不工作（微软自带的 uiless 宿主也吃不到键），
 /// 退回 IMM32 兼容层：组合串 / 候选窗 / 提交都由系统桥接。
-#[cfg(all(windows, feature = "self-drawn-text"))]
 const MICROSOFT_PINYIN_CLSID: windows::core::GUID =
     windows::core::GUID::from_u128(0x81D4E9C9_1D3B_41BC_9E6C_4B40BF79E35E);
 
 /// 当前输入法是否应该走 IMM32（而不是 TSF 文本存储）。
-#[cfg(all(windows, feature = "self-drawn-text"))]
 fn ime_uses_imm32() -> bool {
     if std::env::var_os("CLOUDUI_NO_TSF").is_some() {
         return true;
@@ -856,7 +850,6 @@ fn ime_uses_imm32() -> bool {
 }
 
 /// 为自绘编辑框建 TSF 会话；失败只告警，退回 IMM32。
-#[cfg(all(windows, feature = "self-drawn-text"))]
 fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
     if ime_uses_imm32() {
         // 即使走 IMM32 也要监听输入法切换，切回云朵时才能立刻建 TSF。
@@ -888,7 +881,6 @@ fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
 }
 
 /// 自绘编辑框的 TSF 会话；同时持有文本存储对象，保证上下文存活期间存储不被释放。
-#[cfg(all(windows, feature = "self-drawn-text"))]
 struct SelfDrawnTsf {
     context: crate::text_edit::tsf::TsfContext,
     _store: ComObject<crate::text_tsf::text_store::TextStore>,
@@ -935,13 +927,10 @@ struct AppWindow {
     /// 上次真正写进 IME / 文本存储的光标位置与高度（屏幕坐标）。
     ime_caret_applied: Option<(i32, i32, i32)>,
     /// 自绘编辑框的 TSF 会话；创建失败时退回 IMM32。
-    #[cfg(all(windows, feature = "self-drawn-text"))]
     tsf: Option<SelfDrawnTsf>,
     /// 上一帧是否有自绘编辑框持有焦点（切换时把 TSF 文档焦点交给 / 收回）。
-    #[cfg(all(windows, feature = "self-drawn-text"))]
     self_drawn_focus: bool,
     /// 上一个按键是否被 TSF 吃掉；紧跟的 WM_CHAR 要屏蔽掉。
-    #[cfg(all(windows, feature = "self-drawn-text"))]
     ime_key_eaten: bool,
     /// 低频光标计时器是否已启动。
     caret_timer: bool,
@@ -1248,7 +1237,6 @@ impl AppWindow {
     }
 
     /// 输入法切换后重新选择后端（TSF 文本存储 / IMM32 兼容层）。
-    #[cfg(all(windows, feature = "self-drawn-text"))]
     fn sync_ime_backend(&mut self, hwnd: HWND) {
         let want_tsf = !ime_uses_imm32() && !self.ime_disabled;
         if want_tsf == self.tsf.is_some() {
@@ -1266,11 +1254,6 @@ impl AppWindow {
     }
 
     /// 把文本存储里输入法做过的修改转成应用事件。
-    #[cfg(not(all(windows, feature = "self-drawn-text")))]
-    fn drain_tsf_events(&mut self, _hwnd: HWND) {}
-
-    /// 把文本存储里输入法做过的修改转成应用事件。
-    #[cfg(all(windows, feature = "self-drawn-text"))]
     fn drain_tsf_events(&mut self, hwnd: HWND) {
         let events = crate::text_tsf::take_events();
         for event in events {
@@ -1462,7 +1445,6 @@ impl AppWindow {
         self.drain_tsf_events(hwnd);
         self.apply_ime_caret(hwnd);
         self.apply_ime_disabled(hwnd, ctx.ime_disabled.get());
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         {
             if crate::text_edit::tsf::take_profile_changed() {
                 self.sync_ime_backend(hwnd);
@@ -1542,7 +1524,6 @@ impl AppWindow {
             return;
         }
         self.ime_disabled = disabled;
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         if disabled {
             // 数字框不接输入法：把 TSF 文档也收掉，否则输入法仍会把键写进文本存储。
             self.tsf = None;
@@ -1550,7 +1531,6 @@ impl AppWindow {
         unsafe {
             if disabled {
                 self.saved_ime_context = ImmAssociateContext(hwnd, HIMC::default());
-                #[cfg(feature = "self-drawn-text")]
                 crate::text_tsf::debug_log(|| {
                     format!(
                         "禁用输入法上下文，保存的 HIMC 有效：{}",
@@ -1560,7 +1540,6 @@ impl AppWindow {
             } else {
                 let previous = self.saved_ime_context;
                 self.saved_ime_context = HIMC::default();
-                #[cfg(feature = "self-drawn-text")]
                 crate::text_tsf::debug_log(|| "恢复输入法上下文".to_owned());
                 if previous.is_invalid() {
                     let context = ImmCreateContext();
@@ -1572,7 +1551,6 @@ impl AppWindow {
                 }
             }
         }
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         if !disabled {
             // 离开数字框后按当前输入法重新建 TSF 会话。
             self.sync_ime_backend(hwnd);
@@ -1601,7 +1579,6 @@ impl AppWindow {
         unsafe {
             let _ = ClientToScreen(hwnd, &mut client_origin);
         }
-        #[cfg(feature = "self-drawn-text")]
         crate::text_tsf::set_transform(scale, margin, (client_origin.x, client_origin.y));
         let screen_rect = RECT {
             left: screen.x,
@@ -1614,7 +1591,6 @@ impl AppWindow {
             return;
         }
         self.ime_caret_applied = Some((screen_rect.left, screen_rect.top, screen_rect.bottom));
-        #[cfg(feature = "self-drawn-text")]
         crate::text_tsf::debug_log(|| {
             format!(
                 "apply_ime_caret：内容 ({x:.1},{y:.1}) 高 {height:.1} dpi {dpi} margin {margin} → 客户 ({},{}) 屏幕 l/t/b ({},{},{})",
@@ -1627,10 +1603,8 @@ impl AppWindow {
             let _ = SetCaretPos(point.x, point.y);
             let _ = HideCaret(Some(hwnd));
         }
-        #[cfg(feature = "self-drawn-text")]
         crate::text_tsf::set_caret_rect(screen_rect);
         // IME 收到布局 / 选区变化后会重新调 `GetTextExt`，候选窗跟着自绘光标走。
-        #[cfg(all(windows, feature = "self-drawn-text"))]
         if let Some(tsf) = &self.tsf {
             tsf._store.notify_layout();
             tsf._store.notify_selection();
@@ -2730,7 +2704,6 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_KEYDOWN | WM_KEYUP => {
-            #[cfg(all(windows, feature = "self-drawn-text"))]
             {
                 let eaten = route_tsf_key(hwnd, message, wparam, lparam);
                 if message == WM_KEYDOWN {
@@ -2772,7 +2745,6 @@ unsafe extern "system" fn wndproc(
                     .flatten()
                     .filter(|text| !text.is_empty());
                 if let Some(text) = result {
-                    #[cfg(feature = "self-drawn-text")]
                     crate::text_tsf::debug_log(|| format!("IMM32 提交 {text:?}"));
                     with_window(hwnd, |window| {
                         window.push(hwnd, AppEvent::ImeCommit(text));
@@ -2781,7 +2753,6 @@ unsafe extern "system" fn wndproc(
                     });
                 } else if flags & GCS_COMPSTR.0 != 0 {
                     let text = composition_string(himc, GCS_COMPSTR).unwrap_or_default();
-                    #[cfg(feature = "self-drawn-text")]
                     crate::text_tsf::debug_log(|| format!("IMM32 组合 {text:?}"));
                     with_window(hwnd, |window| window.push(hwnd, AppEvent::ImePreedit(text)));
                 }
@@ -2815,7 +2786,6 @@ unsafe extern "system" fn wndproc(
         WM_CHAR | WM_IME_CHAR => {
             let mut suppressed = false;
             with_window(hwnd, |window| {
-                #[cfg(all(windows, feature = "self-drawn-text"))]
                 if std::mem::take(&mut window.ime_key_eaten) {
                     suppressed = true;
                 }
@@ -2824,14 +2794,12 @@ unsafe extern "system" fn wndproc(
                     .is_some_and(|until| Instant::now() < until);
             });
             if suppressed {
-                #[cfg(all(windows, feature = "self-drawn-text"))]
                 crate::text_tsf::debug_log(|| format!("WM_CHAR {} 被屏蔽", wparam.0));
                 return LRESULT(0);
             }
             if let Some(text) = char::from_u32(wparam.0 as u32)
                 && !text.is_control()
             {
-                #[cfg(all(windows, feature = "self-drawn-text"))]
                 crate::text_tsf::debug_log(|| format!("WM_CHAR {text:?} → 插入正文"));
                 with_window(hwnd, |window| {
                     window.push(hwnd, AppEvent::Text(text.to_string()))
@@ -2848,15 +2816,12 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_INPUTLANGCHANGE => {
-            #[cfg(all(windows, feature = "self-drawn-text"))]
             with_window(hwnd, |window| window.sync_ime_backend(hwnd));
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let focused = message == WM_SETFOCUS;
-            #[cfg(all(windows, feature = "self-drawn-text"))]
             crate::text_tsf::debug_log(|| format!("窗口焦点：{focused} hwnd={}", hwnd.0 as isize));
-            #[cfg(all(windows, feature = "self-drawn-text"))]
             with_window(hwnd, |window| {
                 if focused {
                     // 切走再切回来时输入法可能已经变了，重新选后端。
@@ -3108,7 +3073,6 @@ fn shape_bounds(shape: &HitShape) -> Option<(f32, f32, f32, f32)> {
 }
 
 /// 自绘编辑框的 TSF 会话是否在跑；在跑时不再走主窗口的 IMM32 兼容层。
-#[cfg(all(windows, feature = "self-drawn-text"))]
 fn tsf_active(hwnd: HWND) -> bool {
     with_window_value(hwnd, |window| window.tsf.is_some()).unwrap_or(false)
 }
@@ -3118,12 +3082,6 @@ fn ime_caret_ready(hwnd: HWND) -> bool {
     with_window_value(hwnd, |window| window.ime_caret.is_some()).unwrap_or(false)
 }
 
-#[cfg(not(all(windows, feature = "self-drawn-text")))]
-fn tsf_active(_hwnd: HWND) -> bool {
-    false
-}
-
-#[cfg(all(windows, feature = "self-drawn-text"))]
 fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     // 只有自绘编辑框拿到焦点时才把按键交给 TSF，否则普通快捷键会被输入法截走。
     let (focused, has_tsf, eaten) = with_window_value(hwnd, |window| {

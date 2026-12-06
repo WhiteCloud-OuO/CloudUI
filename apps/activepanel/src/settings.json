@@ -30,12 +30,6 @@
         "selection_color": "#FFFFFFFF"
       },
       {
-        "type": "text_edit",
-        "name": "count",
-        "text": "{{count}}",
-        "numeric_mode": true
-      },
-      {
         "type": "text_box",
         "name": "detail",
         "text": "多行文本：第一行\n第二行，用来验证自动换行和 Enter。",

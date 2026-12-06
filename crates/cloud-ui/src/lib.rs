@@ -24,7 +24,6 @@ pub mod app_layout;
 pub mod auxiliary;
 #[cfg(windows)]
 pub mod auxiliary_window_template;
-#[cfg(all(windows, feature = "self-drawn-text"))]
 mod clipboard;
 #[cfg(windows)]
 mod current;
@@ -43,7 +42,6 @@ pub mod painter;
 #[cfg(windows)]
 pub(crate) mod text_edit;
 mod text_list;
-#[cfg(all(windows, feature = "self-drawn-text"))]
 mod text_tsf;
 #[cfg(windows)]
 pub mod view;

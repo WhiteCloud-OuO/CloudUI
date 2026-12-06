@@ -31,6 +31,14 @@
         "text": "共享 data note：{{note}}",
         "style": "muted"
       },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 10 },
+        "children": [
+          { "type": "label", "text": "数字模式：", "style": "muted" },
+          { "type": "text_edit", "name": "count", "text": "{{count}}", "numeric_mode": true }
+        ]
+      },
       { "type": "spacer", "width": 0, "height": 16 },
       {
         "type": "label",

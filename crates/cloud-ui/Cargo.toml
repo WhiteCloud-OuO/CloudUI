@@ -40,6 +40,3 @@ windows-core.workspace = true
 [lints]
 workspace = true
 
-[features]
-# 实验性：JSON `text_edit` 使用自绘编辑框（暂无 IME；默认关闭）。
-self-drawn-text = []

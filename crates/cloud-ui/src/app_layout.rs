@@ -40,7 +40,6 @@ use std::time::{Duration, Instant};
 use cloud_ui_core::{Edges, GridTrack, NodeId, Rect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(feature = "self-drawn-text")]
 use windows::Win32::Foundation::HWND;
 
 use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
@@ -217,19 +216,14 @@ struct LayoutState {
     /// 最近一次按下的面板；键盘移动 / 缩放作用在它上面。
     focused_panel: Option<String>,
     /// 实验性自绘编辑框：控件名 → 编辑状态。
-    #[cfg(feature = "self-drawn-text")]
     text_edits: HashMap<String, TextEditState>,
     /// 实验性自绘编辑框的当前焦点。
-    #[cfg(feature = "self-drawn-text")]
     focused_text: Option<String>,
     /// 自绘编辑框的拖选状态：(控件名, 锚点)。
-    #[cfg(feature = "self-drawn-text")]
     text_drag: Option<(String, usize)>,
     /// 上一次点击编辑框，用于双击选词。
-    #[cfg(feature = "self-drawn-text")]
     last_text_click: Option<(String, Instant, (f32, f32))>,
     /// 光标闪烁起点。
-    #[cfg(feature = "self-drawn-text")]
     caret_epoch: Option<Instant>,
     events: Vec<LayoutEvent>,
 }
@@ -265,8 +259,6 @@ struct PanelResize {
     origin: Rect,
     edges: ResizeEdges,
 }
-
-#[cfg(feature = "self-drawn-text")]
 struct TextEditState {
     editor: std::rc::Rc<std::cell::RefCell<cloud_ui_text::Editor>>,
     geometry: std::rc::Rc<crate::view::text_edit::TextGeometry>,
@@ -279,8 +271,6 @@ struct TextEditState {
     /// IMM32 组合串在正文里的字节范围（组合串当正文插入，避免压住后面的字）。
     preedit: Option<std::ops::Range<usize>>,
 }
-
-#[cfg(feature = "self-drawn-text")]
 impl LayoutState {
     /// 取（或建）自绘编辑状态，并把 data 里的文本同步进编辑器。
     fn text_editor(
@@ -1246,7 +1236,6 @@ impl AppLayout {
         if self.has_panel_animation() {
             ctx.request_redraw();
         }
-        #[cfg(feature = "self-drawn-text")]
         {
             ctx.set_ime_caret(self.text_caret_area());
             ctx.set_ime_disabled(self.numeric_text_focus());
@@ -1261,7 +1250,6 @@ impl AppLayout {
     }
 
     /// 递归找当前获得焦点的自绘编辑框光标区域（窗口坐标）。
-    #[cfg(feature = "self-drawn-text")]
     fn text_caret_area(&self) -> Option<(f32, f32, f32, f32)> {
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
@@ -1283,7 +1271,6 @@ impl AppLayout {
     }
 
     /// 递归判断是否有自绘编辑框持有焦点。
-    #[cfg(feature = "self-drawn-text")]
     fn has_text_focus(&self) -> bool {
         self.state.focused_text.is_some()
             || self
@@ -1294,7 +1281,6 @@ impl AppLayout {
     }
 
     /// 指针是否落在某个自绘编辑框里（含子页面）。
-    #[cfg(feature = "self-drawn-text")]
     fn has_text_edit_at(&self, point: (f32, f32)) -> bool {
         if self
             .state
@@ -1313,7 +1299,6 @@ impl AppLayout {
     }
 
     /// 递归判断当前焦点是否在数字编辑框上（窗口壳据此禁用输入法）。
-    #[cfg(feature = "self-drawn-text")]
     fn numeric_text_focus(&self) -> bool {
         if let Some(name) = &self.state.focused_text {
             return self
@@ -1329,7 +1314,6 @@ impl AppLayout {
     }
 
     /// 把获得焦点的编辑框文本与选区同步给 TSF 文本存储。
-    #[cfg(feature = "self-drawn-text")]
     pub(crate) fn sync_text_store(&self) {
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
@@ -1449,7 +1433,6 @@ impl AppLayout {
     fn handle_at(&mut self, ctx: &Context, event: &AppEvent, offset: (f32, f32), set_cursor: bool) {
         let translated = translate_event(event, -offset.0, -offset.1);
         let event = translated.as_ref().unwrap_or(event);
-        #[cfg(feature = "self-drawn-text")]
         if self.handle_self_drawn_text(
             ctx.shift_down(),
             ctx.ctrl_down(),
@@ -1485,7 +1468,6 @@ impl AppLayout {
             );
             panel.layout.handle_at(ctx, event, child_offset, false);
         }
-        #[cfg(feature = "self-drawn-text")]
         if set_cursor
             && let AppEvent::MouseMoved { x, y } = event
             && self.has_text_edit_at((*x, *y))
@@ -1554,7 +1536,6 @@ impl AppLayout {
     }
 
     /// 实验性自绘编辑框：鼠标按下时聚焦并按命中位置放光标。
-    #[cfg(feature = "self-drawn-text")]
     fn press_text_edit(&mut self, point: (f32, f32)) {
         let found = self
             .state
@@ -1615,8 +1596,6 @@ impl AppLayout {
         self.state.last_text_click = Some((name, now, point));
         self.state.caret_epoch = Some(now);
     }
-
-    #[cfg(feature = "self-drawn-text")]
     fn text_edit_target(
         &self,
         name: &str,
@@ -1633,7 +1612,6 @@ impl AppLayout {
     }
 
     /// 失去焦点时按属性决定是否清掉选中文本；光标位置保留。
-    #[cfg(feature = "self-drawn-text")]
     fn collapse_selection_on_blur(&mut self, name: &str) {
         let Some(state) = self.state.text_edits.get(name) else {
             return;
@@ -1647,8 +1625,6 @@ impl AppLayout {
             editor.set_cursor(cloud_ui_text::Cursor::at(caret));
         }
     }
-
-    #[cfg(feature = "self-drawn-text")]
     fn focus_text(&mut self, name: &str) {
         if self.state.focused_text.as_deref() == Some(name) {
             return;
@@ -1668,7 +1644,6 @@ impl AppLayout {
     }
 
     /// 实验性自绘编辑框：焦点、文本输入与基础编辑键。返回 `true` 表示事件已消费。
-    #[cfg(feature = "self-drawn-text")]
     fn handle_self_drawn_text(
         &mut self,
         shift: bool,
@@ -2787,7 +2762,6 @@ fn build_node(
             style.selection_color = *selection_color;
             style.opacity = *opacity;
             style.line_spacing = *line_spacing;
-            #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
                 let (editor, geometry) =
@@ -2804,8 +2778,6 @@ fn build_node(
                     false,
                 );
             }
-            #[cfg(not(feature = "self-drawn-text"))]
-            view.text_edit(name, resolve(text, data), style);
         }
         Node::TextBox {
             name,
@@ -2827,7 +2799,6 @@ fn build_node(
             style.selection_color = *selection_color;
             style.opacity = *opacity;
             style.line_spacing = *line_spacing;
-            #[cfg(feature = "self-drawn-text")]
             {
                 let text = resolve(text, data);
                 let (editor, geometry) = state.text_editor(name, &text, false, &style, true);
@@ -2843,8 +2814,6 @@ fn build_node(
                     true,
                 );
             }
-            #[cfg(not(feature = "self-drawn-text"))]
-            view.text_box(name, resolve(text, data), style);
         }
         Node::RadioButton {
             name,
@@ -5816,7 +5785,7 @@ mod tests {
             .expect("淡入起点");
         layout.finish_panel_animations(fade + PANEL_CONTENT_FADE + Duration::from_millis(1));
         assert!(layout.state.panels["settings"].fade_started.is_none());
-        let expected = usize::from(!cfg!(feature = "self-drawn-text"));
+        let expected = 0;
         assert_eq!(
             panel_view(&mut layout, &serde_json::json!({}))
                 .text_edits()
@@ -5906,8 +5875,6 @@ mod tests {
         assert_eq!(panel.visual_rect(end), panel.rect);
         assert!(panel.visual_collapsed(end));
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn self_drawn_text_edit_builds_and_handles_typing() {
         let mut layout = AppLayout::parse(
@@ -5955,8 +5922,6 @@ mod tests {
             LayoutEvent::TextChanged { name, text } if name == "input" && text == "abc"
         )));
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn self_drawn_text_edit_mouse_positions_and_drags() {
         let mut layout = AppLayout::parse(
@@ -5990,8 +5955,6 @@ mod tests {
         assert!(editor.cursor().has_selection());
         assert_eq!(editor.cursor().selection().end, editor.text().len());
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn self_drawn_text_edit_ime_preedit_and_commit() {
         let mut layout = AppLayout::parse(
@@ -6042,8 +6005,6 @@ mod tests {
             LayoutEvent::TextChanged { name, text } if name == "input" && text == "ab你"
         )));
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn ime_preedit_updates_replace_the_previous_composition() {
         let mut layout = AppLayout::parse(
@@ -6087,8 +6048,6 @@ mod tests {
         let editor = layout.state.text_edits["input"].editor.borrow();
         assert_eq!(editor.text(), "ab");
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn tsf_store_offsets_are_bytes_not_utf16() {
         let mut layout = AppLayout::parse(
@@ -6125,8 +6084,6 @@ mod tests {
         assert_eq!(editor.text(), "云你好朵");
         assert_eq!(editor.cursor().caret, 9, "偏移按字节解释，不能再当 UTF-16");
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn numeric_text_edit_disables_ime_and_rejects_letters() {
         let mut layout = AppLayout::parse(
@@ -6180,8 +6137,6 @@ mod tests {
         );
         assert!(layout.text_caret_area().is_some(), "普通编辑框仍接 IME");
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn blur_clears_selection_by_default() {
         let mut layout = AppLayout::parse(
@@ -6217,8 +6172,6 @@ mod tests {
         assert!(!editor.cursor().has_selection(), "缺省取消选中");
         assert_eq!(editor.cursor().caret, 3, "光标位置保留");
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn blur_keeps_selection_when_requested_and_parses_style_attributes() {
         let mut layout = AppLayout::parse(
@@ -6270,8 +6223,6 @@ mod tests {
         assert_eq!(state.style.opacity, 128);
         assert_eq!(state.style.line_spacing, 10);
     }
-
-    #[cfg(feature = "self-drawn-text")]
     #[test]
     fn self_drawn_text_edit_applies_tsf_store_event() {
         let mut layout = AppLayout::parse(

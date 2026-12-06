@@ -30,13 +30,11 @@ thread_local! {
 }
 
 /// 监听线程级输入法切换；IMM32 后端也用得上（切回 TSF 输入法要立刻换回来）。
-#[cfg_attr(not(feature = "self-drawn-text"), allow(dead_code))]
 pub(crate) fn watch_profile_changes() {
     let _ = TsfThread::get();
 }
 
 /// 这一次拿到切换通知后清掉标记。
-#[cfg_attr(not(feature = "self-drawn-text"), allow(dead_code))]
 pub(crate) fn take_profile_changed() -> bool {
     PROFILE_CHANGED.with(|flag| flag.replace(false))
 }
@@ -134,7 +132,6 @@ impl TsfThread {
 }
 
 /// 当前键盘输入法 profile 的 CLSID；拿不到为 `None`。
-#[cfg_attr(not(feature = "self-drawn-text"), allow(dead_code))]
 pub(crate) fn active_profile_clsid() -> Option<windows::core::GUID> {
     let manager: ITfInputProcessorProfileMgr =
         unsafe { CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) }
@@ -145,7 +142,6 @@ pub(crate) fn active_profile_clsid() -> Option<windows::core::GUID> {
 }
 
 /// 当前键盘输入法的 TSF profile（调试日志用）。
-#[cfg_attr(not(feature = "self-drawn-text"), allow(dead_code))]
 pub(crate) fn active_profile() -> String {
     let manager: ITfInputProcessorProfileMgr = match unsafe {
         CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)
