@@ -131,6 +131,7 @@ pub(crate) fn sync(name: &str, text: &str, anchor: usize, caret: usize) -> bool 
         if mirror.name.as_deref() != Some(name) {
             mirror.name = Some(name.to_owned());
             mirror.pending = false;
+            debug_log(|| format!("文本存储焦点：{name}"));
         }
         if mirror.pending && mirror.text != text {
             return false;
@@ -150,7 +151,9 @@ pub(crate) fn sync(name: &str, text: &str, anchor: usize, caret: usize) -> bool 
 pub(crate) fn clear_focus() {
     MIRROR.with(|mirror| {
         let mut mirror = mirror.borrow_mut();
-        mirror.name = None;
+        if mirror.name.take().is_some() {
+            debug_log(|| "文本存储焦点：清空".to_owned());
+        }
         mirror.pending = false;
     });
     RECT_AT.with(|slot| *slot.borrow_mut() = None);
@@ -238,13 +241,13 @@ pub(crate) fn debug_log(message: impl FnOnce() -> String) {
     if !*ENABLED.get_or_init(|| std::env::var_os("CLOUDUI_IME_DEBUG").is_some()) {
         return;
     }
-    let path = std::env::temp_dir().join("cloudui-ime.log");
+    let path = std::env::temp_dir().join(format!("cloudui-ime.{}.log", std::process::id()));
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
-        let _ = writeln!(file, "[pid {}] {}", std::process::id(), message());
+        let _ = writeln!(file, "{}", message());
     }
 }
 

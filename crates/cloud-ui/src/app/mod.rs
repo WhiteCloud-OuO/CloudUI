@@ -836,7 +836,9 @@ fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
     let store_unknown: windows::core::IUnknown = store.to_interface();
     match crate::text_edit::tsf::TsfContext::create_document(hwnd, &store_unknown) {
         Ok(context) => {
-            crate::text_tsf::debug_log(|| "自绘编辑框 TSF 会话已创建".to_owned());
+            crate::text_tsf::debug_log(|| {
+                format!("自绘编辑框 TSF 会话已创建 hwnd={}", hwnd.0 as isize)
+            });
             Some(SelfDrawnTsf {
                 context,
                 _store: store,
@@ -1248,6 +1250,13 @@ impl AppWindow {
                             caret,
                         },
                     );
+                }
+                crate::text_tsf::StoreEvent::Edited {
+                    name: None, text, ..
+                } => {
+                    crate::text_tsf::debug_log(|| {
+                        format!("TSF 文本改动没有焦点控件，丢弃 {text:?}")
+                    });
                 }
                 _ => {}
             }
@@ -2715,6 +2724,8 @@ unsafe extern "system" fn wndproc(
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let focused = message == WM_SETFOCUS;
+            #[cfg(all(windows, feature = "self-drawn-text"))]
+            crate::text_tsf::debug_log(|| format!("窗口焦点：{focused} hwnd={}", hwnd.0 as isize));
             #[cfg(all(windows, feature = "self-drawn-text"))]
             with_window(hwnd, |window| {
                 if let Some(tsf) = &window.tsf {
