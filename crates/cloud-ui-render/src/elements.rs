@@ -21,6 +21,18 @@ pub trait TextElement {
     /// 按 `style` 在 `(x, y)`（行框左上角）画一段，返回这段的宽度。
     fn text(&mut self, text: &str, style: &TextStyle, x: f32, y: f32) -> f32;
 
+    /// 画一整行，并按字节范围给字形换颜色；默认忽略范围，退回普通文字。
+    fn text_spans(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        x: f32,
+        y: f32,
+        _spans: &[(std::ops::Range<usize>, crate::Color)],
+    ) -> f32 {
+        self.text(text, style, x, y)
+    }
+
     /// 只量不画（排版要先知道宽度）；宽度与 [`Self::text`] 返回的那个一致。
     fn measure(&self, text: &str, style: &TextStyle) -> TextSize;
 

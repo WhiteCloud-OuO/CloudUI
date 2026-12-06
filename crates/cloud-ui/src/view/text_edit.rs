@@ -535,71 +535,34 @@ fn add_self_drawn_impl(
             color: selection_background,
         });
     }
-    for (index, line) in layout.lines.iter().enumerate() {
+    for line in &layout.lines {
         let text = &display[line.start..line.end];
         if text.is_empty() {
             continue;
         }
-        // RTL 行按逻辑位置切成多段会破坏 bidi 的视觉顺序；整行一次绘制，
-        // 选区只画背景，文字颜色暂不区分选中 / 未选中。
-        if layout.line_is_rtl(index) {
-            children.push(Element::Text {
-                x: -scroll_x,
-                y: top_inner + line.y - scroll,
-                text: text.to_owned(),
-                size: style.size,
-                slot: style.font,
-                family: style.family.clone(),
-                ligatures,
-                color: text_color,
-                italic: false,
-            });
-            continue;
-        }
-        // 选区内的文字用独立的选中色，其余用正文色。
-        // 连字字形不能只切一半：选区边界对齐到簇边界。
-        let raw_start = selection.start.max(line.start).min(line.end);
-        let raw_end = selection.end.max(raw_start).min(line.end);
-        let (selected_start, selected_end) = if raw_end > raw_start {
-            (
-                layout.cluster_floor(index, raw_start),
-                layout.cluster_ceil(index, raw_end),
-            )
-        } else {
-            (raw_start, raw_start)
-        };
-        let mut cuts = vec![line.start];
-        if selected_start > line.start {
-            cuts.push(selected_start);
-        }
+        // 整行一次绘制，由渲染器重新整形并逐字形上色；
+        // 这样连字 / bidi 的视觉顺序不会被选区切分破坏。
+        let mut spans = Vec::new();
+        let selected_start = selection.start.max(line.start).min(line.end);
+        let selected_end = selection.end.max(selected_start).min(line.end);
         if selected_end > selected_start {
-            cuts.push(selected_end);
+            spans.push((
+                selected_start - line.start..selected_end - line.start,
+                selection_text,
+            ));
         }
-        if line.end > *cuts.last().unwrap_or(&line.start) {
-            cuts.push(line.end);
-        }
-        for pair in cuts.windows(2) {
-            let (from, to) = (pair[0], pair[1]);
-            if from >= to {
-                continue;
-            }
-            let x = layout.stops[index]
-                .iter()
-                .find(|stop| stop.pos == from)
-                .map_or(0.0, |stop| stop.x);
-            let selected = from >= selected_start && from < selected_end;
-            children.push(Element::Text {
-                x: x - scroll_x,
-                y: top_inner + line.y - scroll,
-                text: display[from..to].to_owned(),
-                size: style.size,
-                slot: style.font,
-                family: style.family.clone(),
-                ligatures,
-                color: if selected { selection_text } else { text_color },
-                italic: false,
-            });
-        }
+        children.push(Element::ShapedText {
+            x: -scroll_x,
+            y: top_inner + line.y - scroll,
+            text: text.to_owned(),
+            size: style.size,
+            line_height,
+            slot: style.font,
+            family: style.family.clone(),
+            ligatures,
+            color: text_color,
+            spans,
+        });
     }
     let mut caret_x = layout.caret.x;
     if let Some(preedit) = editor.preedit() {
@@ -971,7 +934,7 @@ mod tests {
             .children
             .iter()
             .find_map(|element| match element {
-                cloud_ui_render::Element::Text { x, .. } => Some(*x),
+                cloud_ui_render::Element::ShapedText { x, .. } => Some(*x),
                 _ => None,
             })
             .expect("正文元素");
@@ -1043,17 +1006,22 @@ mod tests {
             })
             .expect("自绘编辑框面板");
         let content = content_panel(panel);
-        let color_of = |text: &str| {
+        let color_at = |offset: usize| {
             content.children.iter().find_map(|element| match element {
-                cloud_ui_render::Element::Text {
-                    text: value, color, ..
-                } if value == text => Some(*color),
+                cloud_ui_render::Element::ShapedText {
+                    text, color, spans, ..
+                } if text == "abc" => Some(
+                    spans
+                        .iter()
+                        .find(|(range, _)| range.contains(&offset))
+                        .map_or(*color, |(_, color)| *color),
+                ),
                 _ => None,
             })
         };
-        assert_eq!(color_of("a"), Some(Color::rgb(10, 20, 30)));
-        assert_eq!(color_of("b"), Some(Color::rgb(200, 210, 220)));
-        assert_eq!(color_of("c"), Some(Color::rgb(10, 20, 30)));
+        assert_eq!(color_at(0), Some(Color::rgb(10, 20, 30)));
+        assert_eq!(color_at(1), Some(Color::rgb(200, 210, 220)));
+        assert_eq!(color_at(2), Some(Color::rgb(10, 20, 30)));
     }
 
     #[test]
@@ -1091,7 +1059,9 @@ mod tests {
             .children
             .iter()
             .filter_map(|element| match element {
-                cloud_ui_render::Element::Text { y, text, .. } if !text.is_empty() => Some(*y),
+                cloud_ui_render::Element::ShapedText { y, text, .. } if !text.is_empty() => {
+                    Some(*y)
+                }
                 _ => None,
             })
             .collect();
@@ -1249,7 +1219,7 @@ mod tests {
         let content = content_panel(panel);
         assert!(content.children.iter().any(|element| matches!(
             element,
-            cloud_ui_render::Element::Text { text, .. } if text == "hi"
+            cloud_ui_render::Element::ShapedText { text, .. } if text == "hi"
         )));
         assert!(content.children.iter().any(|element| matches!(
             element,

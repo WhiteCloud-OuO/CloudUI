@@ -149,17 +149,34 @@ pub fn layout_shaped(
     for (index, line) in lines.iter().enumerate() {
         let raw_start = range.start.max(line.start).min(line.end);
         let raw_end = range.end.min(line.end).max(raw_start);
-        if raw_end > raw_start {
-            // 连字时一个字形簇无法只高亮一部分：选区对齐到簇边界。
-            let bounds = &clusters[index];
-            let start = cluster_floor(bounds, raw_start);
-            let end = cluster_ceil(bounds, raw_end);
-            let a = x_at(&stops[index], start);
-            let b = x_at(&stops[index], end);
+        if raw_end <= raw_start {
+            continue;
+        }
+        // 按字形簇与选区的交集生成视觉矩形；RTL / 混合 bidi 可能得到多段。
+        let mut intervals: Vec<(f32, f32)> = Vec::new();
+        for glyph in &shaped.lines[index].glyphs {
+            let start = glyph.start.max(line.start).min(line.end);
+            let end = glyph.end.max(start).min(line.end);
+            if start < raw_end && end > raw_start {
+                intervals.push((glyph.x, glyph.x + glyph.width));
+            }
+        }
+        intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut merged: Vec<(f32, f32)> = Vec::new();
+        for (left, right) in intervals {
+            if let Some(last) = merged.last_mut()
+                && left <= last.1 + 0.5
+            {
+                last.1 = last.1.max(right);
+                continue;
+            }
+            merged.push((left, right));
+        }
+        for (left, right) in merged {
             selection.push(LayoutRect {
-                x: a.min(b),
+                x: left,
                 y: line.y,
-                width: (a - b).abs(),
+                width: (right - left).max(0.0),
                 height: line_height,
             });
         }
@@ -615,6 +632,39 @@ mod tests {
         editor.set_cursor(Cursor::span(0, 1));
         let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
         assert!(layout.selection[0].width > 0.0, "RTL 选区宽度不能为负");
+    }
+
+    #[test]
+    fn mixed_bidi_selection_can_produce_multiple_rects() {
+        let shaped = ShapedText {
+            lines: vec![ShapedLine {
+                start: 0,
+                end: 2,
+                y: 0.0,
+                width: 30.0,
+                rtl: false,
+                glyphs: vec![
+                    ShapedGlyph {
+                        start: 0,
+                        end: 1,
+                        x: 0.0,
+                        width: 10.0,
+                        rtl: false,
+                    },
+                    ShapedGlyph {
+                        start: 1,
+                        end: 2,
+                        x: 20.0,
+                        width: 10.0,
+                        rtl: true,
+                    },
+                ],
+            }],
+        };
+        let mut editor = Editor::new("ab");
+        editor.set_cursor(Cursor::span(0, 2));
+        let layout = layout_shaped(&editor, style(100.0, false), |_, _| shaped.clone());
+        assert_eq!(layout.selection.len(), 2, "两段视觉不连续的选区");
     }
 
     #[test]

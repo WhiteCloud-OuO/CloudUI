@@ -109,6 +109,19 @@ impl TextElement for Render {
             .draw(&mut self.canvas, text, style, x, y)
     }
 
+    fn text_spans(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        x: f32,
+        y: f32,
+        spans: &[(std::ops::Range<usize>, Color)],
+    ) -> f32 {
+        self.text
+            .borrow_mut()
+            .draw_spans(&mut self.canvas, text, style, x, y, spans)
+    }
+
     fn measure(&self, text: &str, style: &TextStyle) -> TextSize {
         Render::measure(self, text, style)
     }

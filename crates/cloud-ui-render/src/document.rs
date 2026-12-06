@@ -8,6 +8,7 @@
 //! 内容变了就整份替换（没有「只改某一个元素」的口子）—— 与窗口的渲染模型一致：一块内存区域 = 一帧。
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -768,6 +769,23 @@ pub enum Element {
         italic: bool,
     },
 
+    /// 一整行整形后的文字：渲染器重新整形后按字节范围逐个字形选颜色。
+    ///
+    /// 用于编辑框的选区着色：不在字节边界切分文字，避免破坏连字 / bidi 视觉顺序。
+    ShapedText {
+        x: f32,
+        y: f32,
+        text: String,
+        size: f32,
+        line_height: f32,
+        slot: FontSlot,
+        family: Option<String>,
+        ligatures: bool,
+        color: Color,
+        /// 选中文字的字节范围（相对 `text`）与文字颜色。
+        spans: Vec<(Range<usize>, Color)>,
+    },
+
     /// 带完整 `TextStyle` 的文字：内部录制候选窗口时用，保证字族 / 行高 / 删除线 /
     /// 下划线 / gamma 与原绘制完全一致；脚本的 `text` 仍走 [`Element::Text`]。
     StyledText {
@@ -1281,6 +1299,30 @@ impl std::fmt::Debug for Element {
                 .field("slot", slot)
                 .field("color", color)
                 .field("italic", italic)
+                .finish(),
+            Self::ShapedText {
+                x,
+                y,
+                text,
+                size,
+                line_height,
+                slot,
+                family,
+                ligatures,
+                color,
+                spans,
+            } => f
+                .debug_struct("ShapedText")
+                .field("x", x)
+                .field("y", y)
+                .field("text", text)
+                .field("size", size)
+                .field("line_height", line_height)
+                .field("slot", slot)
+                .field("family", family)
+                .field("ligatures", ligatures)
+                .field("color", color)
+                .field("spans", spans)
                 .finish(),
             Self::StyledText {
                 x,

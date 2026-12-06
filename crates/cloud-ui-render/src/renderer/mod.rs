@@ -1170,6 +1170,27 @@ fn draw_element(
                 font.line_height / scale,
             )))
         }
+        Element::ShapedText {
+            x,
+            y,
+            text,
+            size,
+            line_height,
+            slot,
+            family,
+            ligatures,
+            color,
+            spans,
+        } => {
+            let font = FontSpec::new(*size, *line_height).scaled(scale);
+            let mut style = TextStyle::new(font, *size, *color, m.theme.text_gamma);
+            style.family = family
+                .clone()
+                .or_else(|| document::family_for(m.theme, *slot).cloned());
+            style.ligatures = *ligatures;
+            let width = render.text_spans(text, &style, x_at(*x), y_at(*y), spans) / scale;
+            Some(HitShape::Rect(HitRect::new(*x, *y, width, *line_height)))
+        }
         Element::StyledText {
             x,
             y,

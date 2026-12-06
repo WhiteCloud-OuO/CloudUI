@@ -4,6 +4,7 @@ mod size;
 mod style;
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use cloud_ui_text::{ShapedGlyph, ShapedLine, ShapedText};
 use cosmic_text::fontdb::{Family, ID, Query, Stretch, Style, Weight};
@@ -13,6 +14,7 @@ use cosmic_text::{
 };
 
 use crate::canvas::Canvas;
+use crate::color::Color;
 use crate::fonts::{FontLibrary, Trak, UI_FAMILY};
 pub use size::TextSize;
 pub use style::TextStyle;
@@ -185,6 +187,51 @@ impl TextPainter {
         if let Some((line_y, line_w)) = line {
             let thickness = (style.size / 14.0).max(1.0);
             canvas.fill_rect(x, line_y, line_w, thickness, style.color);
+        }
+        width
+    }
+
+    /// 画一整行文字，按字节范围给每个字形选颜色；不切分字符串，保留连字 / bidi 顺序。
+    pub(crate) fn draw_spans(
+        &mut self,
+        canvas: &mut Canvas,
+        text: &str,
+        style: &TextStyle,
+        x: f32,
+        y: f32,
+        spans: &[(Range<usize>, Color)],
+    ) -> f32 {
+        self.shape(text, style);
+        let mut width = 0.0_f32;
+        for run in self.buffer.layout_runs() {
+            let mut tracked = 0.0_f32;
+            for glyph in run.glyphs {
+                let physical = glyph.physical((x + tracked, y), 1.0);
+                tracked += tracking_px(&self.font_system, &mut self.tracking, glyph.font_id, style);
+                let color = spans
+                    .iter()
+                    .find(|(range, _)| glyph.start < range.end && glyph.end > range.start)
+                    .map_or(style.color, |(_, color)| *color);
+                let Some(image) = self
+                    .cache
+                    .get_image(&mut self.font_system, physical.cache_key)
+                else {
+                    continue;
+                };
+                let gx = physical.x + image.placement.left;
+                let gy = run.line_y.round() as i32 + physical.y - image.placement.top;
+                let (w, h) = (image.placement.width, image.placement.height);
+                match image.content {
+                    SwashContent::Mask => {
+                        let table = gamma_table(&mut self.gamma_tables, style.gamma);
+                        let data: Vec<u8> = image.data.iter().map(|&c| table[c as usize]).collect();
+                        canvas.blend_mask(gx, gy, w, h, &data, color);
+                    }
+                    SwashContent::Color => canvas.blend_rgba(gx, gy, w, h, &image.data),
+                    SwashContent::SubpixelMask => {}
+                }
+            }
+            width = width.max(run.line_w + tracked);
         }
         width
     }
