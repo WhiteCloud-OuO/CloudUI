@@ -43,12 +43,12 @@ use serde_json::Value;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
-use crate::app::{AppEvent, Context, CursorKind, Decorations, MouseButton, WindowOptions};
+use crate::app::{AppEvent, Context, CursorKind, MouseButton, WindowOptions};
 use crate::view::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox,
     CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, HEADER_HEIGHT,
     LabelStyle, ListBoxState, ListItem, RESIZE_BORDER, RESIZE_CORNER, ScrollablePageState,
-    StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, View,
+    StackStyle, TableStyle, TextBlockStyle, TextEditStyle, Theme, TitleBarButtons, View,
 };
 use cloud_ui_render::Color;
 use cloud_ui_text::TextType;
@@ -553,10 +553,13 @@ fn start_panel_animation(
 struct WindowSpec {
     title: String,
     size: (f32, f32),
-    decorations: Decorations,
     title_bar: bool,
     caption_height: Option<f32>,
     corner_radius: f32,
+    show_close: bool,
+    show_maximize: bool,
+    show_minimize: bool,
+    allow_resize: bool,
 }
 
 /// 布局节点。
@@ -1300,15 +1303,15 @@ impl AppLayout {
         let mut options = WindowOptions {
             title: self.window.title.clone(),
             size: self.window.size,
-            decorations: self.window.decorations,
             caption_height: self.window.caption_height,
             corner_radius: self.window.corner_radius,
+            show_close: self.window.show_close,
+            show_maximize: self.window.show_maximize,
+            show_minimize: self.window.show_minimize,
+            allow_resize: self.window.allow_resize,
             ..Default::default()
         };
-        if self.window.decorations == Decorations::None
-            && self.window.title_bar
-            && options.caption_height.is_none()
-        {
+        if self.window.title_bar && options.caption_height.is_none() {
             options.caption_height = Some(36.0);
         }
         options
@@ -3015,8 +3018,17 @@ impl AppLayout {
             self.window.corner_radius
         };
         view.background_rounded(theme.background, radius);
-        if self.window.decorations == Decorations::None && self.window.title_bar {
-            view.title_bar(&self.window.title, theme.title_bar(), maximized);
+        if self.window.title_bar {
+            view.title_bar(
+                &self.window.title,
+                theme.title_bar(),
+                maximized,
+                TitleBarButtons {
+                    show_minimize: self.window.show_minimize,
+                    show_maximize: self.window.show_maximize,
+                    show_close: self.window.show_close,
+                },
+            );
         }
         let custom = self.custom.borrow();
         self.state.text_order.clear();
@@ -4107,10 +4119,13 @@ fn default_window() -> WindowSpec {
     WindowSpec {
         title: "CloudUI".to_owned(),
         size: (800.0, 600.0),
-        decorations: Decorations::System,
-        title_bar: false,
+        title_bar: true,
         caption_height: None,
         corner_radius: 12.0,
+        show_close: true,
+        show_maximize: true,
+        show_minimize: true,
+        allow_resize: true,
     }
 }
 
@@ -4124,10 +4139,13 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
         &[
             "title",
             "size",
-            "decorations",
             "title_bar",
             "caption_height",
             "corner_radius",
+            "show_close",
+            "show_maximize",
+            "show_minimize",
+            "allow_resize",
         ],
     )?;
     let title = object
@@ -4150,19 +4168,10 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
             (width, height)
         }
     };
-    let decorations = match object.get("decorations").and_then(Value::as_str) {
-        None | Some("system") => Decorations::System,
-        Some("none") => Decorations::None,
-        Some(other) => {
-            return Err(LayoutError::new(format!(
-                "window.decorations 只支持 \"none\" / \"system\"，读到 {other}"
-            )));
-        }
-    };
     let title_bar = object
         .get("title_bar")
         .and_then(Value::as_bool)
-        .unwrap_or(decorations == Decorations::None);
+        .unwrap_or(true);
     let caption_height = object
         .get("caption_height")
         .map(|value| number(value, "window.caption_height"))
@@ -4175,10 +4184,13 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
     Ok(WindowSpec {
         title,
         size,
-        decorations,
         title_bar,
         caption_height,
         corner_radius,
+        show_close: required_bool(object, "show_close", "window.show_close")?,
+        show_maximize: required_bool(object, "show_maximize", "window.show_maximize")?,
+        show_minimize: required_bool(object, "show_minimize", "window.show_minimize")?,
+        allow_resize: required_bool(object, "allow_resize", "window.allow_resize")?,
     })
 }
 
@@ -5114,6 +5126,20 @@ fn bool_attr(object: &serde_json::Map<String, Value>, key: &str) -> Result<bool,
     bool_attr_or(object, key, false)
 }
 
+/// 必填布尔属性；缺失或类型不对都报错。
+fn required_bool(
+    object: &serde_json::Map<String, Value>,
+    key: &str,
+    field: &str,
+) -> Result<bool, LayoutError> {
+    let value = object
+        .get(key)
+        .ok_or_else(|| LayoutError::new(format!("{field} 是必填字段")))?;
+    value
+        .as_bool()
+        .ok_or_else(|| LayoutError::new(format!("{field} 必须是 true / false")))
+}
+
 fn bool_attr_or(
     object: &serde_json::Map<String, Value>,
     key: &str,
@@ -5294,7 +5320,14 @@ mod tests {
         let layout = AppLayout::parse(
             r##"{
                 "version": 2,
-                "window": { "title": "T", "size": [320, 200], "decorations": "none" },
+                "window": {
+                    "title": "T",
+                    "size": [320, 200],
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true
+                },
                 "page": {
                     "layout": { "direction": "row", "gap": 8, "padding": 12 },
                     "children": [
@@ -5309,6 +5342,63 @@ mod tests {
         assert_eq!(options.title, "T");
         assert_eq!(options.size, (320.0, 200.0));
         assert_eq!(options.caption_height, Some(36.0));
+        assert!(options.show_close);
+        assert!(options.show_maximize);
+        assert!(options.show_minimize);
+        assert!(options.allow_resize);
+    }
+
+    #[test]
+    fn window_buttons_and_resize_can_be_disabled() {
+        let layout = AppLayout::parse(
+            r#"{
+                "window": {
+                    "title": "T",
+                    "show_close": false,
+                    "show_maximize": false,
+                    "show_minimize": false,
+                    "allow_resize": false
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect("layout");
+        let options = layout.window();
+        assert!(!options.show_close);
+        assert!(!options.show_maximize);
+        assert!(!options.show_minimize);
+        assert!(!options.allow_resize);
+    }
+
+    #[test]
+    fn window_buttons_are_required() {
+        let error = AppLayout::parse(
+            r#"{
+                "window": {
+                    "title": "T",
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect_err("allow_resize 必填");
+        assert!(error.to_string().contains("window.allow_resize"));
+
+        let error = AppLayout::parse(
+            r#"{
+                "window": {
+                    "title": "T",
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true
+                },
+                "page": { "children": [] }
+            }"#,
+        )
+        .expect_err("show_close 必填");
+        assert!(error.to_string().contains("window.show_close"));
     }
 
     #[test]
@@ -5666,7 +5756,14 @@ mod tests {
 
     const PANEL_MAIN: &str = r##"{
         "version": 2,
-        "window": { "title": "主窗口", "size": [640, 480] },
+        "window": {
+            "title": "主窗口",
+            "size": [640, 480],
+            "show_close": true,
+            "show_maximize": true,
+            "show_minimize": true,
+            "allow_resize": true
+        },
         "page": {
             "layout": { "direction": "column", "gap": 8 },
             "children": [
@@ -5690,7 +5787,13 @@ mod tests {
 
     const PANEL_SUB: &str = r##"{
         "version": 2,
-        "window": { "title": "设置" },
+        "window": {
+            "title": "设置",
+            "show_close": true,
+            "show_maximize": true,
+            "show_minimize": true,
+            "allow_resize": true
+        },
         "page": {
             "layout": { "direction": "column", "gap": 6 },
             "children": [

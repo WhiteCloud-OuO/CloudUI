@@ -250,7 +250,7 @@ impl QuickFontBox {
                 title: POPUP_LABEL.to_owned(),
                 size: (popup_width(ctx), popup_height(ctx)),
                 min_size: None,
-                decorations: cloud_ui::Decorations::None,
+                allow_resize: false,
                 top_most: true,
                 movable: false,
                 shadow: true,

@@ -44,15 +44,18 @@ pub trait Application {
 
 | 字段 | 缺省 | 意思 |
 |---|---|---|
-| `title` | `"Cloud UI"` | 窗口标题（系统边框时显示，托盘提示缺省也用它） |
+| `title` | `"Cloud UI"` | 窗口标题（自绘标题栏与托盘提示缺省也用它） |
 | `size` | `(800, 600)` | 初始客户区尺寸（点） |
 | `min_size` | `Some((320, 240))` | 最小客户区尺寸；`None` = 不限 |
-| `decorations` | `Decorations::System` | 系统边框 / 标题栏，或完全自绘的无边框分层窗口 |
+| `show_close` | `true` | 是否显示标题栏关闭按钮 |
+| `show_maximize` | `true` | 是否显示标题栏最大化 / 还原按钮 |
+| `show_minimize` | `true` | 是否显示标题栏最小化按钮 |
+| `allow_resize` | `false` | 是否允许鼠标拖拽窗口边缘改变尺寸 |
 | `top_most` | `false` | 置顶 |
-| `movable` | `true` | 是否允许用户拖动 / 缩放窗口；`false` 时忽略标题栏拖动与系统菜单移动 |
-| `shadow` | `true` | 无边框时在内容四周画阴影白边 |
-| `corner_radius` | `12.0` | 无边框时的圆角（点），同时写进主题 |
-| `caption_height` | `None` | 无边框自绘标题栏的拖动区高度（点） |
+| `movable` | `true` | 是否允许用户拖动窗口；`false` 时忽略标题栏拖动与系统菜单移动 |
+| `shadow` | `true` | 是否在内容四周画阴影白边 |
+| `corner_radius` | `12.0` | 窗口圆角（点），同时写进主题 |
+| `caption_height` | `None` | 自绘标题栏的拖动区高度（点） |
 | `tray` | `None` | 创建时注册的通知区域图标与菜单 |
 | `mask` | `None` | 窗口蒙版的初始值 |
 | `render_settings` | 库缺省 | 字体、主题等渲染参数 |
@@ -93,31 +96,28 @@ pub trait Application {
 | `Tray(TrayEvent)` | 托盘单击 / 双击 / 右键 / 菜单项 |
 | `Focused(bool)` | 窗口获得 / 失去焦点 |
 
-## 3. 窗口后端
+## 3. 无边框分层窗口
 
-### 3.1 系统边框
-
-`Decorations::System` 注册普通 `WS_OVERLAPPEDWINDOW | WS_EX_APPWINDOW` 窗口；
-`WM_PAINT` 把 `Document` 渲染成位图后用 `StretchDIBits` 贴到客户区。DPI 按 PerMonitorV2 处理，
-`WM_DPICHANGED` 时按系统建议矩形重排。
-
-### 3.2 无边框分层窗口
-
-`Decorations::None` 使用 `WS_POPUP | WS_EX_LAYERED`：
+所有窗口统一使用 `WS_POPUP | WS_EX_LAYERED`，没有系统标题栏和系统边框：
 
 - 窗口尺寸 = 内容尺寸 + 两侧阴影白边；位图包含白边，`UpdateLayeredWindow` 的目标点是**窗口左上角**，
   传内容区坐标会让窗口每帧往右下漂一个白边宽度；
 - 阴影复用渲染器的 `Shadow::panel()`；圆角与窗口背景同一套几何；
 - 阴影白边内的 `WM_NCHITTEST` 回 `HTTRANSPARENT`，点到阴影等于点穿；
 - 输入坐标统一减去白边再按 DPI 缩放；
-- 最大化时阴影白边按 0 处理，内容贴满工作区；还原后恢复。
+- 最大化时阴影白边按 0 处理，内容贴满工作区；还原后恢复；
+- `allow_resize = true` 时补 `WS_THICKFRAME`，同时 `WM_NCCALCSIZE` 清零非客户区，
+  不出现系统边框；`WM_NCHITTEST` 在内容区四边 / 四角（6 点，按 DPI 缩放）返回
+  `HTLEFT` / `HTTOP` / `HTTOPRIGHT` 等命中码，由系统完成拖拽缩放；
+  `allow_resize = false` 时四边都回 `HTCLIENT`，不会误触缩放。
 
 ## 4. 自绘标题栏
 
-`View::title_bar(title, style, maximized)` 是普通控件，不依赖窗口模板：
+`View::title_bar(title, style, maximized, buttons)` 是普通控件，不依赖窗口模板：
 
-- 标题 + 右侧三个按钮；动作名是 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`，
-  窗口壳拦截这三个保留名字并自动执行最小化 / 最大化切换 / 关闭，应用**不需要**再写
+- 标题 + 右侧窗口按钮；`TitleBarButtons` 的 `show_minimize` / `show_maximize` / `show_close`
+  决定哪些按钮出现在界面上；动作名是 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`，
+  窗口壳拦截这些保留名字并自动执行最小化 / 最大化切换 / 关闭，应用**不需要**再写
   `RegionClicked` 分支；独立窗口和辅助窗口共用同一窗口壳；
 - 最小化 / 最大化 / 还原缺省使用**设备像素字形**：线宽统一为 `round(1.2 × DPI/96)` 个像素，
   不经过 SVG 等比缩放，避免「最小化 2px、最大化 1px」；
@@ -125,8 +125,8 @@ pub trait Application {
 - 设置 `WindowOptions::caption_height` 后，标题栏高度内**没有命中区域**的地方 `WM_NCHITTEST`
   回 `HTCAPTION`（可拖动、双击最大化 / 还原）；落在 `Document.regions` 上的地方回 `HTCLIENT`，
   按钮才能收到点击；标题栏以下照旧 `HTCLIENT`；
-- 无边框窗口带标题栏时补 `WS_MINIMIZEBOX | WS_MAXIMIZEBOX`，不加 `WS_THICKFRAME`，
-  避免系统边框和系统命中区。
+- 标题栏开启（`caption_height` 有值）时按 `show_minimize` / `show_maximize` 补
+  `WS_MINIMIZEBOX` / `WS_MAXIMIZEBOX`；`show_maximize = false` 时双击标题栏也不再最大化。
 
 ## 5. 多窗口
 

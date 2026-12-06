@@ -22,7 +22,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`；
 - `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、`region_screen_rect(name)`、`shadow_margin()`；
 - `AppEvent`：尺寸 / 移动 / 鼠标 / 滚轮 / 键盘 / 字符 / 焦点 / 文本编辑 / 托盘 / 各控件事件；
-- `WindowOptions`：尺寸、最小时尺寸、系统或无边框、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
+- `WindowOptions`：尺寸、最小尺寸、窗口按钮显示开关、缩放开关、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
 
 每个窗口一份 `AppWindow`，按 HWND 存在线程本地表里；`Context::open_window` 可以再开一个普通窗口，共用同一个消息循环。
 
@@ -48,12 +48,12 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 
 ## 窗口与贴图
 
-- `Decorations::System`：普通系统边框窗口，`StretchDIBits` 贴客户区；
-- `Decorations::None`：`WS_POPUP | WS_EX_LAYERED`，四周按 `Shadow::panel().margin()` 留透明边，`UpdateLayeredWindow` 整块贴图；隐藏区域 `WM_NCHITTEST` 返回 `HTTRANSPARENT`；
-- `shadow` / `corner_radius` 控制无边框阴影和可见圆角；
+- 所有窗口统一为 `WS_POPUP | WS_EX_LAYERED`，四周按 `Shadow::panel().margin()` 留透明边，`UpdateLayeredWindow` 整块贴图；隐藏区域 `WM_NCHITTEST` 返回 `HTTRANSPARENT`；
+- `shadow` / `corner_radius` 控制阴影和可见圆角；
 - `caption_height` 决定自绘标题栏拖动区；`TitleBar` 提供最小化 / 最大化 / 关闭按钮，
-  三个按钮由窗口壳自动执行，应用不用处理 `RegionClicked`；
-- `WindowOptions::movable = false` 时 `WM_NCHITTEST` 不返回 `HTCAPTION`，并吞掉 `WM_SYSCOMMAND` 的 `SC_MOVE` / `SC_SIZE`，用来做不可拖动的弹出列表；
+  显示哪些按钮由 `show_minimize` / `show_maximize` / `show_close` 控制，按钮由窗口壳自动执行，应用不用处理 `RegionClicked`；
+- `WindowOptions::movable = false` 时 `WM_NCHITTEST` 不返回 `HTCAPTION`，并吞掉 `WM_SYSCOMMAND` 的 `SC_MOVE`，用来做不可拖动的弹出列表；
+- `allow_resize = true` 时补 `WS_THICKFRAME` 并用 `WM_NCCALCSIZE` 清零非客户区，四边 / 四角 `WM_NCHITTEST` 返回缩放命中码；`false` 时吞掉 `SC_SIZE`；
 - `mask`（`WindowMask`）是一块跟住客户区的分层蒙版窗，用于调暗 / 屏蔽下层；
 - `WM_MOVE` 派 `AppEvent::Moved`，供辅助窗口按 `region_screen_rect` 重新锚定。
 

@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use cloud_ui_core::{NodeId, Rect};
 use cloud_ui_render::{Color, FontSlot};
 
-use crate::app::{AppEvent, Application, Context, Decorations, WindowId, WindowOptions};
+use crate::app::{AppEvent, Application, Context, WindowId, WindowOptions};
 use crate::monitor;
 use crate::render_settings::RenderSettings;
 use crate::view::{
@@ -621,7 +621,7 @@ impl CalendarBox {
             title: self.name.clone(),
             size: (self.style.width(), self.style.height()),
             min_size: None,
-            decorations: Decorations::None,
+            allow_resize: false,
             top_most: true,
             no_activate: true,
             movable: false,

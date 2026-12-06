@@ -3,10 +3,13 @@
   "window": {
     "title": "QuickFontBox Demo",
     "size": [840, 640],
-    "decorations": "none",
     "title_bar": true,
     "caption_height": 36,
-    "corner_radius": 12
+    "corner_radius": 12,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
   },
   "page": {
     "layout": { "direction": "column", "gap": 12, "padding": 24 },

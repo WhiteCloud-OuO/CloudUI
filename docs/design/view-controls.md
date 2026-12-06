@@ -204,7 +204,7 @@ pub struct DropDownButtonStyle {
 
    ```rust
    WindowOptions {
-       decorations: Decorations::None,
+       allow_resize: false,
        top_most: true,
        movable: false,
        shadow: true,
@@ -242,9 +242,9 @@ pub struct DropDownButtonStyle {
   内容区顶部与按钮底部间隔 **8 物理像素**。若下方放不下（窗口底部超出工作区），改为按钮正上方，
   内容区底部与按钮顶部间隔 **8 物理像素**。位置按按钮的屏幕矩形和辅助窗口自己的阴影留白计算，
   不使用 owner 窗口的留白。
-- **禁止拖动 / 缩放**：列表窗口 `movable = false`。窗口壳的 `WM_NCHITTEST` 不返回
+- **禁止拖动 / 缩放**：列表窗口 `movable = false`、`allow_resize = false`。窗口壳的 `WM_NCHITTEST` 不返回
   `HTCAPTION`，并在 `WM_SYSCOMMAND` 里吞掉 `SC_MOVE` / `SC_SIZE`。
-- **无标题 / 无列表边框**：`Decorations::None` + `caption_height: None`，
+- **无标题 / 无列表边框**：`caption_height: None`（所有窗口统一无边框分层窗口），
   列表盒 `border_width = 0`，窗口圆角和阴影负责外轮廓。
 - **topmost**：列表窗口 `top_most: true`，确保盖在按钮所在窗口上方。
 - **主题**：共享一个 `Rc<Cell<bool>>` 浅色标记；主窗口换主题时更新标记并对列表窗口
@@ -267,8 +267,8 @@ pub struct DropDownButtonStyle {
 - 这个模式已经收进 `view::ComboBox`（选择 / 过滤 / 自由文本）；需要纯列表时仍可按本节自建；
 - 列表窗口是普通独立窗口，用 `Context::open_window` 创建；要并入 IME 辅助窗口体系，
   需要换成 `AuxiliaryWindowTemplate` 的模态 / 焦点管理；
-- 列表窗口是 `top_most`，主窗口不一定是分层窗口；
-- `WindowOptions::movable` 缺省 `true`，列表窗口显式设 `false`。
+- 列表窗口是 `top_most`，所有 Cloud UI 窗口都是无边框分层窗口；
+- `WindowOptions::movable` 缺省 `true`，列表窗口显式设 `false`；缩放另由 `allow_resize` 控制，缺省 `false`。
 
 ## 8. calendar_box（日期选择，复合控件）
 

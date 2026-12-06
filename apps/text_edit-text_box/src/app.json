@@ -3,7 +3,10 @@
   "window": {
     "title": "text_edit / text_box 真机测试",
     "size": [1000, 920],
-    "decorations": "system"
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
   },
   "page": {
     "layout": { "direction": "column", "gap": 10, "padding": 16 },

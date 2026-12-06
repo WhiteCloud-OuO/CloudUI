@@ -61,7 +61,8 @@ pub use text_edit::TextEditStyle;
 pub use text_list::TextListState;
 pub use theme::Theme;
 pub use title_bar::{
-    CLOSE_ACTION, IconButtonStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION, TitleBarIcons, TitleBarStyle,
+    CLOSE_ACTION, IconButtonStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION, TitleBarButtons,
+    TitleBarIcons, TitleBarStyle,
 };
 
 /// 标签样式。
@@ -5749,7 +5750,12 @@ mod tests {
     #[test]
     fn title_bar_buttons_are_regions() {
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", TitleBarStyle::default(), false);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons::default(),
+        );
         let document = view.build(measure);
         let names: Vec<&str> = document
             .regions
@@ -5766,9 +5772,49 @@ mod tests {
     }
 
     #[test]
+    fn title_bar_buttons_can_be_hidden() {
+        let mut view = View::new(410.0, 100.0);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons {
+                show_minimize: false,
+                show_maximize: false,
+                show_close: false,
+            },
+        );
+        assert!(view.build(measure).regions.is_empty());
+
+        let mut view = View::new(410.0, 100.0);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons {
+                show_minimize: false,
+                show_maximize: false,
+                show_close: true,
+            },
+        );
+        let document = view.build(measure);
+        let names: Vec<&str> = document
+            .regions
+            .iter()
+            .map(|region| region.name.as_str())
+            .collect();
+        assert_eq!(names, [CLOSE_ACTION]);
+    }
+
+    #[test]
     fn title_bar_uses_pixel_glyphs_and_svg_close() {
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", TitleBarStyle::default(), false);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons::default(),
+        );
         let document = view.build(measure);
         let mut glyphs = Vec::new();
         let mut svgs = Vec::new();
@@ -5791,7 +5837,12 @@ mod tests {
         assert!(tint.is_none());
 
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", TitleBarStyle::default(), true);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            true,
+            TitleBarButtons::default(),
+        );
         let document = view.build(measure);
         let glyphs: Vec<WindowGlyph> = document
             .elements
@@ -5811,7 +5862,7 @@ mod tests {
             ..TitleBarStyle::default()
         };
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", style, false);
+        view.title_bar("t", style, false, TitleBarButtons::default());
         let document = view.build(measure);
         let icons: Vec<(&str, Option<Color>)> = document
             .elements
@@ -5836,7 +5887,7 @@ mod tests {
     fn title_bar_icon_color_follows_theme() {
         let icon_color = |style: TitleBarStyle| {
             let mut view = View::new(410.0, 100.0);
-            view.title_bar("t", style, false);
+            view.title_bar("t", style, false, TitleBarButtons::default());
             let document = view.build(measure);
             document
                 .elements

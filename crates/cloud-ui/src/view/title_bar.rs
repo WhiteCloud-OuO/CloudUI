@@ -22,6 +22,24 @@ pub const MAXIMIZE_ACTION: &str = "window.maximize";
 /// 关闭按钮的 `RegionClicked` 名字。
 pub const CLOSE_ACTION: &str = "window.close";
 
+/// 标题栏右侧窗口按钮的显示开关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TitleBarButtons {
+    pub show_minimize: bool,
+    pub show_maximize: bool,
+    pub show_close: bool,
+}
+
+impl Default for TitleBarButtons {
+    fn default() -> Self {
+        Self {
+            show_minimize: true,
+            show_maximize: true,
+            show_close: true,
+        }
+    }
+}
+
 /// 标题栏使用的 SVG 源。
 #[derive(Debug, Clone, Copy)]
 pub struct TitleBarIcons {
@@ -127,13 +145,15 @@ impl Default for TitleBarStyle {
 impl View {
     /// 加一行标题栏：标题 + 最小化 / 最大化（还原）/ 关闭。
     ///
-    /// 三个按钮 names 由窗口壳拦截并自动执行最小化 / 最大化切换 / 关闭，应用不用手写处理；
-    /// 空白处不算区域，窗口层按 `WindowOptions::caption_height` 当标题拖动。
+    /// `buttons` 控制右侧按钮是否显示；窗口壳拦截保留名字并自动执行最小化 /
+    /// 最大化切换 / 关闭，应用不用手写处理。空白处不算区域，窗口层按
+    /// `WindowOptions::caption_height` 当标题拖动。
     pub fn title_bar(
         &mut self,
         title: impl Into<String>,
         style: TitleBarStyle,
         maximized: bool,
+        buttons: TitleBarButtons,
     ) -> NodeId {
         let icons = style.icons;
         let title_style = LabelStyle {
@@ -165,30 +185,39 @@ impl View {
             |ui| {
                 ui.label(title, title_style);
                 ui.flex_spacer();
-                if style.pixel_icons {
-                    ui.window_icon_button(MINIMIZE_ACTION, WindowGlyph::Minimize, crisp);
-                    ui.window_icon_button(
-                        MAXIMIZE_ACTION,
-                        if maximized {
-                            WindowGlyph::Restore
-                        } else {
-                            WindowGlyph::Maximize
-                        },
-                        crisp,
-                    );
-                } else {
-                    ui.icon_button(MINIMIZE_ACTION, icons.minimize, crisp);
-                    ui.icon_button(
-                        MAXIMIZE_ACTION,
-                        if maximized {
-                            icons.restore
-                        } else {
-                            icons.maximize
-                        },
-                        crisp,
-                    );
+                if buttons.show_minimize {
+                    if style.pixel_icons {
+                        ui.window_icon_button(MINIMIZE_ACTION, WindowGlyph::Minimize, crisp);
+                    } else {
+                        ui.icon_button(MINIMIZE_ACTION, icons.minimize, crisp);
+                    }
                 }
-                ui.icon_button(CLOSE_ACTION, icons.close, close);
+                if buttons.show_maximize {
+                    if style.pixel_icons {
+                        ui.window_icon_button(
+                            MAXIMIZE_ACTION,
+                            if maximized {
+                                WindowGlyph::Restore
+                            } else {
+                                WindowGlyph::Maximize
+                            },
+                            crisp,
+                        );
+                    } else {
+                        ui.icon_button(
+                            MAXIMIZE_ACTION,
+                            if maximized {
+                                icons.restore
+                            } else {
+                                icons.maximize
+                            },
+                            crisp,
+                        );
+                    }
+                }
+                if buttons.show_close {
+                    ui.icon_button(CLOSE_ACTION, icons.close, close);
+                }
             },
         );
         self.tree.nodes[id].width = SizeSpec::Percent(1.0);

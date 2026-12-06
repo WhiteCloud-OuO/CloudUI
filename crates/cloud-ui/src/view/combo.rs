@@ -41,7 +41,7 @@ use cloud_ui_core::NodeId;
 use cloud_ui_render::{Document, ScrollHandle, TextListStyle, visible_items};
 use cloud_ui_text::Editor;
 
-use crate::app::{AppEvent, Application, Context, Decorations, WindowId, WindowOptions};
+use crate::app::{AppEvent, Application, Context, WindowId, WindowOptions};
 use crate::monitor;
 use crate::render_settings::RenderSettings;
 use crate::view::text_edit::TextGeometry;
@@ -665,7 +665,7 @@ impl ComboBox {
             title: self.name.clone(),
             size: (width, height),
             min_size: None,
-            decorations: Decorations::None,
+            allow_resize: false,
             top_most: true,
             no_activate: true,
             movable: false,

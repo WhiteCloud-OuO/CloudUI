@@ -29,12 +29,11 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use cloud_ui_render::{
-    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollTarget, Shadow,
+    Color, Document, Element, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
-    HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, StretchDIBits, UpdateWindow,
+    BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, UpdateWindow,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -52,21 +51,22 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CS_DBLCLKS, CreateCaret, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCAPTION, HTCLIENT,
-    HTTRANSPARENT, HideCaret, IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
-    IDC_SIZEWE, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE,
-    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE,
-    SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
+    CS_DBLCLKS, CreateCaret, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetClientRect, GetMessageW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret, IDC_ARROW,
+    IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsIconic, IsWindowVisible,
+    IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW,
+    PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_MOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
     WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
@@ -81,7 +81,7 @@ use crate::window_class::WindowClass;
 mod tray;
 
 use crate::mask::{MaskWindow, WindowMask};
-use crate::view::{CLOSE_ACTION, MAXIMIZE_ACTION, MINIMIZE_ACTION};
+use crate::view::{CLOSE_ACTION, MAXIMIZE_ACTION, MINIMIZE_ACTION, RESIZE_BORDER};
 use tray::TrayIcon;
 pub use tray::{TrayEvent, TrayMenuItem, TrayOptions};
 
@@ -109,17 +109,6 @@ thread_local! {
 
 static CLASS: WindowClass = WindowClass::new();
 
-/// 窗口边框。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Decorations {
-    /// 系统边框、标题栏和任务栏项（缺省）。
-    #[default]
-    System,
-
-    /// 无边框：窗口内容完全自绘，可配合阴影与圆角。
-    None,
-}
-
 /// 独立窗口的创建参数。尺寸单位是逻辑点（96 DPI 下的像素）。
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
@@ -132,8 +121,17 @@ pub struct WindowOptions {
     /// 最小客户区尺寸（点）；`None` = 不限制。
     pub min_size: Option<(f32, f32)>,
 
-    /// 系统边框，还是完全自绘无边框。
-    pub decorations: Decorations,
+    /// 是否显示标题栏关闭按钮；缺省 true。
+    pub show_close: bool,
+
+    /// 是否显示标题栏最大化 / 还原按钮；缺省 true。
+    pub show_maximize: bool,
+
+    /// 是否显示标题栏最小化按钮；缺省 true。
+    pub show_minimize: bool,
+
+    /// 是否允许鼠标拖拽窗口边缘改变尺寸；缺省 false，由布局文件显式开启。
+    pub allow_resize: bool,
 
     /// 是否置顶；缺省 false。
     pub top_most: bool,
@@ -143,19 +141,20 @@ pub struct WindowOptions {
     /// 弹出列表 / 工具面板用：点它时键盘焦点留在原窗口。
     pub no_activate: bool,
 
-    /// 是否允许用户拖动 / 缩放窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
+    /// 是否允许用户拖动窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
+    ///
+    /// 缩放由 [`WindowOptions::allow_resize`] 单独控制。
     pub movable: bool,
 
-    /// 无边框时是否在窗口外画一圈阴影；缺省 true。
+    /// 是否在窗口外画一圈阴影；缺省 true。
     pub shadow: bool,
 
-    /// 无边框时的圆角半径（点）；同时用于窗口阴影轮廓。
+    /// 窗口圆角半径（点）；同时用于窗口阴影轮廓。
     pub corner_radius: f32,
 
     /// 自绘标题栏高度（点）；`Some` 时这一段空白可拖动、可双击最大化。
     ///
-    /// 只有 `Decorations::None` 用；系统边框走系统标题栏。标题栏里的按钮区域仍算客户区，
-    /// 所以在 `View::title_bar` 的按钮上点击不会被当成拖动。
+    /// 标题栏里的按钮区域仍算客户区，所以在 `View::title_bar` 的按钮上点击不会被当成拖动。
     pub caption_height: Option<f32>,
 
     /// 通知区域（托盘）图标；窗口创建时注册，窗口销毁时移除。
@@ -174,7 +173,10 @@ impl Default for WindowOptions {
             title: "Cloud UI".to_owned(),
             size: (800.0, 600.0),
             min_size: Some((320.0, 240.0)),
-            decorations: Decorations::System,
+            show_close: true,
+            show_maximize: true,
+            show_minimize: true,
+            allow_resize: false,
             top_most: false,
             no_activate: false,
             movable: true,
@@ -695,8 +697,7 @@ fn create_window(
         ..Default::default()
     })?;
 
-    let layered = options.decorations == Decorations::None;
-    let shadow = layered && options.shadow;
+    let shadow = options.shadow;
     let dpi = near
         .map(|hwnd| unsafe { GetDpiForWindow(hwnd) })
         .unwrap_or_else(|| unsafe { GetDpiForSystem() })
@@ -710,18 +711,22 @@ fn create_window(
         0
     };
 
-    let mut ex_style = WS_EX_APPWINDOW;
-    let window_style = if layered {
-        ex_style |= WS_EX_LAYERED;
-        let mut style = WS_POPUP;
-        if options.caption_height.is_some() {
-            // 自绘标题栏要能最小化 / 最大化；不加 WS_THICKFRAME，避免系统边框和命中区。
-            style |= WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    let mut ex_style = WS_EX_APPWINDOW | WS_EX_LAYERED;
+    let mut window_style = WS_POPUP;
+    if options.caption_height.is_some() {
+        // 自绘标题栏要能最小化 / 最大化；系统标题栏和边框由自绘内容代替。
+        if options.show_minimize {
+            window_style |= WS_MINIMIZEBOX;
         }
-        style
-    } else {
-        WS_OVERLAPPEDWINDOW
-    };
+        if options.show_maximize {
+            window_style |= WS_MAXIMIZEBOX;
+        }
+    }
+    if options.allow_resize {
+        // `WS_THICKFRAME` 让系统认窗口可缩放；`WM_NCCALCSIZE` 把非客户区清零，
+        // 所以不会出现系统边框，命中区由 `WM_NCHITTEST` 自己算。
+        window_style |= WS_THICKFRAME;
+    }
     if options.top_most {
         ex_style |= WS_EX_TOPMOST;
     }
@@ -729,23 +734,8 @@ fn create_window(
         ex_style |= WS_EX_NOACTIVATE;
     }
 
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: content_width,
-        bottom: content_height,
-    };
-    let (width, height) = if layered {
-        (
-            content_width + shadow_margin * 2,
-            content_height + shadow_margin * 2,
-        )
-    } else {
-        unsafe { AdjustWindowRectEx(&mut rect, window_style, false, ex_style)? };
-        (rect.right - rect.left, rect.bottom - rect.top)
-    };
-    let width = width.max(1);
-    let height = height.max(1);
+    let width = (content_width + shadow_margin * 2).max(1);
+    let height = (content_height + shadow_margin * 2).max(1);
     let work = near.map_or_else(monitor::primary_work_area, monitor::work_area_of_window);
     let x = work.left + ((work.right - work.left - width) / 2).max(0);
     let y = work.top + ((work.bottom - work.top - height) / 2).max(0);
@@ -770,7 +760,7 @@ fn create_window(
 
     let painter: SharedPainter = Rc::new(RefCell::new(None));
     Painter::configure(&painter, &options.render_settings);
-    if layered && let Some(painter) = painter.borrow_mut().as_mut() {
+    if let Some(painter) = painter.borrow_mut().as_mut() {
         painter.set_corner_radius(options.corner_radius);
     }
     let tray = options.tray.as_ref().and_then(|tray| {
@@ -795,12 +785,13 @@ fn create_window(
         min_size: options.min_size,
         regions: Vec::new(),
         pressed_region: None,
-        layered,
         shadow,
         shadow_margin,
         top_most: options.top_most,
         no_activate: options.no_activate,
         movable: options.movable,
+        allow_resize: options.allow_resize,
+        show_maximize: options.show_maximize,
         caption_height: options.caption_height,
         pending_command: None,
         tray,
@@ -885,14 +876,17 @@ struct AppWindow {
     min_size: Option<(f32, f32)>,
     regions: Vec<Region>,
     pressed_region: Option<String>,
-    layered: bool,
     shadow: bool,
     shadow_margin: i32,
     top_most: bool,
     /// 是否不抢焦点（`WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE` 不激活）。
     no_activate: bool,
-    /// 是否允许用户拖动 / 缩放窗口。
+    /// 是否允许用户拖动窗口。
     movable: bool,
+    /// 是否允许用户拖拽窗口边缘缩放。
+    allow_resize: bool,
+    /// 是否显示最大化 / 还原按钮；双击标题栏也按它决定是否最大化。
+    show_maximize: bool,
     caption_height: Option<f32>,
     pending_command: Option<WindowCommand>,
     tray: Option<Rc<TrayIcon>>,
@@ -1209,7 +1203,7 @@ impl AppWindow {
         }
     }
 
-    fn paint(&mut self, hwnd: HWND, hdc: HDC) {
+    fn paint(&mut self, hwnd: HWND) {
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -1292,30 +1286,22 @@ impl AppWindow {
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
-        if self.layered {
-            let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
-            if let Some(rendered) = self.painter.borrow_mut().as_mut().and_then(|painter| {
+        let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
+        if let Some(rendered) =
+            self.painter.borrow_mut().as_mut().and_then(|painter| {
                 painter.render_document(&document, dpi, shadow.is_some(), false)
-            }) {
-                let mut window_rect = RECT::default();
-                unsafe {
-                    let _ = GetWindowRect(hwnd, &mut window_rect);
-                }
-                // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
-                // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
-                let position = (window_rect.left, window_rect.top);
-                if let Err(error) = layered::present(hwnd, &rendered.rendered.pixmap, position, 255)
-                {
-                    tracing::warn!(%error, "无边框窗口贴图失败");
-                }
-            }
-        } else if let Some(rendered) = self
-            .painter
-            .borrow_mut()
-            .as_mut()
-            .and_then(|painter| painter.render_document(&document, dpi, false, true))
+            })
         {
-            blit(hdc, &rendered.rendered.pixmap, width, height);
+            let mut window_rect = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut window_rect);
+            }
+            // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
+            // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
+            let position = (window_rect.left, window_rect.top);
+            if let Err(error) = layered::present(hwnd, &rendered.rendered.pixmap, position, 255) {
+                tracing::warn!(%error, "无边框窗口贴图失败");
+            }
         }
         if document.animating || self.scroll_animation.is_some() {
             unsafe {
@@ -1330,7 +1316,7 @@ impl AppWindow {
 
     /// 内容区四周的留白：无边框阴影边；最大化时去掉，内容贴满窗口。
     fn margin(&self, hwnd: HWND) -> i32 {
-        if self.layered && !is_zoomed(hwnd) {
+        if !is_zoomed(hwnd) {
             self.shadow_margin
         } else {
             0
@@ -1528,7 +1514,7 @@ impl AppWindow {
             let _ = ClientToScreen(hwnd, &mut origin);
         }
         let dpi = unsafe { GetDpiForWindow(hwnd) };
-        let radius = if self.layered && !is_zoomed(hwnd) {
+        let radius = if !is_zoomed(hwnd) {
             (self.corner_radius * dpi as f32 / 96.0).max(0.0)
         } else {
             0.0
@@ -1606,13 +1592,11 @@ impl AppWindow {
 
     fn set_dpi(&mut self, hwnd: HWND, dpi: u32) {
         self.dpi = dpi;
-        if self.layered {
-            self.shadow_margin = if self.shadow {
-                (Shadow::panel().margin() * dpi as f32 / 96.0).round() as i32
-            } else {
-                0
-            };
-        }
+        self.shadow_margin = if self.shadow {
+            (Shadow::panel().margin() * dpi as f32 / 96.0).round() as i32
+        } else {
+            0
+        };
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -1633,11 +1617,7 @@ impl AppWindow {
         let (width, height) = self.min_size?;
         let scale = self.dpi as f32 / 96.0;
         // 无边框窗口的阴影白边也算进窗口矩形里，不然「最小客户区」会少一圈。
-        let margin = if self.layered {
-            self.shadow_margin * 2
-        } else {
-            0
-        };
+        let margin = self.shadow_margin * 2;
         Some((
             (width * scale).round() as i32 + margin,
             (height * scale).round() as i32 + margin,
@@ -1654,10 +1634,10 @@ unsafe extern "system" fn wndproc(
     match message {
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
-            let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+            let _hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut command = None;
             with_window(hwnd, |window| {
-                window.paint(hwnd, hdc);
+                window.paint(hwnd);
                 command = window.pending_command.take();
             });
             unsafe {
@@ -2274,68 +2254,81 @@ unsafe extern "system" fn wndproc(
         }
         WM_SYSCOMMAND => {
             let command = (wparam.0 & 0xFFF0) as u32;
-            let movable = with_window_value(hwnd, |window| window.movable).unwrap_or(true);
-            if !movable && (command == SC_MOVE || command == SC_SIZE) {
+            let (movable, allow_resize) =
+                with_window_value(hwnd, |window| (window.movable, window.allow_resize))
+                    .unwrap_or((true, false));
+            if (command == SC_MOVE && !movable) || (command == SC_SIZE && !allow_resize) {
                 LRESULT(0)
             } else {
                 unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
         }
+        // 无边框窗口自己也占满整个窗口，非客户区清零后 `GetClientRect` 就是整窗。
+        WM_NCCALCSIZE => LRESULT(0),
         WM_NCHITTEST => {
-            if layered(hwnd) {
-                let mut point = POINT {
-                    x: loword(lparam.0),
-                    y: hiword(lparam.0),
-                };
-                unsafe {
-                    let _ = ScreenToClient(hwnd, &mut point);
+            let mut point = POINT {
+                x: loword(lparam.0),
+                y: hiword(lparam.0),
+            };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut point);
+            }
+            let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+            let (margin, caption, movable, allow_resize) = with_window_value(hwnd, |window| {
+                (
+                    window.margin(hwnd),
+                    window.caption_height,
+                    window.movable,
+                    window.allow_resize,
+                )
+            })
+            .unwrap_or((0, None, true, false));
+            let mut client = RECT::default();
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut client);
+            }
+            if point.x < margin
+                || point.y < margin
+                || point.x >= client.right - margin
+                || point.y >= client.bottom - margin
+            {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            let content = (
+                (point.x - margin) as f32 / scale,
+                (point.y - margin) as f32 / scale,
+            );
+            if allow_resize && !is_zoomed(hwnd) {
+                let width = (client.right - margin * 2) as f32 / scale;
+                let height = (client.bottom - margin * 2) as f32 / scale;
+                let border = (RESIZE_BORDER * scale).max(3.0);
+                if let Some(hit) = resize_hit_test(content.0, content.1, width, height, border) {
+                    return LRESULT(hit as isize);
                 }
-                let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-                let (margin, caption, movable) = with_window_value(hwnd, |window| {
-                    (window.margin(hwnd), window.caption_height, window.movable)
+            }
+            if let Some(caption_height) = caption
+                && content.1 < caption_height
+            {
+                let over_region = with_window_value(hwnd, |window| {
+                    window
+                        .regions
+                        .iter()
+                        .rev()
+                        .any(|region| region.contains(content.0, content.1))
                 })
-                .unwrap_or((0, None, true));
-                let mut client = RECT::default();
-                unsafe {
-                    let _ = GetClientRect(hwnd, &mut client);
-                }
-                if point.x < margin
-                    || point.y < margin
-                    || point.x >= client.right - margin
-                    || point.y >= client.bottom - margin
-                {
-                    return LRESULT(HTTRANSPARENT as isize);
-                }
-                let content = (
-                    (point.x - margin) as f32 / scale,
-                    (point.y - margin) as f32 / scale,
-                );
-                if let Some(caption_height) = caption
-                    && content.1 < caption_height
-                {
-                    let over_region = with_window_value(hwnd, |window| {
-                        window
-                            .regions
-                            .iter()
-                            .rev()
-                            .any(|region| region.contains(content.0, content.1))
-                    })
-                    .unwrap_or(false);
-                    if over_region || !movable {
-                        LRESULT(HTCLIENT as isize)
-                    } else {
-                        LRESULT(HTCAPTION as isize)
-                    }
-                } else {
+                .unwrap_or(false);
+                if over_region || !movable {
                     LRESULT(HTCLIENT as isize)
+                } else {
+                    LRESULT(HTCAPTION as isize)
                 }
             } else {
-                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+                LRESULT(HTCLIENT as isize)
             }
         }
         WM_NCLBUTTONDBLCLK => {
             let caption = with_window_value(hwnd, |window| {
-                window.caption_height.is_some() && window.movable
+                window.caption_height.is_some() && window.movable && window.show_maximize
             })
             .unwrap_or(false);
             if caption && wparam.0 as i32 == HTCAPTION as i32 {
@@ -2517,8 +2510,25 @@ fn with_window_value<T>(hwnd: HWND, action: impl FnOnce(&AppWindow) -> T) -> Opt
     })
 }
 
-fn layered(hwnd: HWND) -> bool {
-    with_window_value(hwnd, |window| window.layered).unwrap_or(false)
+/// 窗口边缘缩放命中；`None` = 不在缩放边框上。
+///
+/// 四角优先于四边，边框宽度是逻辑点，调用方先按 DPI 换算。
+fn resize_hit_test(x: f32, y: f32, width: f32, height: f32, border: f32) -> Option<u32> {
+    let left = x <= border;
+    let right = x >= width - border;
+    let top = y <= border;
+    let bottom = y >= height - border;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(HTTOPLEFT),
+        (_, true, true, _) => Some(HTTOPRIGHT),
+        (true, _, _, true) => Some(HTBOTTOMLEFT),
+        (_, true, _, true) => Some(HTBOTTOMRIGHT),
+        (true, _, _, _) => Some(HTLEFT),
+        (_, true, _, _) => Some(HTRIGHT),
+        (_, _, true, _) => Some(HTTOP),
+        (_, _, _, true) => Some(HTBOTTOM),
+        _ => None,
+    }
 }
 
 fn loword(value: isize) -> i32 {
@@ -2676,44 +2686,6 @@ fn pump_window(hwnd: HWND) {
     flush_pending_show();
 }
 
-fn blit(hdc: HDC, pixmap: &Pixmap, width: i32, height: i32) {
-    let mut pixels = Vec::with_capacity(pixmap.data().len());
-    for pixel in pixmap.data().chunks_exact(4) {
-        // `RenderSettings` 的独立窗口用不透明背景：丢掉 alpha，换成 GDI 的 BGRA。
-        pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
-    }
-    let header = BITMAPINFOHEADER {
-        biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: pixmap.width() as i32,
-        biHeight: -(pixmap.height() as i32),
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
-        ..Default::default()
-    };
-    let info = BITMAPINFO {
-        bmiHeader: header,
-        ..Default::default()
-    };
-    unsafe {
-        let _ = StretchDIBits(
-            hdc,
-            0,
-            0,
-            width,
-            height,
-            0,
-            0,
-            pixmap.width() as i32,
-            pixmap.height() as i32,
-            Some(pixels.as_ptr().cast()),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-    }
-}
-
 impl crate::view::TextShaper for &Context {
     fn measure(
         &mut self,
@@ -2766,6 +2738,44 @@ mod tests {
             smooth: false,
             handle: ScrollHandle::new(0.0),
         }
+    }
+
+    #[test]
+    fn resize_hit_test_covers_edges_and_corners() {
+        let (width, height, border) = (800.0, 600.0, 6.0);
+        assert_eq!(
+            resize_hit_test(2.0, 2.0, width, height, border),
+            Some(HTTOPLEFT)
+        );
+        assert_eq!(
+            resize_hit_test(798.0, 2.0, width, height, border),
+            Some(HTTOPRIGHT)
+        );
+        assert_eq!(
+            resize_hit_test(2.0, 598.0, width, height, border),
+            Some(HTBOTTOMLEFT)
+        );
+        assert_eq!(
+            resize_hit_test(798.0, 598.0, width, height, border),
+            Some(HTBOTTOMRIGHT)
+        );
+        assert_eq!(
+            resize_hit_test(2.0, 300.0, width, height, border),
+            Some(HTLEFT)
+        );
+        assert_eq!(
+            resize_hit_test(798.0, 300.0, width, height, border),
+            Some(HTRIGHT)
+        );
+        assert_eq!(
+            resize_hit_test(400.0, 2.0, width, height, border),
+            Some(HTTOP)
+        );
+        assert_eq!(
+            resize_hit_test(400.0, 598.0, width, height, border),
+            Some(HTBOTTOM)
+        );
+        assert_eq!(resize_hit_test(400.0, 300.0, width, height, border), None);
     }
 
     #[test]

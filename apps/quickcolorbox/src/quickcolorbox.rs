@@ -329,7 +329,7 @@ impl QuickColorBox {
             title: "选择颜色".to_owned(),
             size: (popup_width(), popup_height(self.use_opacity)),
             min_size: None,
-            decorations: cloud_ui::Decorations::None,
+            allow_resize: false,
             top_most: true,
             movable: false,
             shadow: true,

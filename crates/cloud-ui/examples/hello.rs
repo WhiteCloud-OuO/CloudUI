@@ -3,10 +3,7 @@
 //! 前端：`examples/hello.json`（标题、窗口属性、页面树与控件）。
 //! 后端：本文件（状态、主题切换、按钮事件、消息对话框）。
 
-use cloud_ui::{
-    AppEvent, AppLayout, Application, Context, MessageDialog, Theme, View, WindowOptions,
-    run_native,
-};
+use cloud_ui::{AppEvent, AppLayout, Application, Context, MessageDialog, Theme, View, run_native};
 use cloud_ui_render::Document;
 use serde_json::json;
 
@@ -78,14 +75,7 @@ fn main() {
             return;
         }
     };
-    let options = WindowOptions {
-        title: layout.window().title.clone(),
-        size: layout.window().size,
-        decorations: layout.window().decorations,
-        caption_height: layout.window().caption_height,
-        corner_radius: layout.window().corner_radius,
-        ..Default::default()
-    };
+    let options = layout.window();
     if let Err(error) = run_native(
         options,
         Hello {

@@ -50,9 +50,13 @@ run_native(options, App { layout, ... })?;
   "window": {
     "title": "CloudUI Hello",
     "size": [520, 260],
-    "decorations": "none",
+    "title_bar": true,
     "caption_height": 36,
-    "corner_radius": 12
+    "corner_radius": 12,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
   },
   "page": {
     "layout": { "direction": "column", "gap": 12, "padding": 16 },
@@ -63,14 +67,21 @@ run_native(options, App { layout, ... })?;
 
 ### 2.1 `window`
 
+所有窗口都是无边框分层窗口，标题栏、圆角和阴影由自绘内容负责，不再使用系统标题栏和边框。
+
 | 字段 | 缺省 | 意思 |
 |---|---|---|
-| `title` | `"CloudUI"` | 窗口标题；无边框时也是自绘标题栏文字 |
+| `title` | `"CloudUI"` | 窗口标题；也是自绘标题栏文字 |
 | `size` | `[800, 600]` | 初始客户区尺寸（点） |
-| `decorations` | `"system"` | `"none"` 无边框分层窗口 / `"system"` 系统边框 |
-| `title_bar` | `decorations == "none"` | 是否画自绘标题栏 |
+| `title_bar` | `true` | 是否画自绘标题栏 |
 | `caption_height` | 标题栏开启时 36 | 标题栏拖动区高度（点） |
-| `corner_radius` | 12 | 无边框圆角（点） |
+| `corner_radius` | 12 | 窗口圆角（点） |
+| `show_close` | **必填** | 是否显示关闭按钮 |
+| `show_maximize` | **必填** | 是否显示最大化 / 还原按钮 |
+| `show_minimize` | **必填** | 是否显示最小化按钮 |
+| `allow_resize` | **必填** | 是否允许鼠标拖拽窗口边缘改变尺寸 |
+
+四个 `show_*` / `allow_resize` 字段缺失或不是布尔值会直接报 `LayoutError`，不会静默兜底。
 
 `window()` 会把它们转成 `WindowOptions`；其余窗口选项（托盘、蒙版、渲染设置）仍由 Rust 侧设置。
 

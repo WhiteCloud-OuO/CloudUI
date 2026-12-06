@@ -7,8 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, Context, Decorations, LayoutEvent, MessageDialog,
-    TextInputDialog, TextListDialog, Theme, TrayEvent, View, WindowId, WindowMask, WindowOptions,
+    AppEvent, AppLayout, Application, Context, LayoutEvent, MessageDialog, TextInputDialog,
+    TextListDialog, Theme, TrayEvent, View, WindowId, WindowMask, WindowOptions,
 };
 use cloud_ui_render::Document;
 use serde::Serialize;
@@ -182,7 +182,7 @@ impl Demo {
                 size: (popup_width, popup_height),
                 min_size: None,
                 // 无标题栏的下拉列表；置顶才会压在分层主窗口上面，且不允许用户拖动。
-                decorations: Decorations::None,
+                allow_resize: false,
                 top_most: true,
                 movable: false,
                 shadow: true,

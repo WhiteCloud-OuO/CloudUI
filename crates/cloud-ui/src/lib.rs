@@ -57,8 +57,8 @@ mod render_settings;
 
 #[cfg(windows)]
 pub use app::{
-    AppEvent, Application, Context, CursorKind, Decorations, MouseButton, TrayEvent, TrayMenuItem,
-    TrayOptions, WindowId, WindowOptions, run_native,
+    AppEvent, Application, Context, CursorKind, MouseButton, TrayEvent, TrayMenuItem, TrayOptions,
+    WindowId, WindowOptions, run_native,
 };
 #[cfg(windows)]
 pub use app_layout::{
@@ -88,6 +88,6 @@ pub use view::{
     RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
     SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
     SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow, TableStyle, TextBlockStyle,
-    TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle, View, Weekday,
-    format_date_iso, format_month_zh, format_year_zh,
+    TextEditStyle, TextListState, Theme, TitleBarButtons, TitleBarIcons, TitleBarStyle, View,
+    Weekday, format_date_iso, format_month_zh, format_year_zh,
 };

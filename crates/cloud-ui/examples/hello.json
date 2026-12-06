@@ -3,9 +3,12 @@
   "window": {
     "title": "CloudUI Hello",
     "size": [520, 260],
-    "decorations": "none",
     "caption_height": 36,
-    "corner_radius": 12
+    "corner_radius": 12,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
   },
   "page": {
     "layout": { "direction": "column", "gap": 12, "padding": 16 },

@@ -9,7 +9,7 @@ cargo run --release -p activepanel --features self-drawn-text
 ```
 
 - 主页面：`src/app.json`
-- 窗口使用自绘标题栏（`decorations: "none"`），不是 Windows 标准标题栏；拖动标题栏空白处移动窗口。
+- 窗口使用自绘标题栏，不是 Windows 标准标题栏；拖动标题栏空白处移动窗口。
 - 子页面：`src/settings.json`（展开状态，标题绑定 `{{panel_title}}`，可关闭）、
   `src/advanced.json`（嵌套在设置面板里）、`src/notes.json`（初始收缩成胶囊）
 - 页面后端：`src/app.rs`
