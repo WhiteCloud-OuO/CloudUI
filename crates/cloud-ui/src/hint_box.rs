@@ -30,11 +30,13 @@ const FADE_DURATION: Duration = Duration::from_millis(220);
 /// 辅助窗口与图标之间的间隙（物理像素）。
 const POPUP_GAP: i32 = 6;
 
-/// 辅助窗口内容尺寸（点）。
-const POPUP_WIDTH: f32 = 300.0;
-const POPUP_HEIGHT: f32 = 96.0;
+/// 辅助窗口内容的最小 / 最大宽度（点）与内边距。
+const POPUP_MIN_WIDTH: f32 = 120.0;
+const POPUP_MAX_WIDTH: f32 = 360.0;
 const POPUP_PADDING: f32 = 10.0;
 const POPUP_RADIUS: f32 = 8.0;
+const POPUP_TEXT_SIZE: f32 = 13.0;
+const POPUP_LINE_SPACING: f32 = 2.0;
 
 /// 圆形边框宽度（物理像素）。
 const BORDER_WIDTH_PX: f32 = 1.0;
@@ -111,6 +113,8 @@ pub fn build_icon(view: &mut View, name: &str, shape_color: Color) -> cloud_ui_c
 pub struct HintBox {
     name: String,
     text: String,
+    text_color: Option<Color>,
+    text_font: Option<String>,
     tooltip: Option<Tooltip>,
 }
 
@@ -119,12 +123,20 @@ impl HintBox {
         Self {
             name,
             text,
+            text_color: None,
+            text_font: None,
             tooltip: None,
         }
     }
 
     pub fn set_text(&mut self, text: String) {
         self.text = text;
+    }
+
+    /// 提示文本的颜色 / 字族；`None` 分别用主题正文色和槽位默认字族。
+    pub fn set_text_style(&mut self, color: Option<Color>, font: Option<String>) {
+        self.text_color = color;
+        self.text_font = font;
     }
 
     /// 每帧推进：`hovered` 来自指针与圆形命中区域；`theme` 用于辅助窗口配色。
@@ -170,12 +182,19 @@ impl HintBox {
     }
 
     fn open(&mut self, ctx: &Context, theme: Theme) {
-        let Some(window) =
-            ctx.open_window(popup_options(), HintPopup::new(self.text.clone(), theme))
-        else {
+        let text_color = self.text_color.unwrap_or(theme.text);
+        let font = self.text_font.clone();
+        if let Some(font) = &font {
+            let _ = ctx.load_font_family(font);
+        }
+        let (width, height) = popup_size(ctx, &self.text, font.as_deref());
+        let Some(window) = ctx.open_window(
+            popup_options(width, height),
+            HintPopup::new(self.text.clone(), theme, text_color, font),
+        ) else {
             return;
         };
-        let position = popup_position(ctx, window, &self.name);
+        let position = popup_position(ctx, window, &self.name, (width, height));
         if let Some((x, y)) = position {
             set_window_position(window, x, y);
         }
@@ -189,6 +208,7 @@ impl HintBox {
                 to: 1.0,
             }),
             position,
+            size: (width, height),
         });
     }
 
@@ -226,7 +246,7 @@ impl HintBox {
         let Some(tooltip) = &mut self.tooltip else {
             return;
         };
-        let Some(position) = popup_position(ctx, tooltip.window, &self.name) else {
+        let Some(position) = popup_position(ctx, tooltip.window, &self.name, tooltip.size) else {
             return;
         };
         if tooltip.position == Some(position) {
@@ -249,6 +269,8 @@ struct Tooltip {
     opacity: f32,
     fade: Option<Fade>,
     position: Option<(i32, i32)>,
+    /// 内容尺寸（点）；位置夹取时换算成物理像素。
+    size: (f32, f32),
 }
 
 impl Tooltip {
@@ -259,11 +281,16 @@ impl Tooltip {
 
 /// 把辅助窗口摆到图标下方；空间不够时翻到上方，最后夹进显示器工作区。
 /// 坐标都是屏幕物理像素；返回值是窗口左上角（已扣掉阴影留白）。
-fn popup_position(ctx: &Context, window: WindowId, name: &str) -> Option<(i32, i32)> {
+fn popup_position(
+    ctx: &Context,
+    window: WindowId,
+    name: &str,
+    size: (f32, f32),
+) -> Option<(i32, i32)> {
     let (left, top, width, height) = ctx.region_screen_rect(name)?;
     let scale = ctx.dpi() as f32 / 96.0;
-    let popup_width = (POPUP_WIDTH * scale).round() as i32;
-    let popup_height = (POPUP_HEIGHT * scale).round() as i32;
+    let popup_width = (size.0 * scale).round() as i32;
+    let popup_height = (size.1 * scale).round() as i32;
     let work = monitor::work_area_near_rect(RECT {
         left,
         top,
@@ -341,12 +368,87 @@ fn set_window_position(window: WindowId, x: i32, y: i32) {
     }
 }
 
-fn popup_options() -> WindowOptions {
+/// 按提示文本与字体估算辅助窗口尺寸（点）：宽度取最长行，高度按换行后的行数算。
+fn popup_size(ctx: &Context, text: &str, font: Option<&str>) -> (f32, f32) {
+    let measure = |value: &str| {
+        ctx.measure_text_family(value, FontSlot::Candidate, POPUP_TEXT_SIZE, font, true)
+            .0
+    };
+    let (_, line_height) =
+        ctx.measure_text_family("国", FontSlot::Candidate, POPUP_TEXT_SIZE, font, true);
+    let max_content = POPUP_MAX_WIDTH - POPUP_PADDING * 2.0;
+    let mut lines = 0usize;
+    let mut widest = 0.0_f32;
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        let mut line_width = 0.0_f32;
+        for token in wrap_tokens(paragraph) {
+            let token_width = measure(&token);
+            if !line.is_empty() && line_width + token_width > max_content {
+                widest = widest.max(line_width);
+                lines += 1;
+                line.clear();
+                line_width = 0.0;
+            }
+            if token_width > max_content && line.is_empty() {
+                // 超长单词按字符拆开。
+                for ch in token.chars() {
+                    let mut buffer = [0u8; 4];
+                    let char_width = measure(ch.encode_utf8(&mut buffer));
+                    if !line.is_empty() && line_width + char_width > max_content {
+                        widest = widest.max(line_width);
+                        lines += 1;
+                        line.clear();
+                        line_width = 0.0;
+                    }
+                    line.push(ch);
+                    line_width += char_width;
+                }
+            } else {
+                line.push_str(&token);
+                line_width += token_width;
+            }
+        }
+        widest = widest.max(line_width);
+        lines += 1;
+    }
+    lines = lines.max(1);
+    let width = (widest + POPUP_PADDING * 2.0)
+        .ceil()
+        .clamp(POPUP_MIN_WIDTH, POPUP_MAX_WIDTH);
+    let height = (lines as f32 * line_height
+        + lines.saturating_sub(1) as f32 * POPUP_LINE_SPACING
+        + POPUP_PADDING * 2.0)
+        .ceil();
+    (width, height)
+}
+
+/// 按 CJK / 空白逐字、拉丁单词整体切分，用于估算换行。
+fn wrap_tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut word = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch.is_ascii_punctuation() {
+            word.push(ch);
+        } else {
+            if !word.is_empty() {
+                tokens.push(std::mem::take(&mut word));
+            }
+            tokens.push(ch.to_string());
+        }
+    }
+    if !word.is_empty() {
+        tokens.push(word);
+    }
+    tokens
+}
+
+fn popup_options(width: f32, height: f32) -> WindowOptions {
     WindowOptions {
         title: "hint".to_owned(),
-        size: (POPUP_WIDTH, POPUP_HEIGHT),
-        minimum_width: Some(POPUP_WIDTH),
-        minimum_height: Some(POPUP_HEIGHT),
+        size: (width, height),
+        minimum_width: Some(width),
+        minimum_height: Some(height),
         opacity: 0.0,
         show_close: false,
         show_maximize: false,
@@ -364,11 +466,18 @@ fn popup_options() -> WindowOptions {
 struct HintPopup {
     text: String,
     theme: Theme,
+    text_color: Color,
+    font: Option<String>,
 }
 
 impl HintPopup {
-    fn new(text: String, theme: Theme) -> Self {
-        Self { text, theme }
+    fn new(text: String, theme: Theme, text_color: Color, font: Option<String>) -> Self {
+        Self {
+            text,
+            theme,
+            text_color,
+            font,
+        }
     }
 }
 
@@ -376,6 +485,9 @@ impl Application for HintPopup {
     fn update(&mut self, _ctx: &mut Context) {}
 
     fn view(&mut self, ctx: &Context) -> Document {
+        if let Some(font) = &self.font {
+            let _ = ctx.load_font_family(font);
+        }
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
@@ -391,7 +503,8 @@ impl Application for HintPopup {
                     TextBlockStyle {
                         size: 13.0,
                         slot: FontSlot::Candidate,
-                        color: self.theme.text,
+                        family: self.font.clone(),
+                        color: self.text_color,
                         line_spacing: 2.0,
                         auto_text_wrapping: true,
                         max_lines: 0,

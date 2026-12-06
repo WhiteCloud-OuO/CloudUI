@@ -932,7 +932,11 @@ enum Node {
     /// 圆形提示图标 + 悬停提示小窗。
     HintBox {
         name: String,
-        text: String,
+        hint_text: String,
+        /// 提示文本颜色；缺省用主题正文色。
+        text_color: Option<Color>,
+        /// 提示文本字族；缺省用槽位默认字族。
+        text_font: Option<String>,
         /// 边框、点和竖线的颜色；缺省 `#FF333333`。
         shape_color: Option<Color>,
     },
@@ -1655,6 +1659,9 @@ impl AppLayout {
         }
         if animating {
             ctx.request_redraw();
+        }
+        for panel in self.state.panels.values_mut() {
+            panel.layout.sync_hint_boxes(ctx);
         }
     }
 
@@ -3860,15 +3867,18 @@ fn build_node(
         }
         Node::HintBox {
             name,
-            text,
+            hint_text,
+            text_color,
+            text_font,
             shape_color,
         } => {
-            let text = resolve(text, data);
+            let text = resolve(hint_text, data);
             let hint = state
                 .hints
                 .entry(name.clone())
                 .or_insert_with(|| crate::hint_box::HintBox::new(name.clone(), text.clone()));
             hint.set_text(text);
+            hint.set_text_style(*text_color, text_font.clone());
             let shape_color = shape_color.unwrap_or(Color::rgb(0x33, 0x33, 0x33));
             crate::hint_box::build_icon(view, name, shape_color)
         }
@@ -4618,8 +4628,10 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
         }
         Node::CalendarBox { .. } => {}
         Node::ButtonSlideRail { .. } => {}
-        Node::HintBox { name, text, .. } => {
-            collect_text_bindings(text, format!("hint_box {name}"), bindings);
+        Node::HintBox {
+            name, hint_text, ..
+        } => {
+            collect_text_bindings(hint_text, format!("hint_box {name}"), bindings);
         }
         Node::Table(table) => {
             for (index, cell) in table.header.iter().enumerate() {
@@ -4941,7 +4953,15 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "selected_item_color",
             "normal_item_color",
         ]),
-        "hint_box" => Some(&["type", "name", "text", "shape_color"]),
+        "hint_box" => Some(&[
+            "type",
+            "name",
+            "hint_text",
+            "text",
+            "hint_text_color",
+            "hint_text_font",
+            "shape_color",
+        ]),
         "drop_down_button" | "dropdown_button" => {
             Some(&["type", "name", "text", "width", "editable", "expanded"])
         }
@@ -5638,14 +5658,26 @@ fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, Lay
 
 fn parse_hint_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
-    let text = object
-        .get("text")
+    let hint_text = object
+        .get("hint_text")
+        .or_else(|| object.get("text"))
         .and_then(Value::as_str)
-        .ok_or_else(|| LayoutError::new("hint_box 缺 text"))?
+        .ok_or_else(|| LayoutError::new("hint_box 缺 hint_text"))?
         .to_owned();
+    let text_font = match object.get("hint_text_font") {
+        None => None,
+        Some(value) => {
+            let family = value
+                .as_str()
+                .ok_or_else(|| LayoutError::new("hint_text_font 必须是字符串"))?;
+            (!family.trim().is_empty()).then(|| family.to_owned())
+        }
+    };
     Ok(Node::HintBox {
         name,
-        text,
+        hint_text,
+        text_color: color_attr(object, "hint_text_color")?,
+        text_font,
         shape_color: color_attr(object, "shape_color")?,
     })
 }
@@ -9168,16 +9200,46 @@ mod tests {
     #[test]
     fn hint_box_builds_icon_and_hit_region() {
         let mut layout = AppLayout::parse(
-            r#"{
+            r##"{
                 "page": { "scroll": false, "children": [
-                    { "type": "hint_box", "name": "hint", "text": "这是注解" }
+                    {
+                        "type": "hint_box",
+                        "name": "hint",
+                        "hint_text": "这是注解",
+                        "hint_text_color": "#FF112233",
+                        "hint_text_font": "Microsoft YaHei"
+                    }
                 ] }
-            }"#,
+            }"##,
         )
         .expect("hint_box 布局");
         let document = build_document(&mut layout, 400.0, 200.0);
         assert!(document.regions.iter().any(|region| region.name == "hint"));
         assert!(layout.state.hints.contains_key("hint"));
+    }
+
+    #[test]
+    fn active_panel_hint_box_is_registered_in_sublayout() {
+        let mut layout = AppLayout::parse_with_sources(
+            r#"{
+                "page": { "children": [
+                    { "type": "active_panel", "name": "panel", "src": "sub.json",
+                      "x": 0, "y": 0, "width": 300, "height": 200 }
+                ] }
+            }"#,
+            &[(
+                "sub.json",
+                r#"{
+                    "page": { "children": [
+                        { "type": "hint_box", "name": "hint", "hint_text": "子页面注解" }
+                    ] }
+                }"#,
+            )],
+        )
+        .expect("带 hint_box 的子页面");
+        let _ = build_document(&mut layout, 800.0, 600.0);
+        let panel = &layout.state.panels["panel"];
+        assert!(panel.layout.state.hints.contains_key("panel/hint"));
     }
 
     #[test]
@@ -9189,7 +9251,7 @@ mod tests {
                 ] }
             }"#,
         )
-        .expect_err("hint_box 缺 text");
+        .expect_err("hint_box 缺 hint_text");
         assert!(error.to_string().contains("hint_box"));
     }
 

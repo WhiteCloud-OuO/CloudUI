@@ -232,7 +232,7 @@ run_native(options, App { layout, ... })?;
 { "type": "switch", "name": "enabled", "value": "{{enabled}}" }
 { "type": "numeric_slide_rail", "name": "volume", "width": 160, "minimum": 0, "maximum": 100, "value": "{{volume}}" }
 { "type": "button_slide_rail", "name": "nav", "list": ["输入", "候选", "词库"], "selected": 0, "width": "100%", "height": 44 }
-{ "type": "hint_box", "name": "hint", "text": "字段的详细说明，鼠标悬停时显示" }
+{ "type": "hint_box", "name": "hint", "hint_text": "字段的详细说明，鼠标悬停时显示" }
 { "type": "drop_down_button", "name": "menu", "text": "{{menu_text}}", "expanded": "{{menu_open}}" }
 { "type": "flex_spacer" }
 { "type": "spacer", "height": 12 }
@@ -267,7 +267,7 @@ run_native(options, App { layout, ... })?;
 | `switch` | `name` | 开关；`value` 是 bool 或 bool 绑定 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字 |
 | `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
-| `hint_box` | `name`、`text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `text` 的提示小窗（220ms 淡入 / 淡出）。`shape_color` 可选，缺省 `#FF333333` |
+| `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` / `hint_text_font` 可覆盖提示文本颜色与字族；`shape_color` 可选，缺省 `#FF333333` |
 | `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`expanded` 可绑定 bool |
 | `flex_spacer` | — | 把同一行后续控件推到右侧 |
 | `spacer` | — | `width` / `height` 缺省 0 |
@@ -276,9 +276,10 @@ run_native(options, App { layout, ... })?;
 `AppLayout` 更新内部选中项并派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }`。
 指针停在滑轨上时滚轮也交给滑轨（`AppEvent::ButtonSlideRailWheel`），优先于外层滚动容器。
 
-`hint_box` 的图标固定按 **17 物理像素**绘制，`text` 支持 `{{...}}` 文本绑定；鼠标进入圆形区域时
-创建一个只有 `text_block` 的辅助窗口，220ms 淡入，离开后 220ms 淡出并销毁。辅助窗口优先放在图标
-下方，空间不够翻到上方，并夹进图标所在显示器的工作区；主窗口移动时跟随图标。
+`hint_box` 的图标固定按 **17 物理像素**绘制，`hint_text` 支持 `{{...}}` 文本绑定；鼠标进入圆形区域时
+创建一个只有 `text_block` 的辅助窗口，窗口尺寸按 `hint_text` / `hint_text_font` 自动计算，220ms
+淡入，离开后 220ms 淡出并销毁。辅助窗口优先放在图标下方，空间不够翻到上方，并夹进图标所在显示器
+的工作区；主窗口移动时跟随图标。
 
 颜色字段都可以在节点上覆盖主题：`border_color`、`back_color`、`slider_color`、
 `selected_item_color`、`normal_item_color`；值支持 `#RRGGBB` / `#AARRGGBB`。
