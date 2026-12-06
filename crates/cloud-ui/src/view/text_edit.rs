@@ -582,24 +582,30 @@ fn add_self_drawn_impl(
                 ligatures,
             )
             .0;
-        children.push(Element::Text {
-            x: caret_x - scroll_x,
+        // RTL 组合串向左展开，光标留在右侧插入点。
+        let rtl = layout.line_is_rtl(layout.caret.line);
+        let x = if rtl { caret_x - width } else { caret_x };
+        children.push(Element::ShapedText {
+            x: x - scroll_x,
             y,
             text: preedit.text.clone(),
             size: style.size,
+            line_height,
             slot: style.font,
             family: style.family.clone(),
             ligatures,
             color: text_color,
-            italic: false,
+            spans: Vec::new(),
         });
         children.push(Element::Line {
-            from: (caret_x - scroll_x, y + layout.caret.height - 1.5),
-            to: (caret_x - scroll_x + width, y + layout.caret.height - 1.5),
+            from: (x - scroll_x, y + layout.caret.height - 1.5),
+            to: (x - scroll_x + width, y + layout.caret.height - 1.5),
             thickness: 1.0,
             color: text_color,
         });
-        caret_x += width;
+        if !rtl {
+            caret_x += width;
+        }
     }
     if focused && caret_visible {
         children.push(Element::Rect {
