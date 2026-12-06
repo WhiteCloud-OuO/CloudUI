@@ -1015,6 +1015,28 @@ impl ShellScrollTarget {
     }
 }
 
+/// 指针下同方向的滚动目标里取**面积最小**的（最内层）那个。
+///
+/// 内层控件自带垂直滚动条、或指针正压在它的滚动条上时，滚轮先交给内层控件；
+/// 指针落在内层控件之外时才轮到外层可滚动页面。同面积（完全重叠）时后登记
+/// （绘制更靠上）的目标优先，所以调用方传反向迭代器。
+fn innermost_scroll_target<'a>(
+    targets: impl DoubleEndedIterator<Item = &'a ScrollTarget>,
+    x: f32,
+    y: f32,
+    axis: ScrollAxis,
+) -> Option<&'a ScrollTarget> {
+    targets
+        .filter(|target| target.axis == axis && (target.contains(x, y) || target.hits_track(x, y)))
+        .min_by(|a, b| wheel_area(a).total_cmp(&wheel_area(b)))
+}
+
+/// 控件的可滚区域面积；面积越小越靠内。
+fn wheel_area(target: &ScrollTarget) -> f32 {
+    let (_, _, width, height) = target.area;
+    (width * height).max(0.0)
+}
+
 /// 一次滚动条拖拽：几何用按下时的快照，指针移动只换偏移。
 struct ScrollDrag {
     target: ShellScrollTarget,
@@ -1127,6 +1149,10 @@ impl AppWindow {
 
     /// 指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
     ///
+    /// 指针下嵌套多层的滚动控件（如 `scrollable_page` 里的 `text_box`）时，
+    /// 取**面积最小**的那个：内层控件自带垂直滚动条、或指针正压在它的滚动条上，
+    /// 滚轮就先交给内层控件，外层页面不再抢。
+    ///
     /// `Shift+滚轮` 优先找横向目标；没有横向可滚时退回纵向，纵向目标也能正常滚。
     fn scroll_target_for_wheel(
         &self,
@@ -1135,11 +1161,17 @@ impl AppWindow {
         axis: ScrollAxis,
     ) -> Option<ShellScrollTarget> {
         let find = |axis| {
-            self.scroll_targets
-                .iter()
-                .rev()
-                .find(|target| target.axis() == axis && target.contains(x, y))
-                .cloned()
+            innermost_scroll_target(
+                self.scroll_targets
+                    .iter()
+                    .rev()
+                    .map(|target| &target.target),
+                x,
+                y,
+                axis,
+            )
+            .cloned()
+            .map(ShellScrollTarget::from_document)
         };
         find(axis).or_else(|| find(ScrollAxis::Vertical))
     }
@@ -2709,5 +2741,96 @@ impl crate::view::TextShaper for &Context {
 
     fn supports_shaping(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloud_ui_render::ScrollHandle;
+
+    fn target(
+        name: &str,
+        axis: ScrollAxis,
+        area: (f32, f32, f32, f32),
+        track: (f32, f32, f32, f32),
+    ) -> ScrollTarget {
+        ScrollTarget {
+            name: name.to_owned(),
+            axis,
+            area,
+            track,
+            thumb: track,
+            max: 100.0,
+            step: 20.0,
+            smooth: false,
+            handle: ScrollHandle::new(0.0),
+        }
+    }
+
+    #[test]
+    fn wheel_prefers_the_innermost_scrollable_control() {
+        let page = target(
+            "page",
+            ScrollAxis::Vertical,
+            (0.0, 0.0, 800.0, 600.0),
+            (794.0, 2.0, 4.0, 596.0),
+        );
+        let edit = target(
+            "edit",
+            ScrollAxis::Vertical,
+            (100.0, 100.0, 300.0, 200.0),
+            (394.0, 102.0, 4.0, 196.0),
+        );
+        let targets = [page, edit];
+
+        let picked =
+            innermost_scroll_target(targets.iter().rev(), 200.0, 150.0, ScrollAxis::Vertical)
+                .expect("指针在内层控件里");
+        assert_eq!(picked.name, "edit");
+
+        let picked =
+            innermost_scroll_target(targets.iter().rev(), 50.0, 50.0, ScrollAxis::Vertical)
+                .expect("指针只在外层页面里");
+        assert_eq!(picked.name, "page");
+    }
+
+    #[test]
+    fn wheel_over_inner_scrollbar_goes_to_the_inner_control() {
+        let page = target(
+            "page",
+            ScrollAxis::Vertical,
+            (0.0, 0.0, 800.0, 600.0),
+            (794.0, 2.0, 4.0, 596.0),
+        );
+        // 内层滚动条轨道故意放在控件矩形之外，只能靠轨道命中。
+        let edit = target(
+            "edit",
+            ScrollAxis::Vertical,
+            (100.0, 100.0, 300.0, 200.0),
+            (402.0, 102.0, 4.0, 196.0),
+        );
+        let targets = [page, edit];
+
+        let picked =
+            innermost_scroll_target(targets.iter().rev(), 404.0, 150.0, ScrollAxis::Vertical)
+                .expect("指针在内层滚动条上");
+        assert_eq!(picked.name, "edit");
+    }
+
+    #[test]
+    fn wheel_without_matching_axis_is_left_to_the_caller() {
+        let edit = target(
+            "edit",
+            ScrollAxis::Vertical,
+            (100.0, 100.0, 300.0, 200.0),
+            (394.0, 102.0, 4.0, 196.0),
+        );
+        let targets = [edit];
+
+        assert!(
+            innermost_scroll_target(targets.iter().rev(), 200.0, 150.0, ScrollAxis::Horizontal)
+                .is_none()
+        );
     }
 }
