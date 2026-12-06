@@ -244,7 +244,7 @@ pub(crate) fn debug_log(message: impl FnOnce() -> String) {
         .append(true)
         .open(path)
     {
-        let _ = writeln!(file, "{}", message());
+        let _ = writeln!(file, "[pid {}] {}", std::process::id(), message());
     }
 }
 
