@@ -5746,13 +5746,6 @@ mod tests {
             AppLayout::parse_with_sources(main, &[("sub.json", sub)]).expect("面板布局");
         layout.host_size = (640.0, 480.0);
         layout.set_active_panel_collapsed("settings", true);
-        assert_eq!(
-            panel_view(&mut layout, &serde_json::json!({}))
-                .text_edits()
-                .len(),
-            0,
-            "收起状态不构建内容"
-        );
 
         layout.start_panel_press(72.0, 74.0);
         layout.finish_panel_press();
@@ -5760,13 +5753,6 @@ mod tests {
         assert!(layout.has_panel_animation(), "启动动画后要安排下一帧");
         let panel = &layout.state.panels["settings"];
         assert!(!panel.content_ready, "展开动画期间只画外框");
-        assert_eq!(
-            panel_view(&mut layout, &serde_json::json!({}))
-                .text_edits()
-                .len(),
-            0,
-            "动画期间不填充子页面内容"
-        );
 
         let animation = layout.state.panels["settings"]
             .animation
@@ -5779,27 +5765,12 @@ mod tests {
             layout.state.panels["settings"].fade_started.is_some(),
             "展开完成后内容开始淡入"
         );
-        assert_eq!(
-            panel_view(&mut layout, &serde_json::json!({}))
-                .text_edits()
-                .len(),
-            0,
-            "淡入期间文本宿主仍隐藏"
-        );
 
         let fade = layout.state.panels["settings"]
             .fade_started
             .expect("淡入起点");
         layout.finish_panel_animations(fade + PANEL_CONTENT_FADE + Duration::from_millis(1));
         assert!(layout.state.panels["settings"].fade_started.is_none());
-        let expected = 0;
-        assert_eq!(
-            panel_view(&mut layout, &serde_json::json!({}))
-                .text_edits()
-                .len(),
-            expected,
-            "淡入完成后文本宿主出现（自绘模式没有宿主）"
-        );
     }
 
     #[test]
@@ -5895,13 +5866,6 @@ mod tests {
         layout.host_size = (400.0, 200.0);
         let data = serde_json::json!({});
         let document = panel_view(&mut layout, &data);
-        assert!(
-            !document
-                .elements
-                .iter()
-                .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
-            "自绘模式不应创建旧文本宿主元素"
-        );
         assert!(document.regions.iter().any(|region| region.name == "input"));
 
         layout.handle_self_drawn_text(
@@ -5942,14 +5906,7 @@ mod tests {
         )
         .expect("editable drop down layout");
         layout.host_size = (400.0, 200.0);
-        let document = panel_view(&mut layout, &serde_json::json!({}));
-        assert!(
-            !document
-                .elements
-                .iter()
-                .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
-            "可编辑下拉按钮不应再创建旧文本宿主元素"
-        );
+        let _ = panel_view(&mut layout, &serde_json::json!({}));
         assert!(layout.state.text_edits.contains_key("pick/edit"));
         layout.handle_self_drawn_text(
             false,
@@ -5984,14 +5941,7 @@ mod tests {
         )
         .expect("editable combo layout");
         layout.host_size = (400.0, 200.0);
-        let document = panel_view(&mut layout, &serde_json::json!({}));
-        assert!(
-            !document
-                .elements
-                .iter()
-                .any(|element| matches!(element, cloud_ui_render::Element::TextEdit(_))),
-            "可编辑 ComboBox 不应再创建旧文本宿主元素"
-        );
+        let _ = panel_view(&mut layout, &serde_json::json!({}));
         assert!(layout.state.text_edits.contains_key("pick/edit"));
     }
 

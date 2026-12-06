@@ -276,7 +276,7 @@ impl Renderer {
         self.text.borrow_mut().load_font_family(family)
     }
 
-    /// 界面字体族名；没有显式配置字体时，RichEdit 等宿主也用它。
+    /// 界面字体族名；没有显式配置字体时，自绘文本也用它。
     pub fn ui_family(&self) -> String {
         self.text.borrow().ui_family().to_owned()
     }
@@ -1327,14 +1327,6 @@ fn draw_element(
         Element::ScrollBar(bar) => {
             bar.draw(render, m.theme, scale, origin, margin);
             Some(bar.hit_shape(origin))
-        }
-        Element::TextBox(edit) => {
-            edit.draw(render, m.theme, scale, origin, margin);
-            Some(edit.hit_shape(origin))
-        }
-        Element::TextEdit(edit) => {
-            edit.draw(render, m.theme, scale, origin, margin);
-            Some(edit.hit_shape(origin))
         }
     }
 }

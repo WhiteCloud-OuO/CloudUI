@@ -3018,7 +3018,7 @@ fn add_drop_down_button<F>(
         keep_selection_on_blur: false,
         opacity: 255,
     };
-    // TextEdit 的文本区是元素内部左右各留 height/2 的矩形；标签也与它左对齐。
+    // 自绘文字区在按钮内部左右各留 height/2 的矩形；标签也与它左对齐。
     let text_left = edit_left + edit_height * 0.5;
     let text_width = (text_right - text_left).max(0.0);
     let mut edit_area = None;
@@ -4960,13 +4960,6 @@ mod tests {
             })
             .collect();
         assert_eq!(labels, ["标签", "编辑"]);
-        assert!(
-            !document
-                .elements
-                .iter()
-                .any(|element| matches!(element, Element::TextEdit(_))),
-            "没有编辑器状态时不再生成旧文本宿主元素"
-        );
 
         let lines: Vec<LineGeometry> = document
             .elements

@@ -38,13 +38,12 @@ pub use control::{
     ButtonColors, ButtonShadow, ButtonShape, ButtonState, ButtonText, DefaultButton, FlatSvgButton,
     Label, LabelRun, ListBox, ListBoxAlign, ListBoxHit, ListBoxRow, ListBoxWindow, Panel,
     RowBackground, SCROLLBAR_MIN_THUMB_RATIO, ScrollAxis, ScrollBar, StaticImage, StaticShape,
-    SvgAlign, TextBlock, TextBox, TextBoxScroll, TextEdit, wrap_text, wrap_text_limited,
+    TextBlock, wrap_text, wrap_text_limited,
 };
 /// 脚本窗口 / 面板的内容：**声明式**元素表（display list），由 [`Renderer::render_document`] 一次出图。
 pub use document::{
     ControlName, Document, Element, FontSlot, HitRect, HitShape, InstanceInfo, PathCommand, Region,
-    ScrollHandle, ScrollTarget, SelfDrawingPanel, StaticTextContent, TextEditPlacement,
-    WindowGlyph,
+    ScrollHandle, ScrollTarget, SelfDrawingPanel, StaticTextContent, WindowGlyph,
 };
 /// **能画的元素**的 traits：`text` / `svg` / `img` / `line` / `rect`（含圆角与圆）/ `path`；
 /// 以及控件绘制用的一整套 [`ControlRender`]。
