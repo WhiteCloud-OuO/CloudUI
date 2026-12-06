@@ -36,6 +36,7 @@ pub struct TextEditField {
     caret_epoch: Instant,
     drag: Option<usize>,
     last_click: Option<(Instant, (f32, f32))>,
+    click_count: u8,
     /// IMM32 组合串在正文里的字节范围（组合串当正文插入，避免压住后面的字）。
     preedit: Option<Range<usize>>,
     /// IME 提交后短暂屏蔽 `AppEvent::Text`。
@@ -51,7 +52,10 @@ impl TextEditField {
     /// 建一块输入；`style.numeric_mode` 决定数字校验与关闭输入法。
     pub fn new(name: impl Into<String>, text: impl Into<String>, style: TextEditStyle) -> Self {
         let text = text.into();
-        let editor = Editor::new(text.as_str()).numeric(style.numeric_mode);
+        let editor = Editor::new(text.as_str())
+            .numeric(style.numeric_mode)
+            .integer_range(style.integer_range)
+            .read_only(style.read_only);
         Self {
             name: name.into(),
             style,
@@ -62,6 +66,7 @@ impl TextEditField {
             caret_epoch: Instant::now(),
             drag: None,
             last_click: None,
+            click_count: 0,
             preedit: None,
             commit_until: None,
             last_text: text,
@@ -158,12 +163,17 @@ impl TextEditField {
         )
     }
 
+    /// 数字 / 整数范围 / 只读都不接输入法。
+    fn ime_disabled(&self) -> bool {
+        self.style.numeric_mode || self.style.integer_range.is_some() || self.style.read_only
+    }
+
     /// 每帧同步输入法光标位置与数字模式的输入法开关。
     pub fn sync_ime(&self, ctx: &Context) {
         if !self.focused {
             return;
         }
-        if self.style.numeric_mode {
+        if self.ime_disabled() {
             ctx.set_ime_caret(None);
             ctx.set_ime_disabled(true);
             ctx.request_redraw();
@@ -239,9 +249,8 @@ impl TextEditField {
                     ctx.set_cursor(None);
                     return false;
                 }
-                if let Some(anchor) = self.drag
-                    && self.contains(*x, *y)
-                {
+                if let Some(anchor) = self.drag {
+                    self.auto_scroll((*x, *y));
                     self.extend(anchor, (*x, *y));
                     return true;
                 }
@@ -265,7 +274,7 @@ impl TextEditField {
                 false
             }
             AppEvent::Focused(true) => {
-                ctx.set_ime_disabled(self.style.numeric_mode);
+                ctx.set_ime_disabled(self.ime_disabled());
                 false
             }
             _ if !self.focused => false,
@@ -283,11 +292,11 @@ impl TextEditField {
                 true
             }
             AppEvent::Key { vk, pressed: true } => self.on_key(ctx, *vk),
-            AppEvent::ImePreedit(text) if !self.style.numeric_mode => {
+            AppEvent::ImePreedit(text) if !self.ime_disabled() => {
                 self.set_preedit(text);
                 true
             }
-            AppEvent::ImeCommit(text) if !self.style.numeric_mode => {
+            AppEvent::ImeCommit(text) if !self.ime_disabled() => {
                 self.commit_preedit(text);
                 true
             }
@@ -300,7 +309,7 @@ impl TextEditField {
                 text,
                 anchor,
                 caret,
-            } if name == &self.name => {
+            } if name == &self.name && !self.ime_disabled() => {
                 let mut editor = self.editor.borrow_mut();
                 editor.set_text(text);
                 editor.set_cursor(Cursor::span(*anchor, *caret));
@@ -345,11 +354,16 @@ impl TextEditField {
             }
             0x2E => {
                 let mut editor = self.editor.borrow_mut();
-                changed = if ctrl {
-                    editor.delete_word_right()
+                if shift {
+                    if let Some(text) = editor.cut() {
+                        clipboard::set(ctx.hwnd(), &text);
+                        changed = true;
+                    }
+                } else if ctrl {
+                    changed = editor.delete_word_right();
                 } else {
-                    editor.delete()
-                };
+                    changed = editor.delete();
+                }
                 true
             }
             0x25 => {
@@ -410,6 +424,18 @@ impl TextEditField {
                 changed = self.editor.borrow_mut().insert("\n");
                 true
             }
+            0x2D if ctrl => {
+                if let Some(text) = self.editor.borrow_mut().copy() {
+                    clipboard::set(ctx.hwnd(), text);
+                }
+                true
+            }
+            0x2D if shift => {
+                if let Some(text) = clipboard::text(ctx.hwnd()) {
+                    changed = self.editor.borrow_mut().insert(&text);
+                }
+                true
+            }
             0x41 if ctrl => {
                 self.editor.borrow_mut().select_all();
                 true
@@ -457,33 +483,72 @@ impl TextEditField {
             return;
         };
         let now = Instant::now();
-        let double = self.last_click.is_some_and(|(at, at_point)| {
+        let near = self.last_click.is_some_and(|(at, at_point)| {
             now.duration_since(at) <= Duration::from_millis(400)
                 && (at_point.0 - point.0).hypot(at_point.1 - point.1) < 4.0
         });
+        let count = if near {
+            self.click_count.saturating_add(1).min(3)
+        } else {
+            1
+        };
+        self.click_count = count;
         self.focused = true;
         {
             let mut editor = self.editor.borrow_mut();
-            editor.set_cursor(cursor);
-            if double {
-                let word = editor.word_at(cursor.caret);
-                editor.set_cursor(Cursor::span(word.start, word.end));
+            if count >= 3 {
+                editor.select_all();
+            } else {
+                editor.set_cursor(cursor);
+                if count == 2 {
+                    let word = editor.word_at(cursor.caret);
+                    editor.set_cursor(Cursor::span(word.start, word.end));
+                }
             }
         }
-        self.drag = if double {
+        self.drag = if count >= 2 {
             None
         } else {
             Some(self.editor.borrow().cursor().caret)
         };
         self.last_click = Some((now, point));
         self.caret_epoch = now;
-        ctx.set_ime_disabled(self.style.numeric_mode);
-        if self.style.numeric_mode {
+        ctx.set_ime_disabled(self.ime_disabled());
+        if self.ime_disabled() {
             ctx.request_redraw();
         }
         self.vertical_goal = None;
         self.geometry.follow_caret.set(true);
         self.sync_changed();
+    }
+
+    fn auto_scroll(&mut self, point: (f32, f32)) {
+        let content = self.geometry.content.get();
+        let step = self
+            .geometry
+            .layout
+            .borrow()
+            .as_ref()
+            .map_or(16.0, |layout| layout.line_step());
+        let mut scroll = self.geometry.scroll.get();
+        let mut scroll_x = self.geometry.scroll_x.get();
+        if point.1 < content.y {
+            scroll -= step;
+        } else if point.1 > content.y + content.height {
+            scroll += step;
+        }
+        if point.0 < content.x {
+            scroll_x -= 16.0;
+        } else if point.0 > content.x + content.width {
+            scroll_x += 16.0;
+        }
+        scroll = scroll.clamp(0.0, self.geometry.scroll_max.get());
+        scroll_x = scroll_x.clamp(0.0, self.geometry.scroll_max_x.get());
+        if scroll != self.geometry.scroll.get() || scroll_x != self.geometry.scroll_x.get() {
+            self.geometry.scroll.set(scroll);
+            self.geometry.scroll_x.set(scroll_x);
+            self.geometry.follow_caret.set(false);
+        }
     }
 
     fn extend(&mut self, anchor: usize, point: (f32, f32)) {

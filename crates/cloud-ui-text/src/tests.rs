@@ -52,6 +52,35 @@ fn word_delete_removes_whole_words() {
 }
 
 #[test]
+fn integer_range_rejects_non_digits_and_out_of_range() {
+    let mut editor = Editor::new("255").integer_range(Some((0, 255)));
+    assert_eq!(editor.text(), "255");
+    assert!(!editor.insert("9"), "超过上限的输入应被拒绝");
+    assert_eq!(editor.text(), "255");
+    assert!(editor.backspace());
+    assert!(editor.backspace());
+    assert!(editor.insert("9"));
+    assert_eq!(editor.text(), "29");
+    assert!(!editor.insert("a"));
+    assert!(!editor.set_text("999"));
+    assert!(editor.set_text(""));
+    assert!(editor.set_text("0"));
+    assert!(!editor.set_text("256"));
+}
+
+#[test]
+fn read_only_blocks_edits_but_allows_selection() {
+    let mut editor = Editor::new("hello").read_only(true);
+    assert!(!editor.insert("x"));
+    assert!(!editor.backspace());
+    assert!(!editor.delete());
+    assert_eq!(editor.cut(), None);
+    editor.select_all();
+    assert_eq!(editor.copy(), Some("hello"));
+    assert_eq!(editor.text(), "hello");
+}
+
+#[test]
 fn external_text_clamps_the_cursor() {
     let mut editor = Editor::new("abcdef");
     editor.set_cursor(Cursor::at(5));

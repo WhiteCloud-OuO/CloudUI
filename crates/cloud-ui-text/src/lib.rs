@@ -109,6 +109,26 @@ pub struct Preedit {
     pub cursor: Option<(usize, usize)>,
 }
 
+/// 整数输入中间态：只允许 0-9，数值不超过 `max`；空串允许。
+fn integer_text_valid(text: &str, max: u32) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let mut value: u64 = 0;
+    for byte in text.bytes() {
+        if !byte.is_ascii_digit() {
+            return false;
+        }
+        value = value
+            .saturating_mul(10)
+            .saturating_add(u64::from(byte - b'0'));
+        if value > u64::from(max) {
+            return false;
+        }
+    }
+    true
+}
+
 /// 数字模式的合法中间态：空串、`-`、`123`、`-123`、`123.`、`-123.45`。
 ///
 /// 拒绝 `.`、`-.`、`.5`、`-.5`、`1.2.3`、`--1`、字母、空格等。
@@ -140,6 +160,8 @@ pub struct Editor {
     preedit: Option<Preedit>,
     revision: u64,
     numeric: bool,
+    integer_range: Option<(u32, u32)>,
+    read_only: bool,
     password: bool,
     max_length: Option<usize>,
 }
@@ -155,9 +177,54 @@ impl Editor {
             preedit: None,
             revision: 0,
             numeric: false,
+            integer_range: None,
+            read_only: false,
             password: false,
             max_length: None,
         }
+    }
+
+    /// 只允许 0-9 整数，且数值落在 `min..=max`；空串允许。
+    ///
+    /// 输入过程中只限制上限，`min` 在外部赋值 / 提交时校验。
+    pub fn integer_range(mut self, range: Option<(u32, u32)>) -> Self {
+        self.integer_range = range;
+        if let Some((min, max)) = range {
+            let text = self.text.trim();
+            let valid = integer_text_valid(text, max)
+                && (text.is_empty() || text.parse::<u32>().is_ok_and(|value| value >= min));
+            if !valid {
+                self.text.clear();
+                self.cursor = Cursor::at(0);
+            } else if self.text != text {
+                self.text = text.to_owned();
+                self.cursor = self.cursor.clamp(&self.text);
+            }
+            self.numeric = false;
+        }
+        self
+    }
+
+    /// 只读：仍可选择 / 复制 / 移动光标，但不能改正文。
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        if read_only {
+            self.preedit = None;
+        }
+        self
+    }
+
+    /// 运行时切换只读（样式每帧可能来自绑定）。
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+        if read_only {
+            self.preedit = None;
+        }
+    }
+
+    /// 运行时切换整数范围；已有文本不回溯校验。
+    pub fn set_integer_range(&mut self, range: Option<(u32, u32)>) {
+        self.integer_range = range;
     }
 
     /// 只有数字能输入（允许最左侧负号与最多一个小数点）。
@@ -236,7 +303,16 @@ impl Editor {
     ///
     /// 数字模式先 trim 再按整段校验；不合法时保持原文本。
     pub fn set_text(&mut self, text: &str) -> bool {
-        let text = if self.numeric {
+        let text = if let Some((min, max)) = self.integer_range {
+            let trimmed = text.trim();
+            if !integer_text_valid(trimmed, max) {
+                return false;
+            }
+            if !trimmed.is_empty() && !trimmed.parse::<u32>().is_ok_and(|value| value >= min) {
+                return false;
+            }
+            trimmed
+        } else if self.numeric {
             let trimmed = text.trim();
             if !numeric_valid(trimmed) {
                 return false;
@@ -259,8 +335,20 @@ impl Editor {
 
     /// 插入一段用户输入；替换选区、校验数字模式、截断到最大长度。
     pub fn insert(&mut self, input: &str) -> bool {
+        if self.read_only {
+            return false;
+        }
         let range = self.cursor.selection();
-        if self.numeric {
+        if let Some((_, max)) = self.integer_range {
+            let mut candidate =
+                String::with_capacity(self.text.len().saturating_sub(range.len()) + input.len());
+            candidate.push_str(&self.text[..range.start]);
+            candidate.push_str(input);
+            candidate.push_str(&self.text[range.end..]);
+            if !integer_text_valid(&candidate, max) {
+                return false;
+            }
+        } else if self.numeric {
             // 数字模式按「替换后的整段文本」判断，允许 `-` / 一个小数点的中间态。
             let mut candidate =
                 String::with_capacity(self.text.len().saturating_sub(range.len()) + input.len());
@@ -291,6 +379,9 @@ impl Editor {
 
     /// 退格：删除选区或前一个 grapheme。
     pub fn backspace(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.preedit = None;
         if !self.cursor.has_selection() {
             self.cursor.anchor = prev_grapheme(&self.text, self.cursor.caret);
@@ -300,6 +391,9 @@ impl Editor {
 
     /// 向前删除：删除选区或后一个 grapheme。
     pub fn delete(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.preedit = None;
         if !self.cursor.has_selection() {
             self.cursor.anchor = next_grapheme(&self.text, self.cursor.caret);
@@ -309,6 +403,9 @@ impl Editor {
 
     /// Ctrl+Backspace：删除选区或前一个词。
     pub fn delete_word_left(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.preedit = None;
         if !self.cursor.has_selection() {
             self.cursor.anchor = prev_word(&self.text, self.cursor.caret);
@@ -318,6 +415,9 @@ impl Editor {
 
     /// Ctrl+Delete：删除选区或后一个词（连同词后的空格 / 制表符）。
     pub fn delete_word_right(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.preedit = None;
         if !self.cursor.has_selection() {
             let mut end = next_word(&self.text, self.cursor.caret);
@@ -377,6 +477,9 @@ impl Editor {
 
     /// 剪切选区。
     pub fn cut(&mut self) -> Option<String> {
+        if self.read_only {
+            return None;
+        }
         let range = self.cursor.selection();
         if range.is_empty() {
             return None;
@@ -396,6 +499,10 @@ impl Editor {
 
     /// 设置输入法组合串；空串结束组合。
     pub fn set_preedit(&mut self, text: impl Into<String>, cursor: Option<(usize, usize)>) {
+        if self.read_only {
+            self.preedit = None;
+            return;
+        }
         let text = text.into();
         if text.is_empty() {
             self.preedit = None;
@@ -409,6 +516,10 @@ impl Editor {
 
     /// 提交组合串并清除组合状态。
     pub fn commit_preedit(&mut self) -> bool {
+        if self.read_only {
+            self.preedit = None;
+            return false;
+        }
         let Some(preedit) = self.preedit.take() else {
             return false;
         };

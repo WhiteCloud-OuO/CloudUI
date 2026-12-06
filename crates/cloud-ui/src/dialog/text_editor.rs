@@ -55,7 +55,9 @@ pub(super) struct TextEditor {
     caret_epoch: Instant,
     drag: Option<usize>,
     last_click: Option<(Instant, (f32, f32))>,
-    numeric: bool,
+    click_count: u8,
+    /// 数字 / 整数范围 / 只读：不接输入法。
+    ime_off: bool,
     /// IMM32 组合串在正文里的字节范围。
     preedit: Option<Range<usize>>,
     /// 上 / 下移动时保留的列位置。
@@ -90,16 +92,21 @@ impl TextEditor {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
         let scale = dpi as f32 / 96.0;
         let margin = template.margin();
-        let editor = Rc::new(RefCell::new(Editor::new(text).numeric(style.numeric_mode)));
+        let editor = Rc::new(RefCell::new(
+            Editor::new(text)
+                .numeric(style.numeric_mode)
+                .integer_range(style.integer_range)
+                .read_only(style.read_only),
+        ));
         editor.borrow_mut().select_all();
-        let numeric = style.numeric_mode;
-        if numeric {
-            // 数字输入不要输入法：关掉这个窗口的输入上下文。
+        let ime_off = style.numeric_mode || style.integer_range.is_some() || style.read_only;
+        if ime_off {
+            // 数字 / 整数范围 / 只读输入不要输入法：关掉这个窗口的输入上下文。
             unsafe {
                 let _ = ImmAssociateContext(hwnd, HIMC::default());
             }
         }
-        let tsf = if numeric || ime_uses_imm32() {
+        let tsf = if ime_off || ime_uses_imm32() {
             None
         } else {
             tsf_session(hwnd)
@@ -118,7 +125,8 @@ impl TextEditor {
             caret_epoch: Instant::now(),
             drag: None,
             last_click: None,
-            numeric,
+            click_count: 0,
+            ime_off,
             preedit: None,
             vertical_goal: None,
             commit_until: None,
@@ -197,7 +205,7 @@ impl TextEditor {
             }
             WM_IME_COMPOSITION => {
                 // TSF 输入法走文本存储，不再处理 IMM32 组合串（和主窗口一致）。
-                if self.tsf.is_none() && !self.numeric {
+                if self.tsf.is_none() && !self.ime_off {
                     self.on_composition(message.lParam.0 as u32);
                 }
                 FilterAction::Consumed
@@ -218,9 +226,7 @@ impl TextEditor {
             }
             WM_MOUSEMOVE => {
                 let point = self.logical_point(message.lParam.0);
-                if let (Some(drag), Some(point)) = (self.drag, point)
-                    && self.inside(point)
-                {
+                if let (Some(drag), Some(point)) = (self.drag, point) {
                     self.extend_selection(drag, point);
                     return FilterAction::Consumed;
                 }
@@ -357,11 +363,16 @@ impl TextEditor {
                 }
                 v if v == VK_DELETE.0 as u32 => {
                     handled = true;
-                    changed = if ctrl {
-                        editor.delete_word_right()
+                    if shift {
+                        if let Some(text) = editor.cut() {
+                            clipboard::set(self.template.hwnd(), &text);
+                            changed = true;
+                        }
+                    } else if ctrl {
+                        changed = editor.delete_word_right();
                     } else {
-                        editor.delete()
-                    };
+                        changed = editor.delete();
+                    }
                 }
                 v if v == VK_LEFT.0 as u32 => {
                     handled = true;
@@ -417,6 +428,18 @@ impl TextEditor {
                 v if v == VK_RETURN.0 as u32 && self.multiline => {
                     handled = true;
                     changed = editor.insert("\n");
+                }
+                0x2D if ctrl => {
+                    handled = true;
+                    if let Some(text) = editor.copy() {
+                        clipboard::set(self.template.hwnd(), text);
+                    }
+                }
+                0x2D if shift => {
+                    handled = true;
+                    if let Some(text) = clipboard::text(self.template.hwnd()) {
+                        changed = editor.insert(&text);
+                    }
                 }
                 0x41 if ctrl => {
                     handled = true;
@@ -480,20 +503,29 @@ impl TextEditor {
             return;
         };
         let now = Instant::now();
-        let double = double
-            || self.last_click.as_ref().is_some_and(|(at, at_point)| {
-                now.duration_since(*at) <= Duration::from_millis(400)
-                    && (at_point.0 - point.0).hypot(at_point.1 - point.1) < 4.0
-            });
+        let near = self.last_click.as_ref().is_some_and(|(at, at_point)| {
+            now.duration_since(*at) <= Duration::from_millis(400)
+                && (at_point.0 - point.0).hypot(at_point.1 - point.1) < 4.0
+        });
+        let count = if double || near {
+            self.click_count.saturating_add(1).min(3)
+        } else {
+            1
+        };
+        self.click_count = count;
         {
             let mut editor = self.editor.borrow_mut();
-            editor.set_cursor(cursor);
-            if double {
-                let word = editor.word_at(cursor.caret);
-                editor.set_cursor(Cursor::span(word.start, word.end));
+            if count >= 3 {
+                editor.select_all();
+            } else {
+                editor.set_cursor(cursor);
+                if count == 2 {
+                    let word = editor.word_at(cursor.caret);
+                    editor.set_cursor(Cursor::span(word.start, word.end));
+                }
             }
         }
-        self.drag = if double {
+        self.drag = if count >= 2 {
             None
         } else {
             Some(self.editor.borrow().cursor().caret)
@@ -505,6 +537,7 @@ impl TextEditor {
     }
 
     fn extend_selection(&mut self, anchor: usize, point: (f32, f32)) {
+        self.auto_scroll(point);
         let Some(cursor) = self.hit_cursor(point) else {
             return;
         };
@@ -515,18 +548,44 @@ impl TextEditor {
         self.after_edit();
     }
 
-    fn hit_cursor(&self, point: (f32, f32)) -> Option<Cursor> {
+    /// 拖选到可见区外时按行 / 字符步长滚动。
+    fn auto_scroll(&mut self, point: (f32, f32)) {
         let content = self.geometry.content.get();
-        let local = (
-            point.0.clamp(content.x, content.x + content.width) - content.x,
-            point.1.clamp(content.y, content.y + content.height) - content.y,
-        );
+        let mut scroll = self.geometry.scroll.get();
+        let mut scroll_x = self.geometry.scroll_x.get();
+        let step = self
+            .geometry
+            .layout
+            .borrow()
+            .as_ref()
+            .map_or(16.0, |layout| layout.line_step());
+        if point.1 < content.y {
+            scroll -= step;
+        } else if point.1 > content.y + content.height {
+            scroll += step;
+        }
+        if point.0 < content.x {
+            scroll_x -= 16.0;
+        } else if point.0 > content.x + content.width {
+            scroll_x += 16.0;
+        }
+        scroll = scroll.clamp(0.0, self.geometry.scroll_max.get());
+        scroll_x = scroll_x.clamp(0.0, self.geometry.scroll_max_x.get());
+        if scroll != self.geometry.scroll.get() || scroll_x != self.geometry.scroll_x.get() {
+            self.geometry.scroll.set(scroll);
+            self.geometry.scroll_x.set(scroll_x);
+            self.geometry.follow_caret.set(false);
+        }
+    }
+
+    fn hit_cursor(&self, point: (f32, f32)) -> Option<Cursor> {
+        let (x, y) = self.geometry.clamped_content_position(point)?;
         let editor = self.editor.borrow();
         self.geometry
             .layout
             .borrow()
             .as_ref()
-            .map(|layout| layout.hit_test(&editor, local.0, local.1))
+            .map(|layout| layout.hit_test(&editor, x, y))
     }
 
     fn on_composition(&mut self, flags: u32) {
@@ -742,9 +801,6 @@ impl TextEditor {
     fn logical_point(&self, lparam: isize) -> Option<(f32, f32)> {
         let x = (lparam & 0xFFFF) as i16 as i32;
         let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-        if x < 0 || y < 0 {
-            return None;
-        }
         Some((
             (x - self.margin) as f32 / self.scale,
             (y - self.margin) as f32 / self.scale,

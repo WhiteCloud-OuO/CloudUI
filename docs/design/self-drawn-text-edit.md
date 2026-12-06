@@ -124,6 +124,7 @@ struct TextEditState {
 
 - 点中编辑框：`focused_text = Some(name)`，同时置顶所在面板；
 - 点空白：清除焦点；
+- 鼠标三击全选，双击选词；拖选越出可见区时自动滚动；
 - `Tab` / `Shift+Tab`（后续）按控件顺序移动焦点。
 
 键盘路由：
@@ -132,7 +133,7 @@ struct TextEditState {
 - 左右移动；`Ctrl+←/→` 按词移动；
 - `↑/↓` 按视觉行移动并保留列位置，`PageUp/PageDown` 按可见高度翻页；
 - `Home/End` 到当前视觉行首 / 行尾，`Ctrl+Home/End` 到全文首 / 尾；
-- `Ctrl+A/C/X/V`；
+- `Ctrl+A/C/X/V`，以及 `Ctrl+Insert` 复制、`Shift+Insert` 粘贴、`Shift+Delete` 剪切；
 - `Text` 插入字符；
 - 单行 `Enter` 提交，多行插入换行；
 - 编辑框消费后不再交给普通控件；
@@ -248,6 +249,12 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 小数点，按「替换后的整段文本」校验（`.5`、`1.2.3`、字母都会被拒绝）；同时不向窗口壳上报
 IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
 
+`integer_range = Some((min, max))` 优先于数字模式：只允许 0-9，输入过程中限制上限 `max`，
+外部赋值 / 提交时再检查 `min`；空串允许。整数范围同样关闭输入法。
+
+`read_only = true` 时仍可聚焦、选择、复制和移动光标，但插入、删除、剪切、粘贴与输入法提交
+都会被忽略。
+
 `AppLayout` 每帧把编辑框画成 `Element` 列表，后续可加 `Element::InputText` 把一段编辑状态
 交给渲染器，减少拼元素的成本。
 
@@ -268,5 +275,4 @@ IME 光标、忽略 `WM_IME_COMPOSITION`，数字框不接输入法。
 - IME / TSF 是最大工作量；候选窗与组合串需要自己维护；
 - 文本布局要处理 CJK、bidi、emoji、组合字符和性能缓存；
 - 自绘后 UIA / AccessKit 需要重新接；
-- 拖选越出可见区时暂不自动滚动；
 - cpui 是 Apache-2.0，Cloud UI 是 MIT-0；借鉴分层可以，复制代码需保留 Apache 许可与 NOTICE。

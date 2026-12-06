@@ -221,6 +221,8 @@ struct LayoutState {
     text_drag: Option<(String, usize)>,
     /// 上一次点击编辑框，用于双击选词。
     last_text_click: Option<(String, Instant, (f32, f32))>,
+    /// 连续点击次数（三击全选）。
+    text_click_count: u8,
     /// 光标闪烁起点。
     caret_epoch: Option<Instant>,
     events: Vec<LayoutEvent>,
@@ -264,6 +266,8 @@ struct TextEditState {
     multiline: bool,
     last_external: String,
     numeric: bool,
+    /// 数字 / 整数范围 / 只读：关闭输入法。
+    ime_off: bool,
     /// 失去焦点时保留选中文本（来自 `TextEditStyle`）。
     keep_selection_on_blur: bool,
     /// IMM32 组合串在正文里的字节范围（组合串当正文插入，避免压住后面的字）。
@@ -286,7 +290,10 @@ impl LayoutState {
     ) {
         let focused = self.focused_text.as_deref() == Some(name);
         let entry = self.text_edits.entry(name.to_owned()).or_insert_with(|| {
-            let editor = cloud_ui_text::Editor::new(text).numeric(numeric);
+            let editor = cloud_ui_text::Editor::new(text)
+                .numeric(numeric)
+                .integer_range(style.integer_range)
+                .read_only(style.read_only);
             TextEditState {
                 editor: std::rc::Rc::new(std::cell::RefCell::new(editor)),
                 geometry: std::rc::Rc::new(crate::view::text_edit::TextGeometry::default()),
@@ -294,6 +301,7 @@ impl LayoutState {
                 multiline,
                 last_external: text.to_owned(),
                 numeric,
+                ime_off: numeric || style.integer_range.is_some() || style.read_only,
                 keep_selection_on_blur: style.keep_selection_on_blur,
                 preedit: None,
                 vertical_goal: Cell::new(None),
@@ -301,7 +309,13 @@ impl LayoutState {
         });
         entry.style = style.clone();
         entry.multiline = multiline;
+        entry.ime_off = numeric || style.integer_range.is_some() || style.read_only;
         entry.keep_selection_on_blur = style.keep_selection_on_blur;
+        {
+            let mut editor = entry.editor.borrow_mut();
+            editor.set_read_only(style.read_only);
+            editor.set_integer_range(style.integer_range);
+        }
         if entry.numeric != numeric {
             entry.numeric = numeric;
             entry.preedit = None;
@@ -344,6 +358,7 @@ impl LayoutState {
                 multiline: false,
                 last_external: String::new(),
                 numeric: false,
+                ime_off: style.integer_range.is_some() || style.read_only,
                 keep_selection_on_blur: false,
                 preedit: None,
                 vertical_goal: Cell::new(None),
@@ -354,6 +369,12 @@ impl LayoutState {
         entry.multiline = false;
         entry.keep_selection_on_blur = false;
         entry.numeric = false;
+        entry.ime_off = style.integer_range.is_some() || style.read_only;
+        {
+            let mut editor = entry.editor.borrow_mut();
+            editor.set_read_only(style.read_only);
+            editor.set_integer_range(style.integer_range);
+        }
     }
 
     /// 光标闪烁：焦点后每 500ms 切换一次。
@@ -1286,8 +1307,8 @@ impl AppLayout {
         if let Some(name) = &self.state.focused_text
             && let Some(state) = self.state.text_edits.get(name)
         {
-            // 数字模式不接输入法：不上报光标（窗口壳会收回 TSF 焦点），按键直接校验。
-            if state.numeric {
+            // 数字 / 整数范围 / 只读不接输入法：不上报光标（窗口壳会收回 TSF 焦点）。
+            if state.ime_off {
                 return None;
             }
             if let Some(caret) = state.geometry.layout.borrow().as_ref().map(|l| l.caret) {
@@ -1335,14 +1356,14 @@ impl AppLayout {
         })
     }
 
-    /// 递归判断当前焦点是否在数字编辑框上（窗口壳据此禁用输入法）。
+    /// 递归判断当前焦点是否在数字 / 只读编辑框上（窗口壳据此禁用输入法）。
     fn numeric_text_focus(&self) -> bool {
         if let Some(name) = &self.state.focused_text {
             return self
                 .state
                 .text_edits
                 .get(name)
-                .is_some_and(|state| state.numeric);
+                .is_some_and(|state| state.ime_off);
         }
         self.state
             .panels
@@ -1610,7 +1631,7 @@ impl AppLayout {
             return;
         };
         let now = Instant::now();
-        let double = self
+        let near = self
             .state
             .last_text_click
             .as_ref()
@@ -1619,15 +1640,25 @@ impl AppLayout {
                     && now.duration_since(*at) <= Duration::from_millis(400)
                     && (position.0 - point.0).hypot(position.1 - point.1) < 4.0
             });
+        let count = if near {
+            self.state.text_click_count.saturating_add(1).min(3)
+        } else {
+            1
+        };
+        self.state.text_click_count = count;
         {
             let mut editor = editor.borrow_mut();
-            editor.set_cursor(cursor);
-            if double {
-                let word = editor.word_at(cursor.caret);
-                editor.set_cursor(cloud_ui_text::Cursor::span(word.start, word.end));
+            if count >= 3 {
+                editor.select_all();
+            } else {
+                editor.set_cursor(cursor);
+                if count == 2 {
+                    let word = editor.word_at(cursor.caret);
+                    editor.set_cursor(cloud_ui_text::Cursor::span(word.start, word.end));
+                }
             }
         }
-        self.state.text_drag = if double {
+        self.state.text_drag = if count >= 2 {
             None
         } else {
             Some((name.clone(), editor.borrow().cursor().caret))
@@ -1635,6 +1666,38 @@ impl AppLayout {
         self.state.last_text_click = Some((name, now, point));
         self.state.caret_epoch = Some(now);
     }
+    fn auto_scroll_text(&mut self, name: &str, point: (f32, f32)) {
+        let Some(state) = self.state.text_edits.get(name) else {
+            return;
+        };
+        let content = state.geometry.content.get();
+        let step = state
+            .geometry
+            .layout
+            .borrow()
+            .as_ref()
+            .map_or(16.0, |layout| layout.line_step());
+        let mut scroll = state.geometry.scroll.get();
+        let mut scroll_x = state.geometry.scroll_x.get();
+        if point.1 < content.y {
+            scroll -= step;
+        } else if point.1 > content.y + content.height {
+            scroll += step;
+        }
+        if point.0 < content.x {
+            scroll_x -= 16.0;
+        } else if point.0 > content.x + content.width {
+            scroll_x += 16.0;
+        }
+        scroll = scroll.clamp(0.0, state.geometry.scroll_max.get());
+        scroll_x = scroll_x.clamp(0.0, state.geometry.scroll_max_x.get());
+        if scroll != state.geometry.scroll.get() || scroll_x != state.geometry.scroll_x.get() {
+            state.geometry.scroll.set(scroll);
+            state.geometry.scroll_x.set(scroll_x);
+            state.geometry.follow_caret.set(false);
+        }
+    }
+
     fn text_edit_target(
         &self,
         name: &str,
@@ -1710,6 +1773,7 @@ impl AppLayout {
             && let Some((name, anchor)) = self.state.text_drag.clone()
         {
             let window = (*x + offset.0, *y + offset.1);
+            self.auto_scroll_text(&name, window);
             if let Some((editor, geometry)) = self.text_edit_target(&name)
                 && let Some(content) = geometry.clamped_content_position(window)
                 && let Some(cursor) = geometry
@@ -1799,6 +1863,14 @@ impl AppLayout {
                         0x08 if ctrl => changed = editor.delete_word_left(),
                         0x08 => changed = editor.backspace(),
                         0x2E if ctrl => changed = editor.delete_word_right(),
+                        0x2E if shift => {
+                            if let Some(text) = editor.cut() {
+                                if let Some(owner) = owner {
+                                    crate::clipboard::set(owner, &text);
+                                }
+                                changed = true;
+                            }
+                        }
                         0x2E => changed = editor.delete(),
                         0x0D if self.state.text_edits[&name].multiline => {
                             changed = editor.insert("\n");
@@ -1851,6 +1923,20 @@ impl AppLayout {
                                 state.vertical_goal.set(Some(goal));
                             }
                         }
+                        0x2D if ctrl => {
+                            if let Some(text) = editor.copy().map(str::to_owned)
+                                && let Some(owner) = owner
+                            {
+                                crate::clipboard::set(owner, &text);
+                            }
+                        }
+                        0x2D if shift => {
+                            if let Some(owner) = owner
+                                && let Some(text) = crate::clipboard::text(owner)
+                            {
+                                changed = editor.insert(&text);
+                            }
+                        }
                         0x41 if ctrl => editor.select_all(),
                         0x43 if ctrl => {
                             if let Some(text) = editor.copy().map(str::to_owned)
@@ -1860,12 +1946,12 @@ impl AppLayout {
                             }
                         }
                         0x58 if ctrl => {
-                            if let Some(text) = editor.cut()
-                                && let Some(owner) = owner
-                            {
-                                crate::clipboard::set(owner, &text);
+                            if let Some(text) = editor.cut() {
+                                if let Some(owner) = owner {
+                                    crate::clipboard::set(owner, &text);
+                                }
+                                changed = true;
                             }
-                            changed = true;
                         }
                         0x56 if ctrl => {
                             if let Some(owner) = owner
@@ -1922,7 +2008,7 @@ impl AppLayout {
                     text,
                     anchor,
                     caret,
-                } if *target == name => {
+                } if *target == name && !self.state.text_edits[&name].style.read_only => {
                     changed = editor.set_text(text);
                     if let Some(state) = self.state.text_edits.get_mut(&name) {
                         state.preedit = None;
@@ -6102,6 +6188,51 @@ mod tests {
                 .caret,
             11
         );
+    }
+
+    #[test]
+    fn triple_click_in_text_edit_selects_all() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abcd" }
+                ] }
+            }"#,
+        )
+        .expect("text edit layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let content = layout.state.text_edits["input"].geometry.content.get();
+        let point = (content.x + 2.0, content.y + 2.0);
+        for _ in 0..3 {
+            layout.press_text_edit(point);
+        }
+        let editor = layout.state.text_edits["input"].editor.borrow();
+        assert_eq!(editor.cursor().selection(), 0..4);
+    }
+
+    #[test]
+    fn dragging_outside_text_box_scrolls_it() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_box", "name": "input", "height": 60,
+                      "text": "0\n1\n2\n3\n4\n5\n6\n7" }
+                ] }
+            }"#,
+        )
+        .expect("text box layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let content = layout.state.text_edits["input"].geometry.content.get();
+        layout.press_text_edit((content.x + 2.0, content.y + 2.0));
+        assert!(layout.state.text_edits["input"].geometry.scroll.get() == 0.0);
+        let outside = AppEvent::MouseMoved {
+            x: content.x + 2.0,
+            y: content.y + content.height + 20.0,
+        };
+        layout.handle_self_drawn_text(false, false, None, (0.0, 0.0), &outside);
+        assert!(layout.state.text_edits["input"].geometry.scroll.get() > 0.0);
     }
 
     #[test]
