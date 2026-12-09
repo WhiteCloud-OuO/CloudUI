@@ -15,12 +15,14 @@ cargo run -p settings-demo
 
 | 文件 | 内容 |
 |---|---|
-| `src/app.json` | 窗口、横向 `button_slide_rail` 导航、8 个 `scrollable_page` 子页面 |
+| `src/app.json` | 窗口、横向 `button_slide_rail` 导航（文字 + emoji 前缀）、8 个 `scrollable_page` 子页面 |
 | `src/pages/*.json` | 每页一份布局，`subpage` 绑定到导航页 |
 | `src/app.rs` | 演示状态、`LayoutEvent` 路由、页面高度与 Esc 关闭 |
 | `src/main.rs` | 加载内嵌页面、窗口图标 / 位置记忆、布局校验测试 |
 
 ## 现状
+
+界面方案已定：顶部横向导航 + emoji 前缀、固定浅色、自绘标题栏；最小客户区 540×580 下导航偏紧但可用。
 
 8 页都可操作，但**数据全部是演示值**：
 
