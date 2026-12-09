@@ -15,7 +15,7 @@ const PAGE_COUNT: usize = 8;
 
 /// 页面布局的固定占高（点）：与 `app.json` 里的 page padding / 导航高度 / 列间距保持一致。
 const PAGE_PADDING: f32 = 16.0;
-const RAIL_HEIGHT: f32 = 44.0;
+const RAIL_HEIGHT: f32 = 40.0;
 const COLUMN_GAP: f32 = 12.0;
 
 /// 短语表格每页条数。

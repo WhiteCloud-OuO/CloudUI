@@ -3,7 +3,7 @@
   "window": {
     "title": "CloudIME 设置（Cloud UI 原型）",
     "size": [960, 680],
-    "minimum_width": 540,
+    "minimum_width": 680,
     "minimum_height": 580,
     "show_close": true,
     "show_maximize": true,
@@ -20,7 +20,8 @@
         "list": ["⌨️输入", "🔤候选", "📚词库", "💬短语", "🌐翻译", "🎨主题", "📜脚本", "🧪调试"],
         "selected": 0,
         "width": "100%",
-        "height": 44,
+        "height": 40,
+        "text_size": 12,
         "border_color": "#FFFFFFFF",
         "back_color": "#FFFFFFFF",
         "slider_color": "#F0C8F1FF",
