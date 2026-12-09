@@ -280,7 +280,7 @@ ctx.set_position_relative_to(&target, AnchorPoint::TopLeft, (16, 16));
   有动画时 `Document.animating = true`，窗口壳每 16ms 重绘一帧；
 - 主题：`view::Theme` 提供颜色、字号、圆角、按钮高度等，只保留 `Theme::default()` 一套缺省；
   颜色含 `background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` /
-  `accent_text` / `danger` / `warning` / `card` / `divider`；
+  `accent_text` / `button_background` / `button_border` / `danger` / `warning` / `card` / `divider`；
   派生 `title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` /
   `switch()` / `numeric_slide_rail()` / `drop_down_button()` / `panel()` / `list_box(h)` /
   `text_edit()` / `text_box(h)` / `scrollable_page(h)` 等样式。
