@@ -109,11 +109,11 @@ impl TextEditor {
                 .text_type(style.text_type)
                 .integer_range(style.integer_range)
                 .max_length(style.max_length)
-                .read_only(style.read_only),
+                .read_only(style.accessibility.is_read_only()),
         ));
         editor.borrow_mut().select_all();
-        let ime_off =
-            style.read_only || style.text_type.needs_ime_off(style.integer_range.is_some());
+        let ime_off = style.accessibility.is_read_only()
+            || style.text_type.needs_ime_off(style.integer_range.is_some());
         if ime_off {
             // 数值 / 密码 / 整数范围 / 只读输入不要输入法：关掉这个窗口的输入上下文。
             unsafe {

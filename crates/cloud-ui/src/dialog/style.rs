@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn unset_properties_keep_the_theme() {
-        let base = Theme::dark();
+        let base = Theme::default();
         let theme = DialogStyle::default().theme(&base);
         assert_eq!(theme.background, base.background);
         assert_eq!(theme.text, base.text);
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn set_properties_override_the_theme() {
-        let base = Theme::dark();
+        let base = Theme::default();
         let style = DialogStyle {
             background: Some(Color::rgb(1, 2, 3)),
             text_color: Some(Color::rgb(4, 5, 6)),

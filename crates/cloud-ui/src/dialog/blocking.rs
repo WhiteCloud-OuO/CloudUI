@@ -83,17 +83,9 @@ impl DialogHandle {
     }
 }
 
-/// 按当前独立窗口最近一帧的背景色选深 / 浅主题。
+/// 对话框统一使用浅色主题。
 pub(super) fn theme() -> Theme {
-    crate::current::background().map_or_else(Theme::dark, |color| {
-        let luma =
-            0.299 * f32::from(color.r) + 0.587 * f32::from(color.g) + 0.114 * f32::from(color.b);
-        if luma > 128.0 {
-            Theme::light()
-        } else {
-            Theme::dark()
-        }
-    })
+    Theme::default()
 }
 
 /// 对话框遇到非法状态时异常终止程序（不是 panic）。
