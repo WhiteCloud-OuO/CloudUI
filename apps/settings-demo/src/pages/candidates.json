@@ -3,14 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "候选", "style": "title" },
-      {
-        "type": "text_block",
-        "text": "候选窗排布、字体、序号样式、程序名单与本地模型。字体按钮走 CloudUI 的 font_box：点开是系统字体列表 + 字号 + 粗体 / 斜体 / 下划线。",
-        "auto_wrap": true
-      },
-      { "type": "spacer", "height": 6 },
-
       {
         "type": "stem",
         "width": "100%",

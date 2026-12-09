@@ -3,14 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "调试", "style": "title" },
-      {
-        "type": "text_block",
-        "text": "输入统计、实验性开关、线程数与日志 / 数据目录入口。统计数字是演示值，真实版本读数据目录里的 usage.tsv 与 user-vocab.tsv。",
-        "auto_wrap": true
-      },
-      { "type": "spacer", "height": 6 },
-
       {
         "type": "panel",
         "background": "card",

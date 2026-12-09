@@ -3,7 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "脚本", "style": "title" },
       {
         "type": "text_block",
         "text": "声明：云朵输入法提供 lua 脚本的执行，但不对 lua 脚本安全性负责。一切由 lua 运行导致的负面后果由用户个人自行承担。",

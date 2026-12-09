@@ -3,8 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "翻译", "style": "title" },
-      { "type": "text_block", "text": "本地词典的翻译 Tip：开关、词典、学习次数与重置。", "auto_wrap": true },
       {
         "type": "stem",
         "width": "100%",

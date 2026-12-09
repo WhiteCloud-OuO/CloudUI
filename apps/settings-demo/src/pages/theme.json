@@ -3,13 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "主题", "style": "title" },
-      {
-        "type": "text_block",
-        "text": "选 / 新建 / 编辑 Themes\\*.json（三个窗口的 21 个颜色），顶部一块真渲染预览。改动先进草稿：点「确认保存」只写到用户主题目录，点「应用主题」才会重启输入法服务生效。",
-        "auto_wrap": true
-      },
-
       { "type": "label", "text": "预览（演示用同一张内嵌位图代替真实渲染）", "style": "muted" },
       {
         "type": "stem",

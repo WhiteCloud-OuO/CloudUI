@@ -3,12 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "词库", "style": "title" },
-      {
-        "type": "text_block",
-        "text": "用户词库（自造词）：输入 2 次就记住，打得越多权重越大，排序也会越靠前。按下 Ctrl + 候选项数字可以删除自造词。\n软件词库：打得越多权重越大，按下 Ctrl + 候选项数字可以重置权重。\n软件自带的 Dict.db 与 UserWordBank.db 是内置词库，始终加载，不出现在下面的列表里。",
-        "auto_wrap": true
-      },
       {
         "type": "stem",
         "width": "100%",

@@ -3,14 +3,6 @@
   "page": {
     "layout": { "direction": "column", "gap": 12 },
     "children": [
-      { "type": "label", "text": "输入", "style": "title" },
-      {
-        "type": "text_block",
-        "text": "输入方案、模糊音、符号映射、成对补全与双键方案。选中的方案会展开它自己的设置面板；其余各项与方案无关。",
-        "auto_wrap": true
-      },
-      { "type": "spacer", "height": 6 },
-
       {
         "type": "stem",
         "width": "100%",
