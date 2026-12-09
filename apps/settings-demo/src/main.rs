@@ -7,7 +7,15 @@
 
 mod app;
 
-use cloud_ui::{AppLayout, run_native};
+use cloud_ui::{AppLayout, WindowIcon, run_native};
+
+/// 窗口位置记忆文件；模拟真实设置程序把位置放到 `%LOCALAPPDATA%`。
+fn position_path() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("CloudUI").join("settings-demo-window.json")
+}
 
 /// 子页面文件（相对 `app.json`）；demo 用 `include_str!` 内嵌，不依赖运行目录。
 const PAGES: &[(&str, &str)] = &[
@@ -33,6 +41,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .try_init();
 
     let layout = AppLayout::parse_with_sources(include_str!("app.json"), PAGES)?;
-    run_native(layout.window(), app::SettingsDemo::new(layout))?;
+    let mut options = layout.window();
+    options.remember_position = Some(position_path());
+    // 暂时直接用 CloudIME 图标；以后设置程序改成自己的资源 ID 或外部 .ico。
+    options.icon = Some(WindowIcon::Bytes(include_bytes!("cloudime.ico").to_vec()));
+    run_native(options, app::SettingsDemo::new(layout))?;
     Ok(())
 }

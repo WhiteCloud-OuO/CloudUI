@@ -6,7 +6,24 @@
       { "type": "label", "text": "脚本", "style": "title" },
       { "type": "text_block", "text": "脚本列表、在线脚本获取与安装、全局热键。", "auto_wrap": true },
       { "type": "spacer", "height": 18 },
-      { "type": "label", "text": "页面内容待迁移", "style": "muted" }
+      {
+        "type": "table",
+        "columns": ["1fr", 120, 140],
+        "header": ["脚本", "状态", "操作"],
+        "rows": [
+          [
+            "示例脚本",
+            { "cell": { "type": "switch", "name": "script-enabled", "value": true } },
+            { "cell": { "type": "text_button", "name": "script-remove", "text": "删除" } }
+          ],
+          [
+            "另一个脚本",
+            { "cell": { "type": "switch", "name": "script-enabled-2", "value": false } },
+            { "cell": { "type": "text_button", "name": "script-remove-2", "text": "删除" } }
+          ]
+        ]
+      },
+      { "type": "label", "text": "页面其余内容待迁移", "style": "muted" }
     ]
   }
 }

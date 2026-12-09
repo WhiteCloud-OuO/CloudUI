@@ -35,9 +35,10 @@
           {
             "type": "combo_box",
             "name": "translate-dictionary",
-            "items": ["默认词典", "示例词典"],
+            "items": "{{dictionaries}}",
             "selected": 0,
-            "width": 260
+            "width": 260,
+            "enabled": "{{translate_enabled}}"
           }
         ]
       },
@@ -60,7 +61,8 @@
             "width": 180,
             "minimum": 3,
             "maximum": 10,
-            "value": "{{translate_need_times}}"
+            "value": "{{translate_need_times}}",
+            "enabled": "{{translate_enabled}}"
           }
         ]
       },
