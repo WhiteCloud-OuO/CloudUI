@@ -354,7 +354,8 @@ run_native(options, App { layout, ... })?;
 | 字段 | 缺省 | 说明 |
 |---|---|---|
 | `name` | 必填 | 控件名，同时是滚动目标名 |
-| `height` | 160 | 视口高度（点） |
+| `height` | 160 | 视口高度（点）；`max_visible_items` 为 0 时使用 |
+| `max_visible_items` | 0 | 最多显示多少行；非 0 时忽略 `height`，按 `min(行数, 这个值)` 算高度 |
 | `items` | 必填 | 字符串 / `{ title, detail?, action? }` 数组，或 `{{path}}` 绑定 data 里的数组 |
 | `selected` | 无 | 初始选中行；单选写数字，复选写数字数组（去重并排序） |
 | `multiple` | `false` | 是否复选：点击行切换该行，而不是替换整组选择 |
@@ -459,7 +460,8 @@ run_native(options, App { layout, ... })?;
 | `width` | 220 | 按钮宽度（点） |
 | `editable` | `false` | 可输入过滤 |
 | `enabled` | `true` | bool 或 bool 绑定；禁用后按钮转灰、不产生命中区域 |
-| `max_list_height` | 240 | 弹出列表最大高度（点） |
+| `max_list_height` | 240 | 弹出列表最大高度（点）；`max_visible_items` 为 0 时使用 |
+| `max_visible_items` | 0 | 弹出列表最多显示多少项；非 0 时按 `min(项数, 这个值)` 行算高度，忽略 `max_list_height` |
 
 选择变化抛 `LayoutEvent::ComboChanged`，提交的新文字（选中项或可编辑输入）抛
 `LayoutEvent::ComboTextChanged`。弹出列表是独立的辅助窗口，由 `AppLayout` 管理。
