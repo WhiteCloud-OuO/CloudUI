@@ -252,11 +252,19 @@ struct Snapshot {
     cursor: Cursor,
 }
 
+/// 段落缩进的一次局部修改。
+struct ParagraphEdit {
+    at: usize,
+    remove: usize,
+    insert: &'static str,
+}
+
 /// 连续同类编辑合并成一次撤销。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HistoryKind {
     Insert,
     Delete,
+    Indent,
     Other,
 }
 
@@ -500,6 +508,71 @@ impl Editor {
         let before = self.begin_edit(HistoryKind::Insert);
         self.replace(range, input);
         self.finish_edit(before, HistoryKind::Insert, true);
+        true
+    }
+
+    /// 段落缩进 / 取消缩进：光标所在段落（有选区时为所有相交段落）加一级 `\t`。
+    ///
+    /// `outdent = true` 时去掉行首的一个制表符或最多四个空格。
+    pub fn indent_paragraphs(&mut self, outdent: bool) -> bool {
+        if self.read_only {
+            return false;
+        }
+        self.preedit = None;
+        let range = self.cursor.selection();
+        let starts = paragraph_starts(&self.text, range);
+        if starts.is_empty() {
+            return false;
+        }
+        let mut edits: Vec<ParagraphEdit> = Vec::with_capacity(starts.len());
+        for start in starts {
+            if outdent {
+                let rest = &self.text[start..];
+                let remove = if rest.starts_with('\t') {
+                    1
+                } else {
+                    let spaces = rest.bytes().take_while(|byte| *byte == b' ').count();
+                    if spaces == 0 {
+                        continue;
+                    }
+                    spaces.min(4)
+                };
+                edits.push(ParagraphEdit {
+                    at: start,
+                    remove,
+                    insert: "",
+                });
+            } else {
+                edits.push(ParagraphEdit {
+                    at: start,
+                    remove: 0,
+                    insert: "\t",
+                });
+            }
+        }
+        if edits.is_empty() {
+            return false;
+        }
+        let anchor = map_edit_position(self.cursor.anchor, &edits);
+        let caret = map_edit_position(self.cursor.caret, &edits);
+        let before = self.begin_edit(HistoryKind::Indent);
+        let mut text = String::with_capacity(self.text.len() + edits.len() * 4);
+        let mut last = 0;
+        for edit in &edits {
+            text.push_str(&self.text[last..edit.at]);
+            text.push_str(edit.insert);
+            last = edit.at + edit.remove;
+        }
+        text.push_str(&self.text[last..]);
+        if text == self.text {
+            self.history_kind = None;
+            return false;
+        }
+        let max = text.len();
+        self.text = text;
+        self.cursor = Cursor::span(anchor.min(max), caret.min(max));
+        self.revision = self.revision.wrapping_add(1);
+        self.finish_edit(before, HistoryKind::Indent, true);
         true
     }
 
@@ -782,6 +855,49 @@ impl Editor {
         self.revision = self.revision.wrapping_add(1);
         self.cursor = Cursor::at(range.start + insert.len());
     }
+}
+
+/// 与选区相交的每个段落起点（段落由 `\n` 分隔）；空选区取光标所在段落。
+fn paragraph_starts(text: &str, range: Range<usize>) -> Vec<usize> {
+    let len = text.len();
+    let empty = range.start == range.end;
+    let mut starts = Vec::new();
+    let mut start = 0;
+    loop {
+        let end = text[start..].find('\n').map_or(len, |at| start + at);
+        let include = if empty {
+            range.start >= start && range.start <= end
+        } else {
+            start < range.end && end > range.start
+        };
+        if include {
+            starts.push(start);
+            if empty {
+                break;
+            }
+        }
+        if end >= len {
+            break;
+        }
+        start = end + 1;
+    }
+    starts
+}
+
+/// 把缩进前的光标位置映射到缩进后的位置。
+fn map_edit_position(pos: usize, edits: &[ParagraphEdit]) -> usize {
+    let mut delta: isize = 0;
+    for edit in edits {
+        if pos < edit.at {
+            break;
+        }
+        let removed_end = edit.at + edit.remove;
+        if pos < removed_end {
+            return (edit.at as isize + delta + edit.insert.len() as isize).max(0) as usize;
+        }
+        delta += edit.insert.len() as isize - edit.remove as isize;
+    }
+    (pos as isize + delta).max(0) as usize
 }
 
 /// 删掉选区或前后一个 grapheme 的复制实现，供 [`Editor`] 使用。

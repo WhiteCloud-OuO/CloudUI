@@ -19,6 +19,47 @@ fn insert_replaces_the_selection() {
 }
 
 #[test]
+fn indent_paragraphs_indents_only_the_caret_paragraph() {
+    let mut editor = Editor::new("one\ntwo\nthree");
+    editor.set_cursor(Cursor::at(5));
+    assert!(editor.indent_paragraphs(false));
+    assert_eq!(editor.text(), "one\n\ttwo\nthree");
+    assert_eq!(editor.cursor().caret, 6);
+}
+
+#[test]
+fn indent_paragraphs_indents_every_selected_paragraph() {
+    let mut editor = Editor::new("one\ntwo\nthree");
+    editor.set_cursor(Cursor::span(0, 7));
+    assert!(editor.indent_paragraphs(false));
+    assert_eq!(editor.text(), "\tone\n\ttwo\nthree");
+    // 选区仍覆盖原来的两段，并包含新插入的缩进。
+    assert_eq!(editor.cursor().selection(), 1..9);
+}
+
+#[test]
+fn outdent_removes_a_tab_or_up_to_four_spaces() {
+    let mut editor = Editor::new("\tone\n    two\n  three\nfour");
+    editor.set_cursor(Cursor::span(0, editor.text().len()));
+    assert!(editor.indent_paragraphs(true));
+    assert_eq!(editor.text(), "one\ntwo\nthree\nfour");
+
+    let mut editor = Editor::new("no indent");
+    assert!(!editor.indent_paragraphs(true));
+    assert_eq!(editor.text(), "no indent");
+}
+
+#[test]
+fn indent_paragraphs_is_one_undo_step() {
+    let mut editor = Editor::new("one\ntwo");
+    editor.set_cursor(Cursor::span(0, 7));
+    assert!(editor.indent_paragraphs(false));
+    assert_eq!(editor.text(), "\tone\n\ttwo");
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "one\ntwo");
+}
+
+#[test]
 fn word_movement_and_selection() {
     let text = "one two three";
     assert_eq!(next_word(text, 0), 3);
