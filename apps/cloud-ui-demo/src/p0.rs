@@ -146,7 +146,7 @@ impl Application for P0Demo {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::dark();
+        let theme = Theme::default();
         let data = serde_json::to_value(P0Data {
             combo_status: self.combo_status.clone(),
             calendar_status: self.calendar_status.clone(),
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn p0_layout_builds() {
         let mut p0 = P0Demo::new().expect("p0.json");
-        let theme = Theme::dark();
+        let theme = Theme::default();
         let data = serde_json::to_value(P0Data {
             combo_status: "未选择".to_owned(),
             calendar_status: "2026-11-15".to_owned(),

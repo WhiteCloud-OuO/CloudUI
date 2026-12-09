@@ -22,16 +22,17 @@
 //! run_native(WindowOptions::default(), Demo)?;
 //! ```
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cloud_ui_render::{
-    Color, Document, Element, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow,
-};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use cloud_ui_render::{Document, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, UpdateWindow,
 };
@@ -51,22 +52,25 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateCaret, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetCursorPos, GetMessageW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret,
-    IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IsIconic,
-    IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG,
-    PostMessageW, PostQuitMessage, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED,
-    SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_MOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE,
-    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    CS_DBLCLKS, CreateCaret, CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
+    GetSystemMetrics, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret, ICON_BIG,
+    ICON_SMALL, IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LR_LOADFROMFILE,
+    LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
+    RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON,
+    SM_CYSMICON, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION,
+    WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
+    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
@@ -90,6 +94,8 @@ const WM_TRAY_ICON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50
 
 /// 让辅助窗口把滚轮转给自己滚动条的消息（`lparam` 是 `f32` 的位模式）。
 const WM_SCROLL_BY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x51;
+/// 后台线程投递用户事件后唤醒 UI 线程的消息。
+const WM_USER_EVENT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x52;
 
 /// `Document.animating` 时每 16ms 触发一次的动画定时器。
 const ANIMATION_TIMER_ID: usize = 1;
@@ -103,6 +109,10 @@ thread_local! {
     /// 同一个 UI 线程上所有应用窗口，按 HWND 找；窗口过程只碰自己那块。
     static WINDOWS: RefCell<HashMap<isize, Rc<RefCell<AppWindow>>>> = RefCell::new(HashMap::new());
 
+    /// HWND → 自绘阴影边距。`Application::update` 期间 `WINDOWS` 已被可变借用，
+    /// 位置 API 从这里读边距，避免再借一次 `AppWindow`。
+    static SHADOW_MARGINS: RefCell<HashMap<isize, i32>> = RefCell::new(HashMap::new());
+
     /// 在窗口过程里新开的窗口先登记，等这一帧的借用结束再 `ShowWindow`（避免同步焦点消息重入）。
     static PENDING_SHOW: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
@@ -110,13 +120,38 @@ thread_local! {
 static CLASS: WindowClass = WindowClass::new();
 
 /// 独立窗口的创建参数。尺寸单位是逻辑点（96 DPI 下的像素）。
+/// 窗口 / 任务栏图标来源。
+#[derive(Debug, Clone)]
+pub enum WindowIcon {
+    /// 当前 exe 里的图标资源 ID（`winresource` 写入的 ID 1 等）。
+    Resource(u16),
+    /// 外部 `.ico` 文件。
+    File(PathBuf),
+    /// 内嵌的 `.ico` 文件字节。
+    Bytes(Vec<u8>),
+}
+
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
     /// 窗口标题。
     pub title: String,
 
+    /// 窗口 / 任务栏图标；`None` = 不主动设置，沿用系统默认。
+    pub icon: Option<WindowIcon>,
+
     /// 初始客户区尺寸（点）。
     pub size: (f32, f32),
+
+    /// 初始可见界面（客户区，不含阴影白边）左上角，物理像素、相对虚拟桌面；
+    /// `None` = 所在工作区居中。
+    pub position: Option<(i32, i32)>,
+
+    /// 位置记忆文件；`Some` 时启动读取上次位置（`position` 为 `None` 时），
+    /// 拖动结束 / 窗口销毁时写回。存的是可见界面左上角，不含阴影白边。
+    /// 父目录不存在会自动创建。
+    ///
+    /// 恢复前会检查旧坐标是否还在某台显示器上，避免拔掉副屏后窗口跑到屏幕外。
+    pub remember_position: Option<PathBuf>,
 
     /// 最小客户区宽度（点）；`None` = 用创建时的 `size.0`。
     pub minimum_width: Option<f32>,
@@ -177,7 +212,10 @@ impl Default for WindowOptions {
     fn default() -> Self {
         Self {
             title: "Cloud UI".to_owned(),
+            icon: None,
             size: (800.0, 600.0),
+            position: None,
+            remember_position: None,
             minimum_width: None,
             minimum_height: None,
             opacity: 1.0,
@@ -189,7 +227,7 @@ impl Default for WindowOptions {
             no_activate: false,
             movable: true,
             shadow: true,
-            corner_radius: 12.0,
+            corner_radius: 8.0,
             caption_height: None,
             tray: None,
             mask: None,
@@ -363,6 +401,8 @@ pub trait Application {
 /// 应用在 [`Application::update`] / [`Application::view`] 里能看到的窗口状态。
 pub struct Context {
     events: Vec<AppEvent>,
+    user_events: Vec<UserEvent>,
+    dispatcher: Dispatcher,
     size: (f32, f32),
     dpi: u32,
     hwnd: HWND,
@@ -390,9 +430,58 @@ impl Context {
         &self.events
     }
 
+    /// 取走后台线程投递来的用户事件；取走即清空。
+    pub fn take_user_events(&mut self) -> Vec<UserEvent> {
+        std::mem::take(&mut self.user_events)
+    }
+
+    /// 可克隆、可跨线程的投递句柄；后台线程用它把结果送回 UI 线程。
+    pub fn dispatcher(&self) -> Dispatcher {
+        self.dispatcher.clone()
+    }
+
+    /// 把一条用户事件投递到下一帧；等价于 `self.dispatcher().post(event)`。
+    pub fn post<T: Any + Send>(&self, event: T) {
+        self.dispatcher.post(event);
+    }
+
     /// 客户区尺寸（点）。
     pub fn size(&self) -> (f32, f32) {
         self.size
+    }
+
+    /// 当前窗口的 `WindowId`；位置记忆 / 移动窗口用。
+    pub fn window_id(&self) -> WindowId {
+        WindowId(self.hwnd.0 as isize)
+    }
+
+    /// 当前窗口可见界面（客户区，不含阴影白边）左上角（物理像素）；
+    /// 窗口已关闭时为 `None`。
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.window_id().position()
+    }
+
+    /// 把当前窗口可见界面左上角移到 `(x, y)`（物理像素），尺寸不变。
+    pub fn set_position(&self, position: (i32, i32)) {
+        self.window_id().set_position(position);
+    }
+
+    /// 相对当前位置移动 `(dx, dy)`（物理像素）。
+    pub fn move_by(&self, delta: (i32, i32)) {
+        self.window_id().move_by(delta);
+    }
+
+    /// 把当前窗口贴到目标窗口的对齐点，再偏移 `offset`（物理像素）。
+    ///
+    /// 返回移动后的外框左上角；目标窗口不存在时返回 `None` 且不动。
+    pub fn set_position_relative_to(
+        &self,
+        target: &crate::WindowTarget,
+        anchor: crate::AnchorPoint,
+        offset: (i32, i32),
+    ) -> Option<(i32, i32)> {
+        self.window_id()
+            .set_position_relative_to(target, anchor, offset)
     }
 
     /// 内容区四周的阴影留白（客户区像素）；无边框窗口的辅助窗口定位要用。
@@ -576,7 +665,7 @@ impl Context {
             }
         };
         let id = WindowId(hwnd.0 as isize);
-        WINDOWS.with(|windows| windows.borrow_mut().insert(id.0, window));
+        register_window(hwnd, window);
         PENDING_SHOW.with(|pending| pending.borrow_mut().push(id.0));
         Some(id)
     }
@@ -600,12 +689,7 @@ impl WindowId {
 
     /// 窗口自身的阴影留白（物理像素）；窗口已关闭时为 `None`。
     pub fn shadow_margin(self) -> Option<i32> {
-        WINDOWS.with(|windows| {
-            windows
-                .borrow()
-                .get(&self.0)
-                .map(|window| window.borrow().shadow_margin)
-        })
+        SHADOW_MARGINS.with(|margins| margins.borrow().get(&self.0).copied())
     }
 
     /// 让这块窗口重画一帧；`WM_PAINT` 会重新跑 `Application::update` / `view`。
@@ -615,6 +699,75 @@ impl WindowId {
                 let _ = InvalidateRect(Some(self.hwnd()), None, false);
             }
         }
+    }
+
+    /// 可见界面（客户区，不含阴影白边）左上角的屏幕坐标（物理像素）；
+    /// 窗口已关闭时为 `None`。
+    pub fn position(self) -> Option<(i32, i32)> {
+        if !self.is_open() {
+            return None;
+        }
+        let margin = self.shadow_margin().unwrap_or(0);
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(self.hwnd(), &mut rect) }.ok()?;
+        Some((rect.left + margin, rect.top + margin))
+    }
+
+    /// 把可见界面左上角移到 `(x, y)`（物理像素，相对虚拟桌面），尺寸不变。
+    ///
+    /// 窗口外框会自动扣掉阴影白边；`position()` 与 `set_position()` 的坐标口径一致。
+    pub fn set_position(self, position: (i32, i32)) {
+        if !self.is_open() {
+            return;
+        }
+        let margin = self.shadow_margin().unwrap_or(0);
+        let (x, y) = outer_origin(position, margin);
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd(),
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// 相对当前位置移动 `(dx, dy)`（物理像素）。
+    pub fn move_by(self, delta: (i32, i32)) {
+        if let Some((x, y)) = self.position() {
+            self.set_position((x.saturating_add(delta.0), y.saturating_add(delta.1)));
+        }
+    }
+
+    /// 把窗口贴到目标窗口的对齐点，再偏移 `offset`（物理像素）。
+    ///
+    /// 目标用 [`crate::WindowTarget`] 描述（句柄 / 进程 ID / 进程名），
+    /// `anchor` 决定自身的哪个角或中心对齐过去。两边都按**可见界面**计算，
+    /// 不含阴影白边。返回移动后的可见界面左上角；目标窗口不存在、
+    /// 当前窗口已关闭时返回 `None`，窗口不动。
+    pub fn set_position_relative_to(
+        self,
+        target: &crate::WindowTarget,
+        anchor: crate::AnchorPoint,
+        offset: (i32, i32),
+    ) -> Option<(i32, i32)> {
+        if !self.is_open() {
+            return None;
+        }
+        let target = target.rect()?;
+        let margin = self.shadow_margin().unwrap_or(0);
+        let mut own = RECT::default();
+        unsafe { GetWindowRect(self.hwnd(), &mut own) }.ok()?;
+        let own_size = (
+            own.right - own.left - margin * 2,
+            own.bottom - own.top - margin * 2,
+        );
+        let position = crate::window_anchor::anchored_position(target, own_size, anchor, offset);
+        self.set_position(position);
+        Some(position)
     }
 
     /// 设置窗口不透明度（0.0 - 1.0）并立刻重绘；用于淡入 / 淡出动画。
@@ -682,6 +835,74 @@ impl WindowId {
     }
 }
 
+impl From<WindowId> for crate::WindowTarget {
+    fn from(window: WindowId) -> Self {
+        Self::Handle(window.raw())
+    }
+}
+
+/// 后台线程投递给 UI 线程的一条用户事件。
+///
+/// 应用用 [`UserEvent::downcast_ref`] / [`UserEvent::into_inner`] 取回自己的类型；
+/// 事件只在 UI 线程的 `Application::update` 里出现。
+pub struct UserEvent(Box<dyn Any + Send>);
+
+impl UserEvent {
+    pub fn new<T: Any + Send>(value: T) -> Self {
+        Self(Box::new(value))
+    }
+
+    pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+
+    pub fn downcast_mut<T: Any>(&mut self) -> Option<&mut T> {
+        self.0.downcast_mut()
+    }
+
+    pub fn into_inner<T: Any>(self) -> std::result::Result<T, Self> {
+        self.0.downcast::<T>().map(|value| *value).map_err(Self)
+    }
+}
+
+impl fmt::Debug for UserEvent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("UserEvent")
+    }
+}
+
+/// 可克隆、可跨线程的 UI 线程投递句柄。
+///
+/// 后台线程只拿这个句柄；事件入队后通过窗口消息唤醒 UI 线程。窗口已关闭时
+/// `PostMessageW` 会失败，事件随窗口状态一起丢弃。
+#[derive(Clone)]
+pub struct Dispatcher {
+    window: WindowId,
+    queue: std::sync::Weak<Mutex<VecDeque<UserEvent>>>,
+}
+
+impl Dispatcher {
+    /// 把一个 `Send` 值投递到 UI 线程；值在下一帧 `update` 里通过
+    /// [`Context::take_user_events`] 取出。窗口已经销毁时直接丢弃。
+    pub fn post<T: Any + Send>(&self, event: T) {
+        let Some(queue) = self.queue.upgrade() else {
+            return;
+        };
+        queue
+            .lock()
+            .expect("用户事件队列锁被污染")
+            .push_back(UserEvent::new(event));
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.window.hwnd()),
+                WM_USER_EVENT,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
+
 /// 打开一个普通窗口并跑消息循环，直到所有窗口关闭。
 ///
 /// 必须在主线程调用；窗口和 `cloud-ui` 的状态都在这个线程上，不能跨线程移动。
@@ -696,7 +917,7 @@ where
 
     let no_activate = options.no_activate;
     let (hwnd, window) = create_window(options, Box::new(app), None)?;
-    WINDOWS.with(|windows| windows.borrow_mut().insert(hwnd.0 as isize, window));
+    register_window(hwnd, window);
     unsafe {
         if no_activate {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -716,30 +937,145 @@ where
     }
 
     WINDOWS.with(|windows| windows.borrow_mut().clear());
+    SHADOW_MARGINS.with(|margins| margins.borrow_mut().clear());
     PENDING_SHOW.with(|pending| pending.borrow_mut().clear());
     Ok(())
 }
 
-/// 应用 `View` 画的整窗背景色（第一个铺满文档的矩形）；没有就用上一帧 / 默认深色。
-fn document_background(document: &Document) -> Option<Color> {
-    match document.elements.first()? {
-        Element::Rect {
-            x,
-            y,
-            width,
-            height,
-            color,
-            ..
-        } if *x <= 0.0 && *y <= 0.0 && *width >= document.width && *height >= document.height => {
-            Some(*color)
+/// 可见界面（内容区）左上角 → 窗口外框左上角；外框含四周阴影白边。
+fn outer_origin(interface: (i32, i32), margin: i32) -> (i32, i32) {
+    (interface.0 - margin, interface.1 - margin)
+}
+
+/// 初始窗口外框左上角：`position` 是可见界面坐标，先换成外框再创建；
+/// `None` 时让可见界面在工作区内居中（外框同样居中）。
+fn initial_window_origin(
+    position: Option<(i32, i32)>,
+    work: RECT,
+    interface_width: i32,
+    interface_height: i32,
+    margin: i32,
+) -> (i32, i32) {
+    match position {
+        Some(interface) => outer_origin(interface, margin),
+        None => {
+            let width = interface_width + margin * 2;
+            let height = interface_height + margin * 2;
+            (
+                work.left + ((work.right - work.left - width) / 2).max(0),
+                work.top + ((work.bottom - work.top - height) / 2).max(0),
+            )
         }
-        _ => None,
     }
 }
 
 /// 0.0 - 1.0 的不透明度换算成图层贴图用的 0 - 255。
 fn opacity_byte(opacity: f32) -> u8 {
     (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn apply_window_icon(hwnd: HWND, icon: Option<&WindowIcon>) -> Vec<HICON> {
+    let Some(icon) = icon else {
+        return Vec::new();
+    };
+    let mut handles = Vec::new();
+    for (cx_metric, cy_metric, kind) in [
+        (SM_CXICON, SM_CYICON, ICON_BIG),
+        (SM_CXSMICON, SM_CYSMICON, ICON_SMALL),
+    ] {
+        let cx = unsafe { GetSystemMetrics(cx_metric) };
+        let cy = unsafe { GetSystemMetrics(cy_metric) };
+        let loaded: Option<HANDLE> = match icon {
+            WindowIcon::Resource(id) => unsafe {
+                LoadImageW(
+                    Some(module_handle()),
+                    PCWSTR(std::ptr::without_provenance::<u16>(*id as usize)),
+                    IMAGE_ICON,
+                    cx,
+                    cy,
+                    LR_DEFAULTCOLOR,
+                )
+                .ok()
+            },
+            WindowIcon::File(path) => {
+                let wide = HSTRING::from(path.as_os_str());
+                unsafe {
+                    LoadImageW(
+                        None,
+                        PCWSTR(wide.as_ptr()),
+                        IMAGE_ICON,
+                        cx,
+                        cy,
+                        LR_LOADFROMFILE | LR_DEFAULTCOLOR,
+                    )
+                    .ok()
+                }
+            }
+            WindowIcon::Bytes(bytes) => icon_from_ico(bytes, cx, cy).map(|icon| HANDLE(icon.0)),
+        };
+        if let Some(handle) = loaded {
+            let hicon = HICON(handle.0);
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(hicon.0 as isize)),
+                );
+            }
+            handles.push(hicon);
+        }
+    }
+    handles
+}
+
+fn icon_from_ico(bytes: &[u8], cx: i32, cy: i32) -> Option<HICON> {
+    if bytes.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let directory_end = 6 + count * 16;
+    if count == 0 || directory_end > bytes.len() {
+        return None;
+    }
+    let mut best: Option<(i32, usize, usize)> = None;
+    for index in 0..count {
+        let entry = 6 + index * 16;
+        if entry + 16 > bytes.len() {
+            break;
+        }
+        let width = if bytes[entry] == 0 {
+            256
+        } else {
+            bytes[entry] as i32
+        };
+        let height = if bytes[entry + 1] == 0 {
+            256
+        } else {
+            bytes[entry + 1] as i32
+        };
+        let size = u32::from_le_bytes(bytes[entry + 8..entry + 12].try_into().ok()?) as usize;
+        let offset = u32::from_le_bytes(bytes[entry + 12..entry + 16].try_into().ok()?) as usize;
+        if size == 0 || offset + size > bytes.len() {
+            continue;
+        }
+        let score = (width - cx).abs() + (height - cy).abs();
+        if best.is_none_or(|(current, _, _)| score < current) {
+            best = Some((score, offset, size));
+        }
+    }
+    let (_, offset, size) = best?;
+    unsafe {
+        CreateIconFromResourceEx(
+            &bytes[offset..offset + size],
+            true,
+            0x0003_0000,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
+    }
 }
 
 fn create_window(
@@ -798,8 +1134,17 @@ fn create_window(
     let width = (content_width + shadow_margin * 2).max(1);
     let height = (content_height + shadow_margin * 2).max(1);
     let work = near.map_or_else(monitor::primary_work_area, monitor::work_area_of_window);
-    let x = work.left + ((work.right - work.left - width) / 2).max(0);
-    let y = work.top + ((work.bottom - work.top - height) / 2).max(0);
+    let remembered = options
+        .remember_position
+        .as_deref()
+        .and_then(crate::placement::restore);
+    let (x, y) = initial_window_origin(
+        options.position.or(remembered),
+        work,
+        content_width,
+        content_height,
+        shadow_margin,
+    );
 
     let title = HSTRING::from(options.title.as_str());
     let hwnd = unsafe {
@@ -818,6 +1163,8 @@ fn create_window(
             None,
         )?
     };
+
+    let icons = apply_window_icon(hwnd, options.icon.as_ref());
 
     let painter: SharedPainter = Rc::new(RefCell::new(None));
     Painter::configure(&painter, &options.render_settings);
@@ -842,6 +1189,8 @@ fn create_window(
         app,
         painter,
         events: Vec::new(),
+        user_events: Vec::new(),
+        user_event_queue: Arc::new(Mutex::new(VecDeque::new())),
         dpi,
         minimum_size: options.minimum_size(),
         opacity: opacity_byte(options.opacity),
@@ -854,8 +1203,10 @@ fn create_window(
         movable: options.movable,
         allow_resize: options.allow_resize,
         show_maximize: options.show_maximize,
+        icons,
         resize_drag: None,
         caption_height: options.caption_height,
+        remember_position: options.remember_position.clone(),
         pending_command: None,
         tray,
         mask: options.mask,
@@ -953,6 +1304,10 @@ struct AppWindow {
     app: Box<dyn Application>,
     painter: SharedPainter,
     events: Vec<AppEvent>,
+    /// 已经从后台队列搬进 UI 线程、等下一帧交给 `Application::update` 的事件。
+    user_events: Vec<UserEvent>,
+    /// 后台线程投递队列；`Dispatcher` 与窗口共享。
+    user_event_queue: Arc<Mutex<VecDeque<UserEvent>>>,
     dpi: u32,
     /// 最小客户区尺寸（点）；哪一维没显式设置就用创建时的 `size`。
     minimum_size: (f32, f32),
@@ -971,9 +1326,13 @@ struct AppWindow {
     allow_resize: bool,
     /// 是否显示最大化 / 还原按钮；双击标题栏也按它决定是否最大化。
     show_maximize: bool,
+    /// 窗口 / 任务栏图标句柄；窗口销毁时 `DestroyIcon`。
+    icons: Vec<HICON>,
     /// 正在手动拖拽缩放窗口；`None` = 没有在缩放。
     resize_drag: Option<WindowResizeDrag>,
     caption_height: Option<f32>,
+    /// 位置记忆文件；拖动结束 / 窗口销毁时写回。
+    remember_position: Option<PathBuf>,
     pending_command: Option<WindowCommand>,
     tray: Option<Rc<TrayIcon>>,
     /// 当前蒙版配置；`None` 时蒙版窗保留但隐藏。
@@ -1123,10 +1482,53 @@ struct ScrollDrag {
     grab: f32,
 }
 
+impl Drop for AppWindow {
+    fn drop(&mut self) {
+        for icon in self.icons.drain(..) {
+            unsafe {
+                let _ = DestroyIcon(icon);
+            }
+        }
+    }
+}
+
 impl AppWindow {
     fn push(&mut self, hwnd: HWND, event: AppEvent) {
         self.events.push(event);
         self.redraw(hwnd);
+    }
+
+    /// 把当前可见界面左上角写进位置记忆文件；最大化 / 最小化时保留上次的正常位置。
+    fn remember_position(&self, hwnd: HWND) {
+        let Some(path) = self.remember_position.as_deref() else {
+            return;
+        };
+        if unsafe { IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() } {
+            return;
+        }
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+            return;
+        }
+        let margin = self.shadow_margin;
+        if let Err(error) = crate::placement::save(path, (rect.left + margin, rect.top + margin)) {
+            tracing::warn!(%error, path = %path.display(), "写入窗口位置记忆失败");
+        }
+    }
+
+    /// 把后台队列搬进本帧的 `user_events`；仍然在 UI 线程执行。
+    fn drain_user_events(&mut self) {
+        let mut queue = self.user_event_queue.lock().expect("用户事件队列锁被污染");
+        while let Some(event) = queue.pop_front() {
+            self.user_events.push(event);
+        }
+    }
+
+    fn dispatcher(&self, hwnd: HWND) -> Dispatcher {
+        Dispatcher {
+            window: WindowId(hwnd.0 as isize),
+            queue: Arc::downgrade(&self.user_event_queue),
+        }
     }
 
     /// 输入法切换后重新选择后端（TSF 文本存储 / IMM32 兼容层）。
@@ -1317,6 +1719,8 @@ impl AppWindow {
         let scale = dpi as f32 / 96.0;
         let mut ctx = Context {
             events: std::mem::take(&mut self.events),
+            user_events: std::mem::take(&mut self.user_events),
+            dispatcher: self.dispatcher(hwnd),
             size: (width as f32 / scale, height as f32 / scale),
             dpi,
             hwnd,
@@ -1347,7 +1751,6 @@ impl AppWindow {
             .cloned()
             .map(ShellScrollTarget::from_document)
             .collect();
-        crate::current::set_background(document_background(&document));
         drop(current);
         if ctx.close.get() {
             self.pending_command = Some(WindowCommand::Close);
@@ -1644,6 +2047,8 @@ impl AppWindow {
         let scale = dpi as f32 / 96.0;
         let mut ctx = Context {
             events: std::mem::take(&mut self.events),
+            user_events: std::mem::take(&mut self.user_events),
+            dispatcher: self.dispatcher(hwnd),
             size: (
                 ((rect.right - rect.left) - margin * 2).max(1) as f32 / scale,
                 ((rect.bottom - rect.top) - margin * 2).max(1) as f32 / scale,
@@ -1692,6 +2097,11 @@ impl AppWindow {
         } else {
             0
         };
+        SHADOW_MARGINS.with(|margins| {
+            margins
+                .borrow_mut()
+                .insert(hwnd.0 as isize, self.shadow_margin);
+        });
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -2253,6 +2663,13 @@ unsafe extern "system" fn wndproc(
             }
             LRESULT(0)
         }
+        WM_USER_EVENT => {
+            with_window(hwnd, |window| {
+                window.drain_user_events();
+                window.redraw(hwnd);
+            });
+            LRESULT(0)
+        }
         WM_SCROLL_BY => {
             // 辅助窗口没有自己的输入焦点，滚轮由 owner 转发到这里再走本窗口的平滑动画。
             let delta = f32::from_bits(lparam.0 as u32);
@@ -2426,6 +2843,11 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
+        WM_EXITSIZEMOVE => {
+            // 一次拖动 / 缩放结束再落盘，避免 WM_MOVE 期间连续写文件。
+            with_window(hwnd, |window| window.remember_position(hwnd));
+            LRESULT(0)
+        }
         WM_SYSCOMMAND => {
             let command = (wparam.0 & 0xFFF0) as u32;
             let (movable, allow_resize) =
@@ -2577,6 +2999,7 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            with_window(hwnd, |window| window.remember_position(hwnd));
             // 托盘 / 蒙版析构可能重入窗口过程；先摘出来，离开借用后再 drop。
             let state = WINDOWS
                 .with(|windows| windows.borrow().get(&(hwnd.0 as isize)).cloned())
@@ -2591,6 +3014,9 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            SHADOW_MARGINS.with(|margins| {
+                margins.borrow_mut().remove(&(hwnd.0 as isize));
+            });
             let empty = WINDOWS.with(|windows| {
                 let mut windows = windows.borrow_mut();
                 windows.remove(&(hwnd.0 as isize));
@@ -2691,6 +3117,14 @@ fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bo
     eaten
 }
 
+/// 把新窗口登记到线程本地表；位置 API 同时记一份阴影边距。
+fn register_window(hwnd: HWND, window: Rc<RefCell<AppWindow>>) {
+    let id = hwnd.0 as isize;
+    let margin = window.borrow().shadow_margin;
+    WINDOWS.with(|windows| windows.borrow_mut().insert(id, window));
+    SHADOW_MARGINS.with(|margins| margins.borrow_mut().insert(id, margin));
+}
+
 fn with_window(hwnd: HWND, action: impl FnOnce(&mut AppWindow)) {
     WINDOWS.with(|windows| {
         let window = windows.borrow().get(&(hwnd.0 as isize)).cloned();
@@ -2711,6 +3145,11 @@ fn with_window_value<T>(hwnd: HWND, action: impl FnOnce(&AppWindow) -> T) -> Opt
         let window = windows.borrow().get(&(hwnd.0 as isize)).cloned();
         window.and_then(|window| window.try_borrow().ok().map(|window| action(&window)))
     })
+}
+
+/// 本线程 CloudUI 窗口的自绘阴影边距；外部窗口返回 `None`。
+pub(crate) fn cloud_window_margin(hwnd: HWND) -> Option<i32> {
+    SHADOW_MARGINS.with(|margins| margins.borrow().get(&(hwnd.0 as isize)).copied())
 }
 
 /// 窗口边缘缩放命中；`None` = 不在缩放边框上。
@@ -3029,6 +3468,56 @@ mod tests {
             smooth: false,
             handle: ScrollHandle::new(0.0),
         }
+    }
+
+    #[test]
+    fn initial_window_origin_uses_explicit_position_or_centers() {
+        let work = RECT {
+            left: 100,
+            top: 50,
+            right: 1100,
+            bottom: 850,
+        };
+        // 显式坐标是可见界面坐标，外框要往左上各扣 16px 阴影。
+        assert_eq!(
+            initial_window_origin(Some((20, -30)), work, 400, 300, 16),
+            (4, -46)
+        );
+        // 居中：外框 432×332 在 1000×800 工作区里的左上角。
+        assert_eq!(initial_window_origin(None, work, 400, 300, 16), (384, 284));
+    }
+
+    #[test]
+    fn user_event_downcasts_owned_and_borrowed() {
+        let mut event = UserEvent::new(7u32);
+        assert_eq!(event.downcast_ref::<u32>(), Some(&7));
+        *event.downcast_mut::<u32>().expect("mutable") = 9;
+        assert_eq!(event.into_inner::<u32>().expect("owned"), 9);
+
+        let event = UserEvent::new("text".to_owned());
+        assert!(event.downcast_ref::<u32>().is_none());
+        assert!(event.into_inner::<u32>().is_err());
+    }
+
+    #[test]
+    fn dispatcher_queues_events_across_threads() {
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let dispatcher = Dispatcher {
+            window: WindowId(0),
+            queue: Arc::downgrade(&queue),
+        };
+        dispatcher.post("first".to_owned());
+        let worker = dispatcher.clone();
+        std::thread::spawn(move || worker.post(42u32))
+            .join()
+            .expect("worker");
+
+        let mut queue = queue.lock().expect("queue");
+        assert_eq!(queue.len(), 2);
+        let first = queue.pop_front().expect("first");
+        assert_eq!(first.into_inner::<String>().expect("string"), "first");
+        let second = queue.pop_front().expect("second");
+        assert_eq!(second.into_inner::<u32>().expect("number"), 42);
     }
 
     #[test]

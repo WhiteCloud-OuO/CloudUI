@@ -101,7 +101,7 @@ impl Application for App {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::light();
+        let theme = Theme::default();
         let mode = self.layout.calendar_month_mode(DATE).unwrap_or(false);
         let data = serde_json::to_value(AppData {
             date_status: self.status(DATE, "日期框"),
@@ -151,7 +151,7 @@ mod tests {
             .validate_data(&data)
             .expect("app.json 绑定应与 AppData 对齐");
         let mut view = View::new(760.0, 560.0);
-        app.layout.build(&mut view, &Theme::light(), &data, false);
+        app.layout.build(&mut view, &Theme::default(), &data, false);
         let _ =
             view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
     }
@@ -161,7 +161,8 @@ mod tests {
         let layout = AppLayout::parse(include_str!("app.json")).expect("app.json");
         let mut app = App::new(layout);
         let mut view = View::new(760.0, 560.0);
-        app.layout.build(&mut view, &Theme::light(), &data(), false);
+        app.layout
+            .build(&mut view, &Theme::default(), &data(), false);
 
         assert_eq!(app.layout.calendar_month_mode(DATE), Some(false));
         assert_eq!(app.layout.calendar_month_mode(MONTHS), Some(true));

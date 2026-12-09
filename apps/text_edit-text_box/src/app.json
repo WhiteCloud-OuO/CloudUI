@@ -97,7 +97,15 @@
             "type": "text_edit",
             "name": "edit-readonly",
             "text": "只读文本：可以选中、复制、移动光标，但不能输入或删除",
-            "read_only": true
+            "accessibility": "read_only"
+          },
+          { "type": "spacer", "height": 4 },
+          { "type": "label", "text": "5.1 text_edit 禁用：不可聚焦、不可点击、文字与边框转灰", "style": "muted" },
+          {
+            "type": "text_edit",
+            "name": "edit-disabled",
+            "text": "禁用文本：Tab 不会停在这里，鼠标点击也不会获得焦点",
+            "accessibility": "disabled"
           },
           { "type": "spacer", "height": 4 },
           { "type": "label", "text": "6. text_edit 超长单行，ligature = false：测试光标横向跟随", "style": "muted" },
@@ -142,8 +150,33 @@
             "name": "box-readonly",
             "height": 70,
             "text": "只读多行文本：可选中、复制、滚动；不能修改。\n第二行用于测试滚动。\n第三行。",
-            "read_only": true,
+            "accessibility": "read_only",
             "placeholder": "不会显示，因为已有文本"
+          },
+          { "type": "spacer", "height": 10 },
+          { "type": "label", "text": "11. text_box tab_key_function：focus 切换焦点 / insert 插入制表符 / indent 段落缩进", "style": "muted" },
+          {
+            "type": "text_box",
+            "name": "box-tab-focus",
+            "height": 64,
+            "text": "focus（缺省）：按 Tab 离开这个编辑框，焦点移到下一个控件。\nShift+Tab 回到上一个控件。",
+            "tab_key_function": "focus"
+          },
+          { "type": "spacer", "height": 4 },
+          {
+            "type": "text_box",
+            "name": "box-tab-insert",
+            "height": 64,
+            "text": "insert：在光标处插入制表符（类似 notepad.exe）。\n点一行后按 Tab / Shift+Tab 观察缩进。",
+            "tab_key_function": "insert"
+          },
+          { "type": "spacer", "height": 4 },
+          {
+            "type": "text_box",
+            "name": "box-tab-indent",
+            "height": 80,
+            "text": "indent：Tab 缩进光标所在段落，Shift+Tab 取消缩进。\n选中多行后 Tab 会一起缩进。\n用空格开头的行也能被 Shift+Tab 退掉最多 4 个空格。",
+            "tab_key_function": "indent"
           }
         ]
       },

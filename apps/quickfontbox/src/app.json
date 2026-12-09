@@ -5,7 +5,7 @@
     "size": [840, 640],
     "title_bar": true,
     "caption_height": 36,
-    "corner_radius": 12,
+    "corner_radius": 8,
     "show_close": true,
     "show_maximize": true,
     "show_minimize": true,
@@ -29,7 +29,12 @@
             "layout": { "direction": "column", "gap": 8 },
             "children": [
               { "type": "label", "text": "字体框 1", "style": "muted" },
-              { "type": "custom", "name": "quick-font-box" },
+              {
+                "type": "font_box",
+                "name": "quick-font-box",
+                "size": 15,
+                "italic": true
+              },
               { "type": "label", "text": "{{summary}}", "style": "muted" }
             ]
           },
@@ -38,7 +43,13 @@
             "layout": { "direction": "column", "gap": 8 },
             "children": [
               { "type": "label", "text": "字体框 2", "style": "muted" },
-              { "type": "custom", "name": "quick-font-box-2" },
+              {
+                "type": "font_box",
+                "name": "quick-font-box-2",
+                "size": 20,
+                "bold": true,
+                "italic": false
+              },
               { "type": "label", "text": "{{summary2}}", "style": "muted" }
             ]
           }

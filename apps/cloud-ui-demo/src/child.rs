@@ -76,7 +76,7 @@ impl Application for Child {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::dark();
+        let theme = Theme::default();
         let data = serde_json::to_value(ChildData {
             text: self.text.clone(),
             text_text: format!("输入：{}", self.text),
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn child_layout_builds() {
         let mut child = Child::new().expect("child.json");
-        let theme = Theme::dark();
+        let theme = Theme::default();
         let data = serde_json::to_value(ChildData {
             text: String::new(),
             text_text: "输入：".to_owned(),

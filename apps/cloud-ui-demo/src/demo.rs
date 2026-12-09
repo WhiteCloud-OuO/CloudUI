@@ -1,6 +1,6 @@
 //! 主窗口后端：状态、事件、对话框、托盘与动态数据；界面在 `demo.json`。
 //!
-//! 事件按控件拆成独立方法（`on_click_button` / `on_theme_button` / `on_dropdown_edit` 等），
+//! 事件按控件拆成独立方法（`on_click_button` / `on_notes_wrap_button` / `on_dropdown_edit` 等），
 //! `Application::update` 只用 `route!` 组合调用，不再写一个巨大的 `match event`。
 
 use std::cell::{Cell, RefCell};
@@ -13,7 +13,6 @@ use cloud_ui::{
 use cloud_ui_render::Document;
 use serde::Serialize;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
 };
@@ -31,7 +30,6 @@ const LIST_POPUP_GAP: i32 = 8;
 struct DemoData {
     dpi_text: String,
     dialog_result_text: String,
-    theme_label: String,
     typed: String,
     typed_text: String,
     double_click_text: String,
@@ -73,7 +71,6 @@ pub(crate) struct Demo {
     notes: String,
     /// 多行编辑框是否自动换行；`false` 时底部出水平滚动条。
     wrap_notes: bool,
-    light: bool,
     masked: bool,
     dialog_result: Option<u8>,
     list_dialog_result: Option<i32>,
@@ -115,8 +112,6 @@ pub(crate) struct Demo {
     list_window: Option<WindowId>,
     /// 列表窗口锚定的下拉按钮名。
     list_anchor: Option<String>,
-    /// 当前主题是否浅色；辅助窗口共享它来跟着一起换色。
-    light_flag: Rc<Cell<bool>>,
 }
 
 impl Demo {
@@ -133,7 +128,6 @@ impl Demo {
             pointer: None,
             typed: String::new(),
             wrap_notes: true,
-            light: false,
             masked: false,
             dialog_result: None,
             list_dialog_result: None,
@@ -152,16 +146,11 @@ impl Demo {
             list_open: Rc::new(Cell::new(false)),
             list_window: None,
             list_anchor: None,
-            light_flag: Rc::new(Cell::new(false)),
         }
     }
 
     fn theme(&self) -> Theme {
-        if self.light {
-            Theme::light()
-        } else {
-            Theme::dark()
-        }
+        Theme::default()
     }
 
     /// 打开文本列表辅助窗口；同一时间只开一个，位置锚定在下拉按钮下方。
@@ -194,7 +183,6 @@ impl Demo {
                 self.list_selection.clone(),
                 self.list_open.clone(),
                 ctx.hwnd(),
-                self.light_flag.clone(),
             ),
         ) else {
             self.list_open.set(false);
@@ -243,7 +231,6 @@ impl Demo {
                 || "对话框结果：—".to_owned(),
                 |result| format!("对话框结果：{result}"),
             ),
-            theme_label: if self.light { "深色" } else { "浅色" }.to_owned(),
             typed: self.typed.clone(),
             typed_text: format!("输入：{}", self.typed),
             double_click_text: self
@@ -291,10 +278,19 @@ impl Demo {
             dropdown_expanded_edit: self.dropdown_expanded_edit,
             notes: self.notes.clone(),
             wrap_notes: self.wrap_notes,
-            list_selected_text: self.layout.list_selected("list").map_or_else(
-                || "列表盒（选中：无）".to_owned(),
-                |index| format!("列表盒（选中：第 {} 项）", index + 1),
-            ),
+            list_selected_text: {
+                let selected = self.layout.list_selected_indices("list").unwrap_or(&[]);
+                if selected.is_empty() {
+                    "列表盒（复选：无）".to_owned()
+                } else {
+                    let indices = selected
+                        .iter()
+                        .map(|index| (index + 1).to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("列表盒（复选：第 {indices} 项）")
+                }
+            },
             click_text: format!("点我（{}）", self.clicks),
             mask_label: if self.masked {
                 "关闭蒙版"
@@ -392,16 +388,6 @@ impl Demo {
         demo.notes = dialog.show();
     });
 
-    region_button!(on_theme_button, "theme", |demo, _ctx| {
-        demo.light = !demo.light;
-        demo.light_flag.set(demo.light);
-        if let Some(id) = demo.list_window {
-            unsafe {
-                let _ = InvalidateRect(Some(HWND(id.raw() as _)), None, false);
-            }
-        }
-    });
-
     region_button!(on_notes_wrap_button, "notes_wrap", |demo, _ctx| {
         demo.wrap_notes = !demo.wrap_notes;
     });
@@ -464,6 +450,13 @@ impl Demo {
     bool_control!(on_check_a, CheckBoxChanged, "check-a", check_a, check_event);
     bool_control!(on_check_b, CheckBoxChanged, "check-b", check_b, check_event);
     bool_control!(
+        on_check_labeled,
+        CheckBoxChanged,
+        "check-labeled",
+        check_a,
+        check_event
+    );
+    bool_control!(
         on_switch_a,
         SwitchChanged,
         "switch-a",
@@ -477,6 +470,24 @@ impl Demo {
         switch_b,
         switch_event
     );
+    bool_control!(
+        on_switch_labeled,
+        SwitchChanged,
+        "switch-labeled",
+        switch_a,
+        switch_event
+    );
+
+    fn on_radio_labeled(&mut self, _ctx: &mut Context, event: &AppEvent) {
+        if let AppEvent::RadioButtonChanged {
+            name, value: true, ..
+        } = event
+            && name == "radio-labeled"
+        {
+            self.radio_choice = 0;
+            self.radio_event = Some("radio-labeled → 0".to_owned());
+        }
+    }
 
     fn on_slide(&mut self, _ctx: &mut Context, event: &AppEvent) {
         if let AppEvent::SlideRailChanged { value, .. } = event {
@@ -541,7 +552,6 @@ impl Application for Demo {
                 on_click_button,
                 on_text_input_button,
                 on_text_box_input_button,
-                on_theme_button,
                 on_notes_wrap_button,
                 on_mask_button,
                 on_dialog_button,
@@ -553,8 +563,11 @@ impl Application for Demo {
                 on_radio_demo2,
                 on_check_a,
                 on_check_b,
+                on_check_labeled,
                 on_switch_a,
                 on_switch_b,
+                on_switch_labeled,
+                on_radio_labeled,
                 on_slide,
                 on_dropdown_label,
                 on_dropdown_edit,

@@ -7,17 +7,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use cloud_ui_core::Rect;
-use cloud_ui_render::{Color, Element, FontSlot, ScrollAxis, ScrollHandle, ScrollTarget};
+use cloud_ui_render::{
+    CONTROL_RADIUS, Color, Element, FontSlot, SCROLLBAR_INSET, SCROLLBAR_MIN_THUMB_RATIO,
+    SCROLLBAR_THICKNESS, SCROLLBAR_THUMB_COLOR, SCROLLBAR_TRACK_COLOR, ScrollAxis, ScrollHandle,
+    ScrollTarget, scrollbar_max_length,
+};
 use cloud_ui_text::{Editor, LayoutStyle, TextLayout, TextType};
 
 use super::TextShaper;
-
-/// 多行编辑框竖向滚动条宽度（点）。
-const SCROLLBAR_WIDTH: f32 = 6.0;
-/// 文字区与滚动条之间的间隙（点）。
-const SCROLLBAR_GAP: f32 = 4.0;
-/// 滑块最小高度（点），内容再长也不短于它。
-const SCROLLBAR_MIN_THUMB: f32 = 18.0;
 
 /// 自绘编辑框在窗口里的几何与最近一次布局，供 `AppLayout` 做点击命中。
 #[derive(Debug)]
@@ -109,6 +106,45 @@ impl TextGeometry {
     }
 }
 
+/// 文本编辑框的可接触性。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAccessibility {
+    /// 完全：可读、可写、可操作。
+    #[default]
+    Full,
+    /// 只读：可读、可选中 / 复制 / 滚动，不能修改正文。
+    ReadOnly,
+    /// 禁用：不可聚焦、不可点击、不可输入，文字与边框转灰。
+    Disabled,
+}
+
+impl TextAccessibility {
+    /// 从 JSON / 数据绑定里的英文名解析；未知值返回 `None`。
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "full" => Some(Self::Full),
+            "read_only" => Some(Self::ReadOnly),
+            "disabled" => Some(Self::Disabled),
+            _ => None,
+        }
+    }
+
+    /// 是否允许修改正文（`Full`）。
+    pub fn is_editable(self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    /// 是否只能读、不能改（`ReadOnly` / `Disabled`）。
+    pub fn is_read_only(self) -> bool {
+        !self.is_editable()
+    }
+
+    /// 是否完全不接受交互。
+    pub fn is_disabled(self) -> bool {
+        matches!(self, Self::Disabled)
+    }
+}
+
 /// 文本编辑框的绘制参数（点）。
 #[derive(Debug, Clone)]
 pub struct TextEditStyle {
@@ -147,7 +183,8 @@ pub struct TextEditStyle {
     ///
     /// 缺省 `false`；多行编辑框始终按它启用，单行只对纯文本 / 富文本生效。
     pub ligature: bool,
-    pub read_only: bool,
+    /// 可接触性：完全 / 只读 / 禁用。
+    pub accessibility: TextAccessibility,
 
     /// 空文本时显示的提示文字；空串 = 不显示。
     pub placeholder: String,
@@ -180,7 +217,7 @@ impl Default for TextEditStyle {
     fn default() -> Self {
         Self {
             height: 34.0,
-            radius: 8.0,
+            radius: CONTROL_RADIUS,
             fill: Some(Color::rgb(24, 24, 30)),
             border: Some(Color::rgb(58, 58, 70)),
             border_width: 1.0,
@@ -192,7 +229,7 @@ impl Default for TextEditStyle {
             font: FontSlot::Candidate,
             family: None,
             ligature: false,
-            read_only: false,
+            accessibility: TextAccessibility::Full,
             placeholder: String::new(),
             max_length: None,
             text_type: TextType::PureText,
@@ -391,6 +428,16 @@ fn add_self_drawn_impl(
         .unwrap_or(Color::rgba(80, 120, 220, 140));
     let selection_text = style.selection_color.unwrap_or(Color::rgb(255, 255, 255));
     let caret_color = style.caret_color.unwrap_or(text_color);
+    let (border, fill, text_color, caret_color) = if style.accessibility.is_disabled() {
+        (
+            super::disabled_color(border),
+            super::disabled_color(fill),
+            super::disabled_color(text_color),
+            super::disabled_color(caret_color),
+        )
+    } else {
+        (border, fill, text_color, caret_color)
+    };
     let width = style.border_width.max(0.0).min(local.width * 0.5);
     // 四边统一 `width`：之前左右各多 2 点，看起来比上下粗。
     let inner = cloud_ui_core::Rect::new(
@@ -442,13 +489,13 @@ fn add_self_drawn_impl(
     let mut scrollable_h = false;
     if multiline && !style.auto_line_wrap && layout.content_width > content.width + 0.5 {
         scrollable_h = true;
-        content.height = (content.height - SCROLLBAR_WIDTH - SCROLLBAR_GAP).max(1.0);
+        content.height = (content.height - SCROLLBAR_THICKNESS - SCROLLBAR_INSET).max(1.0);
     }
     // 竖向溢出时给滚动条让出右侧一条；重新排版（自动换行时宽度变窄，行数可能增加）。
     let mut scrollable = false;
     if multiline && layout.content_height > content.height + 0.5 {
         scrollable = true;
-        content.width = (content.width - SCROLLBAR_WIDTH - SCROLLBAR_GAP).max(1.0);
+        content.width = (content.width - SCROLLBAR_THICKNESS - SCROLLBAR_INSET).max(1.0);
         layout = cloud_ui_text::layout_shaped(
             &editor,
             LayoutStyle {
@@ -577,6 +624,10 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: text_color,
+            weight: 400,
+            italic: false,
+            underline: false,
+            strike: false,
             spans,
         });
     }
@@ -605,6 +656,10 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: text_color,
+            weight: 400,
+            italic: false,
+            underline: false,
+            strike: false,
             spans: Vec::new(),
         });
         children.push(Element::Line {
@@ -639,20 +694,23 @@ fn add_self_drawn_impl(
         regions: Vec::new(),
     };
     let mut outer_children = vec![Element::SelfDrawingPanel(text_panel)];
-    let track_color = Color::rgba(text_color.r, text_color.g, text_color.b, 32);
-    let thumb_color = Color::rgba(text_color.r, text_color.g, text_color.b, 96);
     if scrollable && max_scroll > 0.0 {
+        let reserve = if scrollable_h {
+            SCROLLBAR_THICKNESS + SCROLLBAR_INSET
+        } else {
+            0.0
+        };
         let track = cloud_ui_core::Rect::new(
-            content.x + content.width + SCROLLBAR_GAP,
-            content.y,
-            SCROLLBAR_WIDTH,
-            viewport_height,
+            local.x + local.width - SCROLLBAR_INSET - SCROLLBAR_THICKNESS,
+            local.y + SCROLLBAR_INSET + style.radius.max(0.0),
+            SCROLLBAR_THICKNESS,
+            (scrollbar_max_length(local.height, style.radius) - reserve).max(1.0),
         );
-        let thumb_height = (viewport_height * viewport_height / layout.content_height)
-            .max(SCROLLBAR_MIN_THUMB)
-            .min(viewport_height);
-        let travel = (viewport_height - thumb_height).max(0.0);
-        let thumb_y = content.y + scroll / max_scroll * travel;
+        let thumb_height = (track.height * viewport_height / layout.content_height)
+            .max(SCROLLBAR_THICKNESS * SCROLLBAR_MIN_THUMB_RATIO)
+            .min(track.height);
+        let travel = (track.height - thumb_height).max(0.0);
+        let thumb_y = track.y + scroll / max_scroll * travel;
         let thumb = cloud_ui_core::Rect::new(track.x, thumb_y, track.width, thumb_height);
         outer_children.push(Element::Rect {
             x: track.x - local.x,
@@ -660,7 +718,7 @@ fn add_self_drawn_impl(
             width: track.width,
             height: track.height,
             radius: track.width * 0.5,
-            color: track_color,
+            color: SCROLLBAR_TRACK_COLOR,
         });
         outer_children.push(Element::Rect {
             x: thumb.x - local.x,
@@ -668,7 +726,7 @@ fn add_self_drawn_impl(
             width: thumb.width,
             height: thumb.height,
             radius: thumb.width * 0.5,
-            color: thumb_color,
+            color: SCROLLBAR_THUMB_COLOR,
         });
         geometry.scrollbar.set(cloud_ui_core::Rect::new(
             rect.x + track.x - local.x,
@@ -684,17 +742,22 @@ fn add_self_drawn_impl(
         ));
     }
     if scrollable_h && max_scroll_x > 0.0 {
+        let reserve = if scrollable {
+            SCROLLBAR_THICKNESS + SCROLLBAR_INSET
+        } else {
+            0.0
+        };
         let track = cloud_ui_core::Rect::new(
-            content.x,
-            content.y + content.height + SCROLLBAR_GAP,
-            viewport_width,
-            SCROLLBAR_WIDTH,
+            local.x + SCROLLBAR_INSET + style.radius.max(0.0),
+            local.y + local.height - SCROLLBAR_INSET - SCROLLBAR_THICKNESS,
+            (scrollbar_max_length(local.width, style.radius) - reserve).max(1.0),
+            SCROLLBAR_THICKNESS,
         );
-        let thumb_width = (viewport_width * viewport_width / layout.content_width)
-            .max(SCROLLBAR_MIN_THUMB)
-            .min(viewport_width);
-        let travel = (viewport_width - thumb_width).max(0.0);
-        let thumb_x = content.x + scroll_x / max_scroll_x * travel;
+        let thumb_width = (track.width * viewport_width / layout.content_width)
+            .max(SCROLLBAR_THICKNESS * SCROLLBAR_MIN_THUMB_RATIO)
+            .min(track.width);
+        let travel = (track.width - thumb_width).max(0.0);
+        let thumb_x = track.x + scroll_x / max_scroll_x * travel;
         let thumb = cloud_ui_core::Rect::new(thumb_x, track.y, thumb_width, track.height);
         outer_children.push(Element::Rect {
             x: track.x - local.x,
@@ -702,7 +765,7 @@ fn add_self_drawn_impl(
             width: track.width,
             height: track.height,
             radius: track.height * 0.5,
-            color: track_color,
+            color: SCROLLBAR_TRACK_COLOR,
         });
         outer_children.push(Element::Rect {
             x: thumb.x - local.x,
@@ -710,7 +773,7 @@ fn add_self_drawn_impl(
             width: thumb.width,
             height: thumb.height,
             radius: thumb.height * 0.5,
-            color: thumb_color,
+            color: SCROLLBAR_THUMB_COLOR,
         });
         geometry.scrollbar_h.set(cloud_ui_core::Rect::new(
             rect.x + track.x - local.x,

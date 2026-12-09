@@ -1,10 +1,8 @@
-//! QuickColorBox 复合控件 demo：主页面布局在 `app.json`，控件与辅助窗口在
-//! `quickcolorbox.rs`。
+//! QuickColorBox 复合控件 demo：主页面布局与 `color_box` 节点在 `app.json`。
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
-mod quickcolorbox;
 
 use cloud_ui::{AppLayout, run_native};
 

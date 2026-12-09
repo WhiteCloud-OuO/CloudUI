@@ -6,9 +6,9 @@ QuickFontBox 复合控件 demo：下拉式按钮 + 内置字体辅助窗口。
 cargo run --release -p quickfontbox
 ```
 
-- 前端页面：`src/app.json`
+- 前端页面：`src/app.json`（`font_box` 节点）
 - 页面后端：`src/app.rs`
-- 控件与辅助窗口：`src/quickfontbox.rs`（辅助窗口布局内置，不需要用户另写 JSON / View）
+- 控件与辅助窗口：`cloud-ui` 的 `QuickFontBox`（辅助窗口布局内置，不需要用户另写 JSON / View）
 - 字体列表来自 DirectWrite 的系统字体枚举；
 - 辅助窗口包含字体列表、字号（数字，最小 7）、粗体 / 细体 / 斜体 / 下划线 / 删除线复选框和
   “示例文字”预览；

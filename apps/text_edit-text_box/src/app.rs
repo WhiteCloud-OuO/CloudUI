@@ -54,7 +54,7 @@ impl Application for App {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::light();
+        let theme = Theme::default();
         let data = serde_json::to_value(AppData {
             status: self.status.clone(),
         })

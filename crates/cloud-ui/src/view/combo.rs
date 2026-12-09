@@ -68,7 +68,7 @@ impl Default for ComboBoxStyle {
         Self {
             button: DropDownButtonStyle::default(),
             list: TextListStyle::default(),
-            theme: Theme::dark(),
+            theme: Theme::default(),
             max_list_height: 240.0,
             render_settings: RenderSettings::default(),
         }
@@ -670,7 +670,7 @@ impl ComboBox {
             no_activate: true,
             movable: false,
             shadow: true,
-            corner_radius: self.style.list.radius,
+            corner_radius: 8.0,
             render_settings: self.style.render_settings.clone(),
             ..WindowOptions::default()
         };

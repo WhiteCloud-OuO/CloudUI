@@ -6,9 +6,9 @@ QuickColorBox 复合控件 demo：下拉式颜色按钮 + 内置调色辅助窗�
 cargo run --release -p quickcolorbox
 ```
 
-- 前端页面：`src/app.json`
+- 前端页面：`src/app.json`（`color_box` 节点）
 - 页面后端：`src/app.rs`
-- 控件与辅助窗口：`src/quickcolorbox.rs`（辅助窗口布局内置，不需要用户另写 JSON / View）
+- 控件与辅助窗口：`cloud-ui` 的 `QuickColorBox`（辅助窗口布局内置，不需要用户另写 JSON / View）
 - 按钮文字是强制大写的十六进制颜色：
   - `use_opacity = false`：`#RRGGBB`
   - `use_opacity = true`：`#AARRGGBB`

@@ -5,7 +5,7 @@
     "size": [760, 640],
     "title_bar": true,
     "caption_height": 36,
-    "corner_radius": 12,
+    "corner_radius": 8,
     "show_close": true,
     "show_maximize": true,
     "show_minimize": true,
@@ -29,7 +29,12 @@
             "layout": { "direction": "column", "gap": 8 },
             "children": [
               { "type": "label", "text": "颜色框 1", "style": "muted" },
-              { "type": "custom", "name": "quick-color-box" },
+              {
+                "type": "color_box",
+                "name": "quick-color-box",
+                "color": "#33CCFF",
+                "use_opacity": "{{use_opacity}}"
+              },
               { "type": "label", "text": "{{summary}}", "style": "muted" }
             ]
           },
@@ -38,7 +43,12 @@
             "layout": { "direction": "column", "gap": 8 },
             "children": [
               { "type": "label", "text": "颜色框 2", "style": "muted" },
-              { "type": "custom", "name": "quick-color-box-2" },
+              {
+                "type": "color_box",
+                "name": "quick-color-box-2",
+                "color": "#E23A3A",
+                "use_opacity": "{{use_opacity}}"
+              },
               { "type": "label", "text": "{{summary2}}", "style": "muted" }
             ]
           }

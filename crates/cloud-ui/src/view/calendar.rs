@@ -277,7 +277,7 @@ pub struct CalendarStyle {
 
 impl Default for CalendarStyle {
     fn default() -> Self {
-        let theme = Theme::dark();
+        let theme = Theme::default();
         Self {
             button: theme.drop_down_button(),
             theme,
@@ -627,7 +627,7 @@ impl CalendarBox {
             no_activate: true,
             movable: false,
             shadow: true,
-            corner_radius: self.style.radius(),
+            corner_radius: 8.0,
             render_settings: self.style.render_settings.clone(),
             ..WindowOptions::default()
         };

@@ -5,7 +5,7 @@
     "size": [440, 300],
     "title_bar": true,
     "caption_height": 36,
-    "corner_radius": 12,
+    "corner_radius": 8,
     "show_close": true,
     "show_maximize": true,
     "show_minimize": true,

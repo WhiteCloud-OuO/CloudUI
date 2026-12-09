@@ -79,7 +79,7 @@ impl TextEditField {
             .text_type(style.text_type)
             .integer_range(style.integer_range)
             .max_length(style.max_length)
-            .read_only(style.read_only);
+            .read_only(style.accessibility.is_read_only());
         Self {
             name: name.into(),
             style,
@@ -192,7 +192,7 @@ impl TextEditField {
 
     /// 数值 / 密码 / 整数范围 / 只读都不接输入法。
     fn ime_disabled(&self) -> bool {
-        self.style.read_only
+        self.style.accessibility.is_read_only()
             || self
                 .style
                 .text_type

@@ -7,15 +7,14 @@
 use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use cloud_ui::{
-    Align, AppEvent, Application, Context, Edges, Rect, SelfDrawingPanelStyle,
-    SelfDrawingPanelText, StackStyle, TextEditField, TextEditStyle, TextType, Theme, View,
-    WindowId, WindowOptions,
+use cloud_ui_render::{Color, Document, Element, checkerboard_pixmap, hsv_wheel_pixmap};
+
+use crate::{
+    Align, AppEvent, Application, Context, Edges, MouseButton, NodeId, Rect,
+    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText, StackStyle,
+    TextEditField, TextEditStyle, TextType, Theme, View, WindowId, WindowOptions,
 };
-use cloud_ui_render::{Color, Document, Element, Pixmap};
-use tiny_skia::{FillRule, Mask, PathBuilder, PremultipliedColorU8, Transform};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -67,6 +66,27 @@ impl Rgba {
             format!("#{:02X}{:02X}{:02X}{:02X}", self.a, self.r, self.g, self.b)
         } else {
             format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        }
+    }
+
+    /// 解析 `#RRGGBB` / `#AARRGGBB`（也接受不带 `#`、大小写混合）。
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let hex = text.trim().trim_start_matches('#');
+        let digits = u32::from_str_radix(hex, 16).ok()?;
+        match hex.len() {
+            8 => Some(Self::new(
+                (digits >> 16) as u8,
+                (digits >> 8) as u8,
+                digits as u8,
+                (digits >> 24) as u8,
+            )),
+            6 => Some(Self::new(
+                (digits >> 16) as u8,
+                (digits >> 8) as u8,
+                digits as u8,
+                0xFF,
+            )),
+            _ => None,
         }
     }
 
@@ -190,6 +210,8 @@ pub struct QuickColorBox {
     color: Rc<RefCell<Rgba>>,
     use_opacity: bool,
     open: Rc<Cell<bool>>,
+    /// 用户是否通过辅助窗口改过颜色；`AppLayout` 用它决定何时发事件。
+    changed: Rc<Cell<bool>>,
     expanded: bool,
     window: Option<WindowId>,
     margin: i32,
@@ -202,6 +224,7 @@ impl QuickColorBox {
             color: Rc::new(RefCell::new(Rgba::new(0x33, 0xCC, 0xFF, 0xFF))),
             use_opacity: false,
             open: Rc::new(Cell::new(false)),
+            changed: Rc::new(Cell::new(false)),
             expanded: false,
             window: None,
             margin: 0,
@@ -231,12 +254,22 @@ impl QuickColorBox {
         *self.color.borrow_mut() = color;
     }
 
+    /// 当前颜色（只读副本）。
+    pub fn color(&self) -> Rgba {
+        *self.color.borrow()
+    }
+
+    /// 用户是否通过辅助窗口改过颜色；取走即清零。
+    pub fn take_changed(&mut self) -> bool {
+        self.changed.replace(false)
+    }
+
     pub fn is_expanded(&self) -> bool {
         self.expanded
     }
 
     /// 给 `AppLayout` 的 custom 节点画按钮。
-    pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> cloud_ui::NodeId {
+    pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> NodeId {
         let mut style = theme.drop_down_button();
         style.width = BUTTON_WIDTH;
         style.editable = false;
@@ -322,6 +355,7 @@ impl QuickColorBox {
             ctx.hwnd(),
             Rc::clone(&self.color),
             Rc::clone(&self.open),
+            Rc::clone(&self.changed),
             self.use_opacity,
             color,
         );
@@ -334,7 +368,7 @@ impl QuickColorBox {
             top_most: true,
             movable: false,
             shadow: true,
-            corner_radius: 10.0,
+            corner_radius: 8.0,
             ..WindowOptions::default()
         };
         let Some(window) = ctx.open_window(options, popup) else {
@@ -382,6 +416,7 @@ struct ColorPopup {
     owner: HWND,
     color: Rc<RefCell<Rgba>>,
     open: Rc<Cell<bool>>,
+    changed: Rc<Cell<bool>>,
     use_opacity: bool,
     /// 按 R / G / B / A 顺序保存编辑框里的文本（保留用户正在输入的原样）。
     texts: [String; 4],
@@ -409,6 +444,7 @@ impl ColorPopup {
         owner: HWND,
         color: Rc<RefCell<Rgba>>,
         open: Rc<Cell<bool>>,
+        changed: Rc<Cell<bool>>,
         use_opacity: bool,
         initial: Rgba,
     ) -> Self {
@@ -419,7 +455,7 @@ impl ColorPopup {
             TextEditField::new(
                 format!("{name}/edit/{}", channel.suffix()),
                 texts[index].clone(),
-                channel_edit_style(&Theme::light()),
+                channel_edit_style(&Theme::default()),
             )
         });
         Self {
@@ -427,6 +463,7 @@ impl ColorPopup {
             owner,
             color,
             open,
+            changed,
             use_opacity,
             texts,
             edits,
@@ -437,7 +474,11 @@ impl ColorPopup {
     }
 
     fn set_channel(&mut self, channel: Channel, value: u8) {
+        if self.color.borrow().channel(channel) == value {
+            return;
+        }
         self.color.borrow_mut().set_channel(channel, value);
+        self.changed.set(true);
         self.texts[channel.index()] = value.to_string();
         self.edits[channel.index()].set_text(value.to_string());
         self.invalidate_owner();
@@ -469,6 +510,7 @@ impl ColorPopup {
         for index in 0..3 {
             self.edits[index].set_text(self.texts[index].clone());
         }
+        self.changed.set(true);
         self.invalidate_owner();
         true
     }
@@ -555,6 +597,7 @@ impl Application for ColorPopup {
                 self.texts[index] = text.clone();
                 if let Ok(value) = text.parse::<u8>() {
                     self.color.borrow_mut().set_channel(channel, value);
+                    self.changed.set(true);
                     self.invalidate_owner();
                 }
             }
@@ -568,7 +611,7 @@ impl Application for ColorPopup {
                     }
                 }
                 AppEvent::MouseButton {
-                    button: cloud_ui::MouseButton::Left,
+                    button: MouseButton::Left,
                     pressed,
                     x,
                     y,
@@ -613,7 +656,7 @@ impl Application for ColorPopup {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::light();
+        let theme = Theme::default();
         let color = *self.color.borrow();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
@@ -693,7 +736,7 @@ impl Application for ColorPopup {
 
 /// 右上角颜色预览：透明栅格 + 叠在上面的 RGBA 颜色 + 居中十六进制文字。
 fn draw_preview(
-    panel: &mut cloud_ui::SelfDrawingPanelContext<'_>,
+    panel: &mut SelfDrawingPanelContext<'_>,
     color: Rgba,
     use_opacity: bool,
     text_color: Color,
@@ -704,13 +747,15 @@ fn draw_preview(
     let pixels_w = (width * scale).round().max(1.0) as u32;
     let pixels_h = (height * scale).round().max(1.0) as u32;
     let cell = (CHECKER_CELL * scale).round().max(1.0) as u32;
-    panel.push(Element::Image {
-        x: 0.0,
-        y: 0.0,
-        width,
-        height,
-        image: checkerboard_pixmap(pixels_w, pixels_h, PREVIEW_RADIUS * scale, cell),
-    });
+    if let Some(image) = checkerboard_pixmap(pixels_w, pixels_h, PREVIEW_RADIUS * scale, cell) {
+        panel.push(Element::Image {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+            image: std::sync::Arc::new(image),
+        });
+    }
     panel.rect(
         Rect::new(0.0, 0.0, width, height),
         PREVIEW_RADIUS,
@@ -721,66 +766,6 @@ fn draw_preview(
         Rect::new(0.0, 0.0, width, height),
         SelfDrawingPanelText::new(16.0, text_color),
     );
-}
-
-/// 生成白 / 淡灰交替的透明栅格；圆角外透明，和预览面板的圆角一致。
-fn checkerboard_pixmap(width: u32, height: u32, radius: f32, cell: u32) -> Arc<Pixmap> {
-    let mut pixmap = Pixmap::new(width, height).expect("透明栅格位图");
-    {
-        let pixels = pixmap.pixels_mut();
-        for y in 0..height {
-            for x in 0..width {
-                let light = ((x / cell) + (y / cell)).is_multiple_of(2);
-                let value = if light { 255 } else { 228 };
-                let index = (y * width + x) as usize;
-                pixels[index] =
-                    PremultipliedColorU8::from_rgba(value, value, value, 255).expect("不透明灰色");
-            }
-        }
-    }
-    if let Some(path) = rounded_rect_path(width as f32, height as f32, radius)
-        && let Some(mut mask) = Mask::new(width, height)
-    {
-        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
-        pixmap.apply_mask(&mask);
-    }
-    Arc::new(pixmap)
-}
-
-/// 圆角矩形路径（三次贝塞尔近似四分之一圆）。
-fn rounded_rect_path(width: f32, height: f32, radius: f32) -> Option<tiny_skia::Path> {
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let r = radius.clamp(0.0, width.min(height) * 0.5);
-    let mut builder = PathBuilder::new();
-    if r <= 0.0 {
-        builder.move_to(0.0, 0.0);
-        builder.line_to(width, 0.0);
-        builder.line_to(width, height);
-        builder.line_to(0.0, height);
-        builder.close();
-        return builder.finish();
-    }
-    let k = 0.552_284_8 * r;
-    builder.move_to(r, 0.0);
-    builder.line_to(width - r, 0.0);
-    builder.cubic_to(width - r + k, 0.0, width, r - k, width, r);
-    builder.line_to(width, height - r);
-    builder.cubic_to(
-        width,
-        height - r + k,
-        width - r + k,
-        height,
-        width - r,
-        height,
-    );
-    builder.line_to(r, height);
-    builder.cubic_to(r - k, height, 0.0, height - r + k, 0.0, height - r);
-    builder.line_to(0.0, r);
-    builder.cubic_to(0.0, r - k, r - k, 0.0, r, 0.0);
-    builder.close();
-    builder.finish()
 }
 
 /// 把带 alpha 的颜色叠到不透明底色上，用于选预览文字的对比色。
@@ -806,16 +791,18 @@ fn contrast_text(color: Color) -> Color {
 }
 
 /// 左上角的 HSV 圆盘 + 当前颜色位置标记。
-fn draw_wheel(panel: &mut cloud_ui::SelfDrawingPanelContext<'_>, color: Rgba) {
+fn draw_wheel(panel: &mut SelfDrawingPanelContext<'_>, color: Rgba) {
     let offset = (panel.width() - WHEEL_SIZE).max(0.0) * 0.5;
     let pixels = (WHEEL_SIZE * panel.scale()).round().max(1.0) as u32;
-    panel.push(Element::Image {
-        x: offset,
-        y: offset,
-        width: WHEEL_SIZE,
-        height: WHEEL_SIZE,
-        image: wheel_pixmap(pixels),
-    });
+    if let Some(image) = hsv_wheel_pixmap(pixels) {
+        panel.push(Element::Image {
+            x: offset,
+            y: offset,
+            width: WHEEL_SIZE,
+            height: WHEEL_SIZE,
+            image: std::sync::Arc::new(image),
+        });
+    }
 
     let (hue, saturation, _) = rgb_to_hsv(color.r, color.g, color.b);
     let radius = WHEEL_SIZE * 0.5;
@@ -826,38 +813,6 @@ fn draw_wheel(panel: &mut cloud_ui::SelfDrawingPanelContext<'_>, color: Rgba) {
     let cy = center + angle.sin() * saturation * radius;
     panel.circle(cx, cy, 4.5, Color::rgba(0, 0, 0, 180));
     panel.circle(cx, cy, 3.0, Color::rgba(255, 255, 255, 230));
-}
-
-/// 生成 HSV 色盘：角度 = 色相，半径 = 饱和度，明度固定 1。
-fn wheel_pixmap(size: u32) -> Arc<Pixmap> {
-    let mut pixmap = Pixmap::new(size, size).expect("色盘位图");
-    let radius = size as f32 * 0.5;
-    let pixels = pixmap.pixels_mut();
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x as f32 + 0.5 - radius;
-            let dy = y as f32 + 0.5 - radius;
-            let distance = (dx * dx + dy * dy).sqrt();
-            if distance >= radius {
-                continue;
-            }
-            let hue = dy.atan2(dx).rem_euclid(TAU) / TAU;
-            let saturation = (distance / radius).clamp(0.0, 1.0);
-            let (r, g, b) = hsv_to_rgb(hue, saturation, 1.0);
-            // 边缘留 1 像素羽化，避免圆盘锯齿。
-            let alpha = ((radius - distance).min(1.0) * 255.0).round() as u8;
-            let scale = f32::from(alpha) / 255.0;
-            let index = (y * size + x) as usize;
-            pixels[index] = PremultipliedColorU8::from_rgba(
-                (f32::from(r) * scale).round() as u8,
-                (f32::from(g) * scale).round() as u8,
-                (f32::from(b) * scale).round() as u8,
-                alpha,
-            )
-            .expect("预乘颜色");
-        }
-    }
-    Arc::new(pixmap)
 }
 
 fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> (u8, u8, u8) {

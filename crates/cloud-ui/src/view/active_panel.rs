@@ -8,7 +8,7 @@ use cloud_ui_render::{Color, Element, FontSlot, PathCommand};
 
 use super::{
     ScrollablePageState, ScrollablePageStyle, SelfDrawingPanelContext, SelfDrawingPanelStyle,
-    SelfDrawingPanelText, Theme, View, squircle_path,
+    SelfDrawingPanelText, Theme, View, ring_path, squircle_path,
 };
 
 /// 展开状态的标题栏高度（点）。
@@ -117,6 +117,7 @@ impl View {
                     background: style.background,
                     radius: style.radius,
                     padding: Edges::default(),
+                    ..super::PanelStyle::default()
                 },
             },
             move |ui| {
@@ -245,40 +246,11 @@ fn draw_border(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle
     if width <= 2.0 || height <= 2.0 {
         return;
     }
-    let mut commands = squircle_path(0.0, 0.0, width, height, style.radius);
-    commands.extend(reverse_path(squircle_path(
-        1.0,
-        1.0,
-        width - 2.0,
-        height - 2.0,
-        (style.radius - 1.0).max(0.0),
-    )));
+    let commands = ring_path(0.0, 0.0, width, height, style.radius, 1.0);
     panel.push(Element::Path {
         commands,
         color: style.border,
     });
-}
-
-/// 把只含 `MoveTo` / `LineTo` / `Close` 的多边形反向，用来挖出边框内孔。
-fn reverse_path(mut commands: Vec<PathCommand>) -> Vec<PathCommand> {
-    let _ = commands.pop();
-    let mut points = Vec::with_capacity(commands.len());
-    for command in commands {
-        match command {
-            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => points.push((x, y)),
-            _ => {}
-        }
-    }
-    let Some(&(x, y)) = points.last() else {
-        return Vec::new();
-    };
-    let mut reversed = Vec::with_capacity(points.len() + 1);
-    reversed.push(PathCommand::MoveTo(x, y));
-    for &(x, y) in points.iter().rev().skip(1) {
-        reversed.push(PathCommand::LineTo(x, y));
-    }
-    reversed.push(PathCommand::Close);
-    reversed
 }
 
 /// 展开状态的收缩按钮：一条横线。
@@ -337,6 +309,7 @@ fn truncate(
 
 #[cfg(test)]
 mod tests {
+    use super::super::reverse_path;
     use super::*;
 
     fn signed_area(commands: &[PathCommand]) -> f32 {

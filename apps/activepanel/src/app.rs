@@ -178,7 +178,7 @@ impl Application for App {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::light();
+        let theme = Theme::default();
         let collapsed = self
             .layout
             .active_panel_collapsed(SETTINGS)
@@ -286,7 +286,7 @@ mod tests {
             .expect("绑定应与 AppData 对齐");
 
         let mut view = View::new(920.0, 640.0);
-        layout.build(&mut view, &Theme::light(), &data(), false);
+        layout.build(&mut view, &Theme::default(), &data(), false);
         let document =
             view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
 
@@ -320,7 +320,7 @@ mod tests {
         assert!(layout.subpage("missing").is_none());
 
         let mut view = View::new(920.0, 640.0);
-        layout.build(&mut view, &Theme::light(), &data(), false);
+        layout.build(&mut view, &Theme::default(), &data(), false);
         let document =
             view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
         let names: Vec<&str> = document

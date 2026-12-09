@@ -17,7 +17,6 @@ pub(crate) struct ListPopup {
     selection: Rc<RefCell<Option<String>>>,
     open: Rc<Cell<bool>>,
     main_hwnd: HWND,
-    light: Rc<Cell<bool>>,
     pointer: Option<(f32, f32)>,
     state: TextListState,
 }
@@ -27,13 +26,11 @@ impl ListPopup {
         selection: Rc<RefCell<Option<String>>>,
         open: Rc<Cell<bool>>,
         main_hwnd: HWND,
-        light: Rc<Cell<bool>>,
     ) -> Self {
         Self {
             selection,
             open,
             main_hwnd,
-            light,
             pointer: None,
             state: TextListState::default(),
         }
@@ -80,11 +77,7 @@ impl Application for ListPopup {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = if self.light.get() {
-            Theme::light()
-        } else {
-            Theme::dark()
-        };
+        let theme = Theme::default();
         let items: Vec<String> = TEXT_LIST.iter().map(|text| (*text).to_owned()).collect();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());

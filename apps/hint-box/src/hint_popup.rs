@@ -56,7 +56,7 @@ impl Application for HintPopup {
     fn update(&mut self, _ctx: &mut Context) {}
 
     fn view(&mut self, ctx: &Context) -> Document {
-        let theme = Theme::light();
+        let theme = Theme::default();
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());

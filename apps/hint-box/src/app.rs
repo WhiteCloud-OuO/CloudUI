@@ -46,7 +46,7 @@ impl Application for App {
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
-        let theme = Theme::light();
+        let theme = Theme::default();
         let (width, height) = ctx.size();
         // JSON 的尺寸单位是点；按 DPI 换算，保证控件在屏幕上正好是 17 / 68 物理像素。
         let scale = ctx.dpi() as f32 / 96.0;

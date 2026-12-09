@@ -6,9 +6,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use cloud_ui::{
-    AppEvent, Application, Context, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
-    TextEditField, TextEditStyle, TextListState, TextType, Theme, View, WindowId, WindowOptions,
+use crate::{
+    AppEvent, Application, Context, Edges, NodeId, SelfDrawingPanelStyle,
+    SelfDrawingPanelStyledText, StackStyle, TextEditField, TextEditStyle, TextListState, TextType,
+    Theme, View, WindowId, WindowOptions,
 };
 use cloud_ui_render::Document;
 use cloud_ui_render::system_fonts;
@@ -42,7 +43,7 @@ const CHECK_ROW_HEIGHT: f32 = 20.0;
 const CHECK_GAP: f32 = 10.0;
 
 /// 当前字体选择。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontSelection {
     pub family: String,
     pub size: u32,
@@ -101,6 +102,8 @@ pub struct QuickFontBox {
     fonts: Vec<String>,
     selection: Rc<RefCell<FontSelection>>,
     open: Rc<Cell<bool>>,
+    /// 用户是否通过辅助窗口改过选择；`AppLayout` 用它决定何时发事件。
+    changed: Rc<Cell<bool>>,
     expanded: bool,
     window: Option<WindowId>,
     margin: i32,
@@ -133,6 +136,7 @@ impl QuickFontBox {
                 strike: false,
             })),
             open: Rc::new(Cell::new(false)),
+            changed: Rc::new(Cell::new(false)),
             expanded: false,
             window: None,
             margin: 0,
@@ -153,12 +157,17 @@ impl QuickFontBox {
         *self.selection.borrow_mut() = selection;
     }
 
+    /// 用户是否通过辅助窗口改过选择；取走即清零。
+    pub fn take_changed(&mut self) -> bool {
+        self.changed.replace(false)
+    }
+
     pub fn is_expanded(&self) -> bool {
         self.expanded
     }
 
     /// 给 `AppLayout` 的 custom 节点画按钮。
-    pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> cloud_ui::NodeId {
+    pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> NodeId {
         let mut style = theme.drop_down_button();
         style.width = BUTTON_WIDTH;
         style.editable = false;
@@ -243,6 +252,7 @@ impl QuickFontBox {
             self.selection.clone(),
             self.fonts.clone(),
             self.open.clone(),
+            self.changed.clone(),
             ctx.hwnd(),
         );
         let Some(window) = ctx.open_window(
@@ -255,7 +265,7 @@ impl QuickFontBox {
                 top_most: true,
                 movable: false,
                 shadow: true,
-                corner_radius: 10.0,
+                corner_radius: 8.0,
                 ..WindowOptions::default()
             },
             popup,
@@ -327,7 +337,7 @@ fn list_width(ctx: &Context) -> f32 {
 
 /// 五个复选框里最长的一行（复选框 + 6 + 标签）的宽度（点）。
 fn checkbox_column_width(ctx: &Context) -> f32 {
-    let theme = Theme::light();
+    let theme = Theme::default();
     let label = theme.label();
     let checkbox = theme.check_box().size;
     ["粗体 B", "细体 S", "斜体 I", "下划线 U", "删除线 T"]
@@ -341,7 +351,7 @@ fn checkbox_column_width(ctx: &Context) -> f32 {
 
 /// 复选框列的高度（点）：编辑框 + 5 个复选框 + 行间隔。
 fn checkbox_column_height() -> f32 {
-    let theme = Theme::light();
+    let theme = Theme::default();
     theme.text_edit().height + CHECK_GAP + CHECK_ROW_HEIGHT * 5.0 + CHECK_GAP * 4.0
 }
 
@@ -358,7 +368,7 @@ fn popup_width(ctx: &Context) -> f32 {
 /// 辅助窗口高度：内容正好排到预览底部，底部再留 10 物理像素。
 fn popup_height(ctx: &Context) -> f32 {
     let scale = ctx.dpi() as f32 / 96.0;
-    let theme = Theme::light();
+    let theme = Theme::default();
     let muted = theme.muted();
     let (_, label_height) = ctx.measure_text(POPUP_LABEL, muted.slot, muted.size);
     let gap = 10.0 / scale;
@@ -376,6 +386,7 @@ struct FontPopup {
     selection: Rc<RefCell<FontSelection>>,
     fonts: Vec<String>,
     open: Rc<Cell<bool>>,
+    changed: Rc<Cell<bool>>,
     owner: HWND,
     list_state: TextListState,
     size_text: String,
@@ -389,6 +400,7 @@ impl FontPopup {
         selection: Rc<RefCell<FontSelection>>,
         fonts: Vec<String>,
         open: Rc<Cell<bool>>,
+        changed: Rc<Cell<bool>>,
         owner: HWND,
     ) -> Self {
         let selected = {
@@ -401,12 +413,13 @@ impl FontPopup {
         let size_field = TextEditField::new(
             "font-size",
             size_text.clone(),
-            size_edit_style(&Theme::light()),
+            size_edit_style(&Theme::default()),
         );
         Self {
             selection,
             fonts,
             open,
+            changed,
             owner,
             list_state: TextListState {
                 selected,
@@ -447,6 +460,7 @@ impl FontPopup {
             self.list_state.selected = Some(index);
             ctx.load_font_family(font);
             self.loaded_family = Some(font.clone());
+            self.changed.set(true);
             self.invalidate_owner();
         }
     }
@@ -454,13 +468,19 @@ impl FontPopup {
     fn apply_size_text(&mut self, text: &str) {
         self.size_text = text.to_owned();
         let size = text.parse::<u32>().unwrap_or(MIN_SIZE).max(MIN_SIZE);
-        self.selection.borrow_mut().size = size;
+        if self.selection.borrow().size != size {
+            self.selection.borrow_mut().size = size;
+            self.changed.set(true);
+        }
         self.invalidate_owner();
     }
 
     fn commit_size(&mut self) {
         let size = self.selection.borrow().size.max(MIN_SIZE);
-        self.selection.borrow_mut().size = size;
+        if self.selection.borrow().size != size {
+            self.selection.borrow_mut().size = size;
+            self.changed.set(true);
+        }
         self.size_text = size.to_string();
         self.size_field.set_text(self.size_text.clone());
         self.invalidate_owner();
@@ -476,6 +496,7 @@ impl FontPopup {
                 selection.light = false;
             }
             drop(selection);
+            self.changed.set(true);
             self.invalidate_owner();
         }
     }
@@ -490,6 +511,7 @@ impl FontPopup {
                 selection.bold = false;
             }
             drop(selection);
+            self.changed.set(true);
             self.invalidate_owner();
         }
     }
@@ -499,6 +521,7 @@ impl FontPopup {
             && name == "font-italic"
         {
             self.selection.borrow_mut().italic = *value;
+            self.changed.set(true);
             self.invalidate_owner();
         }
     }
@@ -508,6 +531,7 @@ impl FontPopup {
             && name == "font-underline"
         {
             self.selection.borrow_mut().underline = *value;
+            self.changed.set(true);
             self.invalidate_owner();
         }
     }
@@ -517,6 +541,7 @@ impl FontPopup {
             && name == "font-strike"
         {
             self.selection.borrow_mut().strike = *value;
+            self.changed.set(true);
             self.invalidate_owner();
         }
     }
@@ -614,7 +639,7 @@ impl Application for FontPopup {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::light();
+        let theme = Theme::default();
         let selection = self.selection.borrow().clone();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
@@ -627,9 +652,9 @@ impl Application for FontPopup {
         let column_width = checkbox_column_width(ctx);
         let font_list_width = list_width(ctx);
         view.column(
-            cloud_ui::StackStyle {
+            StackStyle {
                 gap,
-                padding: cloud_ui::Edges {
+                padding: Edges {
                     top: POPUP_PADDING,
                     right: POPUP_RIGHT_GAP / scale,
                     bottom: POPUP_BOTTOM_GAP / scale,
@@ -639,7 +664,7 @@ impl Application for FontPopup {
             |ui| {
                 ui.label(POPUP_LABEL, theme.muted());
                 let list_height = checkbox_column_height();
-                ui.row(cloud_ui::StackStyle::gap(COLUMN_GAP), |row| {
+                ui.row(StackStyle::gap(COLUMN_GAP), |row| {
                     let font_list = row.text_list(
                         "font-list",
                         &self.fonts,
@@ -656,7 +681,7 @@ impl Application for FontPopup {
                     );
                     row.set_width(font_list, font_list_width);
 
-                    let style_column = row.column(cloud_ui::StackStyle::gap(CHECK_GAP), |right| {
+                    let style_column = row.column(StackStyle::gap(CHECK_GAP), |right| {
                         let edit = self.size_field.view(right);
                         right.set_width(edit, 80.0);
 
@@ -667,13 +692,12 @@ impl Application for FontPopup {
                             ("font-underline", "下划线 U", selection.underline),
                             ("font-strike", "删除线 T", selection.strike),
                         ] {
-                            let line =
-                                right.row(cloud_ui::StackStyle::gap(CHECK_LABEL_GAP), |line| {
-                                    let mut style = theme.check_box();
-                                    style.value = value;
-                                    line.check_box(name, style);
-                                    line.label(label, theme.label());
-                                });
+                            let line = right.row(StackStyle::gap(CHECK_LABEL_GAP), |line| {
+                                let mut style = theme.check_box();
+                                style.value = value;
+                                line.check_box(name, style);
+                                line.label(label, theme.label());
+                            });
                             right.set_height(line, CHECK_ROW_HEIGHT);
                         }
                     });

@@ -16,6 +16,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
@@ -24,8 +25,8 @@ use cloud_ui_core::{
     NodeId, NodeKind, PageTree, Position, Rect, Size, SizeSpec, layout,
 };
 use cloud_ui_render::{
-    Color, Document, Element, FontSlot, HitRect, HitShape, ListBox, PathCommand, Region,
-    ScrollAxis, ScrollHandle, ScrollTarget, WindowGlyph,
+    CONTROL_RADIUS, Color, Document, Element, FontSlot, HitRect, HitShape, ListBox, PathCommand,
+    Pixmap, Region, ScrollAxis, ScrollHandle, ScrollTarget, StaticImage, WindowGlyph,
 };
 use cloud_ui_text::TextType;
 
@@ -34,6 +35,8 @@ mod button_slide_rail;
 mod calendar;
 mod combo;
 mod list_box;
+mod quick_color_box;
+mod quick_font_box;
 mod scrollable_page;
 mod self_drawing_panel;
 mod shaper;
@@ -54,13 +57,15 @@ pub use calendar::{
 pub use combo::{ComboBox, ComboBoxStyle};
 pub(crate) use list_box::PrebuiltRow;
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
+pub use quick_color_box::{QuickColorBox, Rgba};
+pub use quick_font_box::{FontSelection, QuickFontBox};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
 pub use self_drawing_panel::{
     SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
     SelfDrawingPanelText,
 };
 pub use shaper::{MeasureShaper, PainterShaper, TextShaper};
-pub use text_edit::TextEditStyle;
+pub use text_edit::{TextAccessibility, TextEditStyle};
 pub use text_list::TextListState;
 pub use theme::Theme;
 pub use title_bar::{
@@ -74,6 +79,12 @@ pub struct LabelStyle {
     pub size: f32,
     pub slot: FontSlot,
     pub color: Color,
+    /// 字族覆盖；`None` = 跟随 `slot`。
+    pub family: Option<String>,
+    /// 字重 100–900。
+    pub weight: u16,
+    /// 是否斜体。
+    pub italic: bool,
 }
 
 impl Default for LabelStyle {
@@ -82,6 +93,9 @@ impl Default for LabelStyle {
             size: 16.0,
             slot: FontSlot::Candidate,
             color: Color::rgb(236, 236, 242),
+            family: None,
+            weight: 400,
+            italic: false,
         }
     }
 }
@@ -167,6 +181,8 @@ pub struct ButtonStyle {
     pub padding_x: f32,
     /// 按钮高度（点）。
     pub height: f32,
+    /// 是否可点击；`false` 时颜色转灰并屏蔽鼠标 / 键盘。
+    pub enabled: bool,
 }
 
 impl Default for ButtonStyle {
@@ -176,9 +192,10 @@ impl Default for ButtonStyle {
             slot: FontSlot::Candidate,
             color: Color::rgb(255, 255, 255),
             background: Color::rgb(48, 108, 220),
-            radius: 8.0,
+            radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: 34.0,
+            enabled: true,
         }
     }
 }
@@ -296,9 +313,6 @@ pub struct SwitchStyle {
     /// 关闭时圆形滑块的颜色；缺省与 `border_color` 一致。
     pub off_slider_color: Color,
 
-    /// 轨道宽度（物理像素），缺省 45。
-    pub width: f32,
-
     /// 轨道高度（物理像素），缺省 18。
     pub height: f32,
 }
@@ -314,11 +328,15 @@ impl SwitchStyle {
             fill_color: border_color,
             on_slider_color: back_color,
             off_slider_color: border_color,
-            width: 45.0,
             height: 18.0,
         };
         style.sync_colors();
         style
+    }
+
+    /// 轨道宽度（物理像素）= 高度 × 2 + 2。
+    pub fn width(&self) -> f32 {
+        self.height.max(1.0) * 2.0 + 2.0
     }
 
     /// 把填充色 / 两种滑块色重新同步到边框色和背景色的缺省关系：
@@ -473,7 +491,7 @@ impl Default for DropDownButtonStyle {
             expanded: false,
             width: 220.0,
             height: 32.0,
-            radius: 8.0,
+            radius: CONTROL_RADIUS,
             background: Color::rgb(40, 40, 50),
             text_color: Color::rgb(236, 236, 242),
             chevron_color: Color::rgb(150, 150, 162),
@@ -529,7 +547,7 @@ fn radio_progress(name: &str, value: bool) -> f32 {
 }
 
 /// 算这个复选框这一帧的填充进度（0–1），并推进 / 结束动画。
-fn check_progress(name: &str, value: bool) -> f32 {
+pub(crate) fn check_progress(name: &str, value: bool) -> f32 {
     fill_progress(&CHECK_ANIMATIONS, name, value)
 }
 
@@ -665,13 +683,21 @@ pub struct PanelStyle {
     pub background: Color,
     pub radius: f32,
     pub padding: Edges,
+
+    /// 边框宽度（点）；0 = 不画边框。
+    pub border_width: f32,
+
+    /// 边框颜色；`border_width > 0` 时生效。
+    pub border_color: Color,
 }
 impl Default for PanelStyle {
     fn default() -> Self {
         Self {
             background: Color::rgb(32, 32, 40),
-            radius: 12.0,
+            radius: CONTROL_RADIUS,
             padding: Edges::all(16.0),
+            border_width: 0.0,
+            border_color: Color::rgba(0, 0, 0, 0),
         }
     }
 }
@@ -793,6 +819,7 @@ impl Table<'_> {
                 background: Color::rgba(0, 0, 0, 0),
                 radius: 0.0,
                 padding: self.cell_padding,
+                ..PanelStyle::default()
             },
             add,
         );
@@ -816,6 +843,7 @@ impl Table<'_> {
                 background: self.separator_color,
                 radius: 0.0,
                 padding: Edges::default(),
+                ..PanelStyle::default()
             },
             |_| {},
         );
@@ -880,6 +908,7 @@ impl TableRow<'_> {
                 background,
                 radius: 0.0,
                 padding: self.cell_padding,
+                ..PanelStyle::default()
             },
             add,
         );
@@ -923,6 +952,10 @@ enum Widget {
     TextBlock {
         text: String,
         style: TextBlockStyle,
+    },
+    /// 静态位图；尺寸由布局决定，缺省按像素自然尺寸（按 DPI 折算成点）。
+    Image {
+        image: Arc<Pixmap>,
     },
     Button {
         name: String,
@@ -1024,6 +1057,7 @@ enum Widget {
     /// 只登记一块命中区域、不绘制；用于挡住下层控件的面板表面。
     HitSurface {
         name: String,
+        handlers: Vec<(String, String)>,
     },
 }
 
@@ -1248,10 +1282,25 @@ impl View {
 
     /// 只登记一块矩形命中区域，不绘制；用来挡住下层控件。
     pub fn hit_surface(&mut self, name: impl Into<String>) -> NodeId {
+        self.hit_surface_with_handlers(name, Vec::new())
+    }
+
+    /// 同 [`View::hit_surface`]，但命中后带上事件处理器（给复合控件用）。
+    pub fn hit_surface_with_handlers(
+        &mut self,
+        name: impl Into<String>,
+        handlers: Vec<(String, String)>,
+    ) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
         node.width = SizeSpec::Percent(1.0);
         node.height = SizeSpec::Percent(1.0);
-        self.push(node, Widget::HitSurface { name: name.into() })
+        self.push(
+            node,
+            Widget::HitSurface {
+                name: name.into(),
+                handlers,
+            },
+        )
     }
 
     /// 网格容器：子项按列 / 行轨道摆放，未指定位置时行优先自动流。
@@ -1453,6 +1502,15 @@ impl View {
         )
     }
 
+    /// 一张静态位图；缺省按位图像素尺寸（按 DPI 折算成点）占位，可用
+    /// `set_width` / `set_height` / `set_width_percent` 等覆盖。位图会被拉伸到节点矩形。
+    pub fn image(&mut self, image: Arc<Pixmap>) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Auto;
+        node.height = SizeSpec::Auto;
+        self.push(node, Widget::Image { image })
+    }
+
     /// 一个可点击按钮；`name` 会出现在 `AppEvent::RegionClicked` 里。
     pub fn button(
         &mut self,
@@ -1590,7 +1648,7 @@ impl View {
         let name = name.into();
         let (progress, position) = switch_progress(&name, style.value);
         let mut node = Node::new(NodeKind::Control);
-        node.width = SizeSpec::Fixed(style.width / self.scale);
+        node.width = SizeSpec::Fixed(style.width() / self.scale);
         node.height = SizeSpec::Fixed(style.height / self.scale);
         self.push(
             node,
@@ -1601,6 +1659,122 @@ impl View {
                 position,
             },
         )
+    }
+
+    /// 复选框 + 静态文字标签；整行可点击切换，标签本身不产生事件。
+    pub fn check_box_with_label(
+        &mut self,
+        name: impl Into<String>,
+        style: CheckBoxStyle,
+        label: impl Into<String>,
+        label_style: LabelStyle,
+        gap: f32,
+    ) -> NodeId {
+        let name = name.into();
+        let label = label.into();
+        let handlers = if style.enabled {
+            vec![("check_box_value".to_owned(), style.value.to_string())]
+        } else {
+            vec![("disabled".to_owned(), String::new())]
+        };
+        let label_style = disabled_label_style(style.enabled, label_style);
+        let label_name = name.clone();
+        self.control_with_label(
+            gap,
+            move |ui| {
+                ui.check_box(name.clone(), style);
+            },
+            &label_name,
+            label,
+            label_style,
+            handlers,
+        )
+    }
+
+    /// 单选按钮 + 静态文字标签；整行可点击选中，标签本身不产生事件。
+    pub fn radio_button_with_label(
+        &mut self,
+        name: impl Into<String>,
+        style: RadioButtonStyle,
+        label: impl Into<String>,
+        label_style: LabelStyle,
+        gap: f32,
+    ) -> NodeId {
+        let name = name.into();
+        let label = label.into();
+        let handlers = if style.enabled {
+            vec![
+                ("radio_changed".to_owned(), style.group.clone()),
+                ("radio_value".to_owned(), style.value.to_string()),
+            ]
+        } else {
+            vec![("disabled".to_owned(), String::new())]
+        };
+        let label_style = disabled_label_style(style.enabled, label_style);
+        let label_name = name.clone();
+        self.control_with_label(
+            gap,
+            move |ui| {
+                ui.radio_button(name.clone(), style);
+            },
+            &label_name,
+            label,
+            label_style,
+            handlers,
+        )
+    }
+
+    /// 开关 + 静态文字标签；整行可点击切换，标签本身不产生事件。
+    pub fn switch_with_label(
+        &mut self,
+        name: impl Into<String>,
+        style: SwitchStyle,
+        label: impl Into<String>,
+        label_style: LabelStyle,
+        gap: f32,
+    ) -> NodeId {
+        let name = name.into();
+        let label = label.into();
+        let handlers = if style.enabled {
+            vec![("switch_value".to_owned(), style.value.to_string())]
+        } else {
+            vec![("disabled".to_owned(), String::new())]
+        };
+        let label_style = disabled_label_style(style.enabled, label_style);
+        let label_name = name.clone();
+        self.control_with_label(
+            gap,
+            move |ui| {
+                ui.switch(name.clone(), style);
+            },
+            &label_name,
+            label,
+            label_style,
+            handlers,
+        )
+    }
+
+    /// 复合控件公共部分：横向一行「控件 + 静态文字」，再盖一层整行命中区域。
+    fn control_with_label(
+        &mut self,
+        gap: f32,
+        add_control: impl FnOnce(&mut Self),
+        name: &str,
+        label: String,
+        label_style: LabelStyle,
+        handlers: Vec<(String, String)>,
+    ) -> NodeId {
+        let row = self.row(StackStyle::gap(gap), |ui| {
+            add_control(ui);
+            ui.label(label, label_style);
+        });
+        let previous = self.current;
+        self.current = row;
+        self.local_overlay_layer(|ui| {
+            ui.hit_surface_with_handlers(name, handlers);
+        });
+        self.current = previous;
+        row
     }
 
     /// 一个数值滑轨；只有圆形滑块写命中区域，拖动时派
@@ -1942,20 +2116,25 @@ impl View {
                 let client_clip = intersect_rect(clip, client_clip);
                 // 外层页面的滚动目标先登记：子控件（text_box / 列表）后登记，
                 // 指针在子控件上时滚轮 / 滑块优先给子控件。
-                if let Some(rects) = scrollable_page::scrollbar_rects(
-                    style,
-                    local.width,
-                    local.height,
-                    metrics,
-                    offset,
-                ) {
+                if metrics.max_scroll() > 0.5 {
                     let origin = (drawn.0 + local.x, drawn.1 + local.y);
+                    let rects = scrollable_page::scrollbar_rects(
+                        style,
+                        local.width,
+                        local.height,
+                        metrics,
+                        offset,
+                    );
+                    let (track, thumb) = rects
+                        .map_or(((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)), |rects| {
+                            (rects.track, rects.thumb)
+                        });
                     scroll_targets.push(ScrollTarget {
                         name: name.clone(),
                         axis: ScrollAxis::Vertical,
                         area: origin_add(origin, (0.0, 0.0, local.width, local.height)),
-                        track: origin_add(origin, rects.track),
-                        thumb: origin_add(origin, rects.thumb),
+                        track: origin_add(origin, track),
+                        thumb: origin_add(origin, thumb),
                         max: metrics.max_scroll(),
                         step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
                         smooth: true,
@@ -2007,6 +2186,15 @@ impl View {
             Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
             Some(Widget::TextBlock { text, style }) => {
                 add_text_block(target.elements, local, text, style)
+            }
+            Some(Widget::Image { image }) => {
+                target.elements.push(Element::StaticImage(StaticImage {
+                    x: local.x,
+                    y: local.y,
+                    width: local.width,
+                    height: local.height,
+                    image: Arc::clone(image),
+                }));
             }
             Some(Widget::Button { name, text, style }) => add_button(
                 target.elements,
@@ -2250,14 +2438,15 @@ impl View {
                 style,
                 self.pointer,
             ),
-            Some(Widget::HitSurface { name }) => {
-                push_region(
-                    regions,
-                    name,
-                    HitShape::Rect(HitRect::new(local.x, local.y, local.width, local.height)),
-                    drawn,
-                    clip,
-                );
+            Some(Widget::HitSurface { name, handlers }) => {
+                let shape =
+                    HitShape::Rect(HitRect::new(local.x, local.y, local.width, local.height));
+                let shape = shift_shape(shape, drawn);
+                if let Some(shape) = clip_shape(shape, clip) {
+                    let mut region = Region::new(name, shape, false);
+                    region.handlers.extend(handlers.iter().cloned());
+                    regions.push(region);
+                }
             }
             Some(Widget::Clip { panel, opacity }) => {
                 let content_clip =
@@ -2395,9 +2584,13 @@ impl Measure for MeasureAdapter<'_> {
         };
         match widget {
             Widget::Label { text, style } => {
-                let (width, height) = self
-                    .shaper
-                    .measure(text, style.slot, style.size, None, true);
+                let (width, height) = self.shaper.measure(
+                    text,
+                    style.slot,
+                    style.size,
+                    style.family.as_deref(),
+                    true,
+                );
                 Size::new(
                     width.min(constraints.max_width),
                     height.min(constraints.max_height),
@@ -2491,7 +2684,7 @@ impl Measure for MeasureAdapter<'_> {
                 )
             }
             Widget::Switch { style, .. } => Size::new(
-                (style.width / self.scale).min(constraints.max_width),
+                (style.width() / self.scale).min(constraints.max_width),
                 (style.height / self.scale).min(constraints.max_height),
             ),
             Widget::NumericSlideRail { style, .. } => Size::new(
@@ -2505,6 +2698,10 @@ impl Measure for MeasureAdapter<'_> {
             Widget::DropDownButton { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (style.height / self.scale).min(constraints.max_height),
+            ),
+            Widget::Image { image } => Size::new(
+                (image.width() as f32 / self.scale).min(constraints.max_width),
+                (image.height() as f32 / self.scale).min(constraints.max_height),
             ),
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
@@ -2562,6 +2759,22 @@ fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle) {
         radius: style.radius,
         color: style.background,
     });
+    if style.border_width > 0.0 {
+        let commands = ring_path(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            style.radius,
+            style.border_width,
+        );
+        if !commands.is_empty() {
+            elements.push(Element::Path {
+                commands,
+                color: style.border_color,
+            });
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2641,16 +2854,33 @@ fn add_self_drawing_panel<F>(
 }
 
 fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelStyle) {
+    if style.weight != 400 {
+        elements.push(Element::StyledText {
+            x: rect.x,
+            y: rect.y,
+            text: text.to_owned(),
+            size: style.size,
+            line_height: style.size * 1.25,
+            family: style.family.clone(),
+            color: style.color,
+            italic: style.italic,
+            strike: false,
+            underline: false,
+            weight: style.weight,
+            gamma: 1.0,
+        });
+        return;
+    }
     elements.push(Element::Text {
         x: rect.x,
         y: rect.y,
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
-        family: None,
+        family: style.family.clone(),
         ligatures: true,
         color: style.color,
-        italic: false,
+        italic: style.italic,
     });
 }
 
@@ -2687,13 +2917,23 @@ fn add_button<F>(
 ) where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
+    let background = if style.enabled {
+        style.background
+    } else {
+        disabled_color(style.background)
+    };
+    let color = if style.enabled {
+        style.color
+    } else {
+        disabled_color(style.color)
+    };
     elements.push(Element::Rect {
         x: rect.x,
         y: rect.y,
         width: rect.width,
         height: rect.height,
         radius: style.radius,
-        color: style.background,
+        color: background,
     });
     let (text_width, text_height) = measure(text, style.slot, style.size);
     elements.push(Element::Text {
@@ -2704,11 +2944,10 @@ fn add_button<F>(
         slot: style.slot,
         family: None,
         ligatures: true,
-        color: style.color,
+        color,
         italic: false,
     });
-    push_region(
-        regions,
+    let mut region = Region::new(
         name,
         HitShape::RoundRect {
             x: rect.x,
@@ -2717,9 +2956,16 @@ fn add_button<F>(
             height: rect.height,
             radius: style.radius,
         },
-        drawn,
-        clip,
+        false,
     );
+    if !style.enabled {
+        region.handlers.push(("disabled".to_owned(), String::new()));
+    }
+    let shape = shift_shape(region.shape, drawn);
+    if let Some(shape) = clip_shape(shape, clip) {
+        region.shape = shape;
+        regions.push(region);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2911,7 +3157,7 @@ fn add_switch(
     scale: f32,
 ) {
     // 尺寸、边框、滑块内边距都是物理像素；先吸附到设备像素网格，避免 1px 边框发虚。
-    let width = snap_length((style.width / scale).max(2.0 / scale), scale);
+    let width = snap_length((style.width() / scale).max(2.0 / scale), scale);
     let height = snap_length((style.height / scale).max(2.0 / scale), scale);
     let x = snap_local(rect.x, drawn.0, scale);
     let y = snap_local(rect.y, drawn.1, scale);
@@ -3177,7 +3423,7 @@ fn add_drop_down_button(
         font: FontSlot::Candidate,
         family: None,
         ligature: false,
-        read_only: false,
+        accessibility: text_edit::TextAccessibility::Full,
         placeholder: String::new(),
         max_length: None,
         text_type: TextType::PureText,
@@ -3324,6 +3570,17 @@ fn disabled_color(color: Color) -> Color {
     Color::rgba(gray, gray, gray, alpha)
 }
 
+fn disabled_label_style(enabled: bool, style: LabelStyle) -> LabelStyle {
+    if enabled {
+        style
+    } else {
+        LabelStyle {
+            color: disabled_color(style.color),
+            ..style
+        }
+    }
+}
+
 /// 按进度淡化颜色（保留原 alpha）。
 fn fade(color: Color, progress: f32) -> Color {
     let alpha = (color.a as f32 * progress.clamp(0.0, 1.0)).round() as u8;
@@ -3351,6 +3608,52 @@ fn mix_color(from: Color, to: Color, progress: f32) -> Color {
 /// `radius` 是**视觉圆角**：45° 处的切角与半径相同的圆弧一致。超椭圆在同样角区里比圆弧
 /// 更“鼓”，所以实际角区沿直边延伸到 `radius × 1.84`，再靠连续曲率把直边揉进角里；
 /// 直接把角区取成 `radius` 会让 3px 的角只裁掉不到 1 个像素，看起来仍是个方块。
+/// 圆角矩形描边：外圈 + 反向内圈，非零填充下得到一圈线。
+pub(crate) fn ring_path(
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    thickness: f32,
+) -> Vec<PathCommand> {
+    let thickness = thickness.max(0.0).min(width.min(height) * 0.5);
+    if thickness <= f32::EPSILON || width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let mut commands = squircle_path(x, y, width, height, radius);
+    commands.extend(reverse_path(squircle_path(
+        x + thickness,
+        y + thickness,
+        (width - thickness * 2.0).max(0.0),
+        (height - thickness * 2.0).max(0.0),
+        (radius - thickness).max(0.0),
+    )));
+    commands
+}
+
+/// 把只含 `MoveTo` / `LineTo` / `Close` 的多边形反向，用来挖出边框内孔。
+pub(crate) fn reverse_path(mut commands: Vec<PathCommand>) -> Vec<PathCommand> {
+    let _ = commands.pop();
+    let mut points = Vec::with_capacity(commands.len());
+    for command in commands {
+        match command {
+            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => points.push((x, y)),
+            _ => {}
+        }
+    }
+    let Some(&(x, y)) = points.last() else {
+        return Vec::new();
+    };
+    let mut reversed = Vec::with_capacity(points.len() + 1);
+    reversed.push(PathCommand::MoveTo(x, y));
+    for &(x, y) in points.iter().rev().skip(1) {
+        reversed.push(PathCommand::LineTo(x, y));
+    }
+    reversed.push(PathCommand::Close);
+    reversed
+}
+
 fn squircle_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Vec<PathCommand> {
     let extent = (radius.max(0.0) * squircle_extent_scale()).min(width.min(height) * 0.5);
     let mut commands = Vec::with_capacity(SQUIRCLE_SEGMENTS * 4 + 6);
@@ -3663,6 +3966,38 @@ mod tests {
         assert_eq!(text, "标题");
         assert!((*x - 16.0).abs() < 0.01);
         assert!((*y - 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn image_uses_natural_size_and_explicit_size() {
+        let mut view = View::new(200.0, 100.0);
+        view.set_dpi(96);
+        view.image(Arc::new(Pixmap::new(4, 2).expect("pixmap")));
+        let document = view.build(measure);
+        let image = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::StaticImage(image) => Some(image),
+                _ => None,
+            })
+            .expect("应产生 StaticImage");
+        assert_eq!((image.width, image.height), (4.0, 2.0));
+
+        let mut view = View::new(200.0, 100.0);
+        view.set_dpi(96);
+        let id = view.image(Arc::new(Pixmap::new(4, 2).expect("pixmap")));
+        view.set_width(id, 20.0).set_height(id, 10.0);
+        let document = view.build(measure);
+        let image = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::StaticImage(image) => Some(image),
+                _ => None,
+            })
+            .expect("应产生 StaticImage");
+        assert_eq!((image.width, image.height), (20.0, 10.0));
     }
 
     /// 文档里某段文字的左边界；用来验证布局位移。
@@ -4584,19 +4919,19 @@ mod tests {
         assert_eq!(rects.len(), 4, "关闭：外框 + 背景；打开：外框 + 填充");
         let (x, y, width, height, radius, color) = rects[0];
         assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
-        assert!((width - 45.0).abs() < 0.01 && (height - 18.0).abs() < 0.01);
+        assert!((width - 38.0).abs() < 0.01 && (height - 18.0).abs() < 0.01);
         assert!((radius - 9.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(1, 2, 3));
         let (x, y, width, height, radius, color) = rects[1];
         assert!((x - 1.0).abs() < 0.01 && (y - 1.0).abs() < 0.01);
-        assert!((width - 43.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
+        assert!((width - 36.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
         assert!((radius - 8.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(4, 5, 6));
         assert!((rects[2].1 - 26.0).abs() < 0.01);
         assert_eq!(rects[2].5, Color::rgb(1, 2, 3));
         let (x, y, width, height, radius, color) = rects[3];
         assert!((x - 1.0).abs() < 0.01 && (y - 27.0).abs() < 0.01);
-        assert!((width - 43.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
+        assert!((width - 36.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
         assert!((radius - 8.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(10, 11, 12));
 
@@ -4619,7 +4954,7 @@ mod tests {
         assert!((cy - 9.0).abs() < 0.01 && (radius - 6.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(16, 17, 18));
         let (cx, cy, _, color) = circles[1];
-        assert!((cx - 36.0).abs() < 0.01, "打开时滑块在右：{cx}");
+        assert!((cx - 29.0).abs() < 0.01, "打开时滑块在右：{cx}");
         assert!((cy - 35.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(13, 14, 15));
 
@@ -4633,7 +4968,7 @@ mod tests {
         else {
             panic!("开关命中区应是胶囊");
         };
-        assert!((*width - 45.0).abs() < 0.01);
+        assert!((*width - 38.0).abs() < 0.01);
         assert!((*height - 18.0).abs() < 0.01);
         assert!((*radius - 9.0).abs() < 0.01);
         assert_eq!(
@@ -4740,7 +5075,7 @@ mod tests {
         let done = view.build(measure);
         assert!(!done.animating, "240ms 后动画结束");
         let (cx, _, color) = circle(&done);
-        assert!((cx - 36.0).abs() < 0.01, "结束时滑块在右边：{cx}");
+        assert!((cx - 29.0).abs() < 0.01, "结束时滑块在右边：{cx}");
         assert_eq!(color, Color::rgb(13, 14, 15));
         assert_eq!(
             rect_colors(&done),
@@ -4755,7 +5090,7 @@ mod tests {
         let shrinking = view.build(measure);
         assert!(shrinking.animating, "true → false 已开始");
         let (cx, _, color) = circle(&shrinking);
-        assert!((cx - 36.0).abs() < 0.01);
+        assert!((cx - 29.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(13, 14, 15));
         assert_eq!(
             rect_colors(&shrinking),
@@ -4919,11 +5254,11 @@ mod tests {
             .collect();
         let (x, y, width, height, radius) = rects[0];
         assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
-        assert!((width - 30.0).abs() < 0.01, "45 物理像素 = 30 点");
+        assert!((width - 38.0 / 1.5).abs() < 0.01, "38 物理像素 = 25.33 点");
         assert!((height - 12.0).abs() < 0.01, "18 物理像素 = 12 点");
         assert!((radius - 6.0).abs() < 0.01);
         let (_, _, inner_width, _, inner_radius) = rects[1];
-        assert!((inner_width - (30.0 - 2.0 / 1.5)).abs() < 0.01);
+        assert!((inner_width - (38.0 / 1.5 - 2.0 / 1.5)).abs() < 0.01);
         assert!((inner_radius - 8.0 / 1.5).abs() < 0.01);
 
         let thumb_radius = document
@@ -4942,7 +5277,7 @@ mod tests {
         let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
             panic!("开关命中区应是胶囊");
         };
-        assert!((*width - 30.0).abs() < 0.01);
+        assert!((*width - 38.0 / 1.5).abs() < 0.01);
         assert!((*height - 12.0).abs() < 0.01);
     }
 
@@ -5408,6 +5743,36 @@ mod tests {
     }
 
     #[test]
+    fn panel_border_draws_a_ring_after_the_background() {
+        let border = Color::rgb(0x11, 0x22, 0x33);
+        let mut view = View::new(200.0, 120.0);
+        view.panel(
+            PanelStyle {
+                border_width: 2.0,
+                border_color: border,
+                ..PanelStyle::default()
+            },
+            |_| {},
+        );
+        let document = view.build(measure);
+        assert!(matches!(document.elements[0], Element::Rect { .. }));
+        let Element::Path { commands, color } = &document.elements[1] else {
+            panic!("边框应画成 Path");
+        };
+        assert_eq!(*color, border);
+        assert!(!commands.is_empty());
+    }
+
+    #[test]
+    fn panel_without_border_draws_only_the_background() {
+        let mut view = View::new(200.0, 120.0);
+        view.panel(PanelStyle::default(), |_| {});
+        let document = view.build(measure);
+        assert_eq!(document.elements.len(), 1);
+        assert!(matches!(document.elements[0], Element::Rect { .. }));
+    }
+
+    #[test]
     fn list_box_emits_rows_and_row_regions() {
         let mut view = View::new(300.0, 200.0);
         let items = [
@@ -5419,9 +5784,8 @@ mod tests {
             &items,
             ListBoxStyle::with_height(120.0),
             ListBoxState {
-                selected: Some(1),
-                scroll: ScrollHandle::default(),
-                h_scroll: ScrollHandle::default(),
+                selected: vec![1],
+                ..ListBoxState::default()
             },
         );
         let document = view.build(measure);
@@ -5444,13 +5808,54 @@ mod tests {
     }
 
     #[test]
+    fn list_box_multiple_selection_marks_each_selected_row() {
+        let mut view = View::new(300.0, 200.0);
+        let items = [ListItem::new("a"), ListItem::new("b"), ListItem::new("c")];
+        view.list_box(
+            "list",
+            &items,
+            ListBoxStyle::with_height(120.0),
+            ListBoxState {
+                selected: vec![0, 2],
+                multiple: true,
+                ..ListBoxState::default()
+            },
+        );
+        let document = view.build(measure);
+        let Some(Element::ListBox(list)) = document
+            .elements
+            .iter()
+            .find(|element| matches!(element, Element::ListBox(_)))
+        else {
+            panic!("应生成列表盒元素");
+        };
+        assert_eq!(list.selected_index, -1, "复选不用单选下标");
+        assert!(list.checkbox.is_some(), "复选模式应显示左侧复选框");
+        assert!(list.rows[0].selected);
+        assert!(!list.rows[1].selected);
+        assert!(list.rows[2].selected);
+        assert!(
+            list.rows[0].selected_elements.is_empty(),
+            "复选不改变文字高亮"
+        );
+        assert!(
+            list.rows[0].selected_background.is_none(),
+            "复选不画选中底色"
+        );
+        assert!(list.rows[0].checkbox_progress >= 1.0);
+        assert!(list.rows[1].selected_elements.is_empty());
+        assert!(list.rows[1].selected_background.is_none());
+        assert!(list.rows[1].checkbox_progress <= 0.0);
+    }
+
+    #[test]
     fn text_list_filters_and_emits_row_regions() {
         let mut view = View::new(300.0, 200.0);
         let items: Vec<String> = ["张伟", "李娜", "张伟明"]
             .iter()
             .map(|text| (*text).to_owned())
             .collect();
-        let style = Theme::dark().text_list();
+        let style = Theme::default().text_list();
         view.text_list(
             "names",
             &items,
@@ -5490,7 +5895,7 @@ mod tests {
     fn text_list_fixed_height_keeps_a_scrollbar() {
         let mut view = View::new(300.0, 200.0);
         let items: Vec<String> = (0..10).map(|index| format!("第 {index} 项")).collect();
-        let mut style = Theme::dark().text_list();
+        let mut style = Theme::default().text_list();
         style.auto_height = false;
         style.height = Some(60.0);
         style.row_height = 20.0;
@@ -5531,7 +5936,7 @@ mod tests {
                 }
             })
             .collect();
-        let mut style = Theme::dark().text_list();
+        let mut style = Theme::default().text_list();
         style.auto_height = false;
         style.height = Some(60.0);
         style.row_height = 20.0;
@@ -5580,7 +5985,7 @@ mod tests {
         ];
         let style = cloud_ui_render::TextListStyle {
             allow_text_wrapping: false,
-            ..Theme::dark().text_list()
+            ..Theme::default().text_list()
         };
         view.text_list("long", &items, "", false, style, TextListState::default());
         let document = view.build(measure);
@@ -5594,7 +5999,7 @@ mod tests {
         assert!(list.h_scrollbar_visible(), "长文本 + 不截断要出水平条");
         assert!(!list.scrollbar_visible(), "自动高度已经给水平条留了位置");
         assert!(
-            (list.height - (style.auto_height(1) + 12.0)).abs() < 0.01,
+            (list.height - (style.auto_height(1) + 8.0)).abs() < 0.01,
             "{}",
             list.height
         );
@@ -5641,9 +6046,10 @@ mod tests {
             &items,
             ListBoxStyle::with_height(120.0),
             ListBoxState {
-                selected: None,
+                selected: Vec::new(),
                 scroll: ScrollHandle::default(),
                 h_scroll: ScrollHandle::default(),
+                ..ListBoxState::default()
             },
         );
         view.pointer(10.0, 60.0);
@@ -5668,9 +6074,10 @@ mod tests {
             &items,
             ListBoxStyle::with_height(120.0),
             ListBoxState {
-                selected: None,
+                selected: Vec::new(),
                 scroll: ScrollHandle::default(),
                 h_scroll: ScrollHandle::default(),
+                ..ListBoxState::default()
             },
         );
         view.pointer(10.0, 200.0);
@@ -5687,7 +6094,7 @@ mod tests {
 
     #[test]
     fn theme_styles_share_colors() {
-        let theme = Theme::light();
+        let theme = Theme::default();
         assert_eq!(theme.text_edit().fill, Some(theme.surface));
         assert_eq!(theme.button().background, theme.accent);
         assert_eq!(theme.list_box(100.0).selection, theme.accent);
@@ -5741,7 +6148,7 @@ mod tests {
         assert!(target.contains(target.track.0, target.track.1));
         let metrics = view.scrollable_page_metrics("log").expect("应记录滚动范围");
         assert_eq!(metrics.viewport_height, 42.0);
-        assert_eq!(metrics.rect, Rect::new(4.0, 4.0, 186.0, 42.0));
+        assert_eq!(metrics.rect, Rect::new(4.0, 4.0, 184.0, 42.0));
         assert!(metrics.content_height > metrics.viewport_height);
         assert!(metrics.max_scroll() > 0.0);
         assert!(
@@ -5819,9 +6226,9 @@ mod tests {
             &items,
             ListBoxStyle::with_height(110.0),
             ListBoxState {
-                selected: None,
+                selected: Vec::new(),
                 scroll: ScrollHandle::new(40.0),
-                h_scroll: ScrollHandle::default(),
+                ..ListBoxState::default()
             },
         );
         let document = view.build(measure);
@@ -6022,10 +6429,8 @@ mod tests {
                 })
                 .unwrap()
         };
-        assert_ne!(
-            icon_color(Theme::light().title_bar()),
-            icon_color(Theme::dark().title_bar())
-        );
+        let style = Theme::default().title_bar();
+        assert_eq!(icon_color(style), style.icon.icon);
     }
 
     #[test]
@@ -6145,7 +6550,7 @@ mod tests {
         let mut view = View::new(300.0, 200.0);
         view.active_panel(
             "p",
-            ActivePanelStyle::from_theme(&Theme::light(), "标题"),
+            ActivePanelStyle::from_theme(&Theme::default(), "标题"),
             Rect::new(20.0, 30.0, 200.0, 100.0),
             true,
             ScrollablePageState::default(),
@@ -6183,7 +6588,7 @@ mod tests {
         let mut view = View::new(300.0, 200.0);
         view.active_panel(
             "p",
-            ActivePanelStyle::from_theme(&Theme::light(), "面板"),
+            ActivePanelStyle::from_theme(&Theme::default(), "面板"),
             Rect::new(20.0, 30.0, 200.0, 100.0),
             false,
             ScrollablePageState::default(),

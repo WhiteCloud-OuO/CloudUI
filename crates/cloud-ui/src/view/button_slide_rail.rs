@@ -119,6 +119,9 @@ pub struct ButtonSlideRailStyle {
 
     /// 选中项目文字色。
     pub selected_item_color: Color,
+
+    /// 是否可点击 / 滚轮切换；`false` 时颜色转灰并屏蔽交互。
+    pub enabled: bool,
 }
 
 impl Default for ButtonSlideRailStyle {
@@ -140,6 +143,7 @@ impl Default for ButtonSlideRailStyle {
             text_size: 14.0,
             normal_item_color: Color::rgb(190, 190, 200),
             selected_item_color: Color::rgb(245, 245, 250),
+            enabled: true,
         }
     }
 }
@@ -186,6 +190,32 @@ pub(super) fn add(
     let height = rect.height.max(1.0);
     let radius = style.radius.min(width.min(height) / 2.0).max(0.0);
 
+    let border_color = if style.enabled {
+        style.border_color
+    } else {
+        super::disabled_color(style.border_color)
+    };
+    let back_color = if style.enabled {
+        style.back_color
+    } else {
+        super::disabled_color(style.back_color)
+    };
+    let slider_color = if style.enabled {
+        style.slider_color
+    } else {
+        super::disabled_color(style.slider_color)
+    };
+    let normal_item_color = if style.enabled {
+        style.normal_item_color
+    } else {
+        super::disabled_color(style.normal_item_color)
+    };
+    let selected_item_color = if style.enabled {
+        style.selected_item_color
+    } else {
+        super::disabled_color(style.selected_item_color)
+    };
+
     // 外层边框 + 内部填充。
     elements.push(Element::Rect {
         x,
@@ -193,7 +223,7 @@ pub(super) fn add(
         width,
         height,
         radius,
-        color: style.border_color,
+        color: border_color,
     });
     let border = style.border_width.max(0.0).min(width.min(height) / 2.0);
     let inner_x = x + border;
@@ -207,7 +237,7 @@ pub(super) fn add(
         width: inner_width,
         height: inner_height,
         radius: inner_radius,
-        color: style.back_color,
+        color: back_color,
     });
 
     let count = style.list.len();
@@ -247,13 +277,17 @@ pub(super) fn add(
         let shape = super::shift_shape(shape, drawn);
         if let Some(shape) = super::clip_shape(shape, clip) {
             let mut region = Region::new(format!("{name}.button_slide_rail.{index}"), shape, false);
-            region.handlers.push((
-                "button_slide_rail_index".to_owned(),
-                format!("{name}\u{1f}{index}"),
-            ));
-            region
-                .handlers
-                .push(("button_slide_rail_wheel".to_owned(), name.to_owned()));
+            if style.enabled {
+                region.handlers.push((
+                    "button_slide_rail_index".to_owned(),
+                    format!("{name}\u{1f}{index}"),
+                ));
+                region
+                    .handlers
+                    .push(("button_slide_rail_wheel".to_owned(), name.to_owned()));
+            } else {
+                region.handlers.push(("disabled".to_owned(), String::new()));
+            }
             regions.push(region);
         }
         items.push((item, text_x, text_y, text));
@@ -273,7 +307,7 @@ pub(super) fn add(
         width: (item_width - thumb_inset * 2.0).max(0.0),
         height: (content_height - thumb_inset * 2.0).max(0.0),
         radius: (item_radius - thumb_inset).max(0.0),
-        color: style.slider_color,
+        color: slider_color,
     });
 
     for (index, (_, text_x, text_y, text)) in items.iter().enumerate() {
@@ -286,9 +320,9 @@ pub(super) fn add(
             family: None,
             ligatures: false,
             color: if index == selected {
-                style.selected_item_color
+                selected_item_color
             } else {
-                style.normal_item_color
+                normal_item_color
             },
             italic: false,
         });

@@ -9,9 +9,9 @@
 //! 空白处由 `WindowOptions::caption_height` 交给窗口拖动。
 
 use cloud_ui_core::{Edges, Node, NodeId, NodeKind, Rect, Size, SizeSpec};
-use cloud_ui_render::{Color, Element, FontSlot, HitShape, WindowGlyph};
+use cloud_ui_render::{CONTROL_RADIUS, Color, Element, FontSlot, HitShape, WindowGlyph};
 
-use super::{LabelStyle, View, push_region};
+use super::{LabelStyle, View};
 
 /// 最小化按钮的 `RegionClicked` 名字。
 pub const MINIMIZE_ACTION: &str = "window.minimize";
@@ -77,6 +77,8 @@ pub struct IconButtonStyle {
     pub hover_icon: Color,
     /// `false` 时给 SVG 根节点加 `shape-rendering="crispEdges"`，关掉形状抗锯齿。
     pub anti_alias: bool,
+    /// 是否可点击；`false` 时图标转灰并屏蔽点击。
+    pub enabled: bool,
 }
 
 /// 自绘标题栏样式。
@@ -122,12 +124,13 @@ impl Default for TitleBarStyle {
         let icon = IconButtonStyle {
             width: 38.0,
             height: 28.0,
-            radius: 6.0,
+            radius: CONTROL_RADIUS,
             icon_size: 12.0,
             icon: Color::rgb(236, 236, 242),
             hover_background: Color::rgb(45, 45, 56),
             hover_icon: Color::rgb(255, 255, 255),
             anti_alias: true,
+            enabled: true,
         };
         Self {
             height: 36.0,
@@ -172,6 +175,7 @@ impl View {
             size: style.title_size,
             slot: FontSlot::Candidate,
             color: style.title_color,
+            ..LabelStyle::default()
         };
         let minimize = IconButtonStyle {
             hover_background: style.minimize_hover_background,
@@ -346,11 +350,12 @@ pub(super) fn add_icon_button(
     style: &IconButtonStyle,
     pointer: Option<(f32, f32)>,
 ) {
-    let hovered = pointer.is_some_and(|(x, y)| {
-        let left = drawn.0 + rect.x;
-        let top = drawn.1 + rect.y;
-        x >= left && x <= left + rect.width && y >= top && y <= top + rect.height
-    });
+    let hovered = style.enabled
+        && pointer.is_some_and(|(x, y)| {
+            let left = drawn.0 + rect.x;
+            let top = drawn.1 + rect.y;
+            x >= left && x <= left + rect.width && y >= top && y <= top + rect.height
+        });
     if hovered {
         elements.push(Element::Rect {
             x: rect.x,
@@ -362,10 +367,15 @@ pub(super) fn add_icon_button(
         });
     }
     let size = style.icon_size.min(rect.width).min(rect.height).max(1.0);
-    let icon_color = if hovered {
+    let base_icon = if hovered {
         style.hover_icon
     } else {
         style.icon
+    };
+    let icon_color = if style.enabled {
+        base_icon
+    } else {
+        super::disabled_color(base_icon)
     };
     let icon_x = rect.x + (rect.width - size) * 0.5;
     let icon_y = rect.y + (rect.height - size) * 0.5;
@@ -385,8 +395,7 @@ pub(super) fn add_icon_button(
             tint: None,
         }),
     }
-    push_region(
-        regions,
+    let mut region = cloud_ui_render::Region::new(
         name,
         HitShape::RoundRect {
             x: rect.x,
@@ -395,9 +404,16 @@ pub(super) fn add_icon_button(
             height: rect.height,
             radius: style.radius,
         },
-        drawn,
-        clip,
+        false,
     );
+    if !style.enabled {
+        region.handlers.push(("disabled".to_owned(), String::new()));
+    }
+    let shape = super::shift_shape(region.shape, drawn);
+    if let Some(shape) = super::clip_shape(shape, clip) {
+        region.shape = shape;
+        regions.push(region);
+    }
 }
 
 /// `anti_alias = false` 时靠 SVG 自己的 `shape-rendering` 关掉形状 AA；

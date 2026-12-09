@@ -17,7 +17,5 @@ cloud-ui.workspace = true
 cloud-ui-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tiny-skia.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
