@@ -1,0 +1,117 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 8 },
+    "children": [
+      { "type": "label", "text": "效果", "style": "title" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "变形 X", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "deform-x", "width": 120, "grow": 1, "minimum": 10, "maximum": 300, "value": "{{deform_x}}" },
+          { "type": "label", "text": "{{deform_x_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "变形 Y", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "deform-y", "width": 120, "grow": 1, "minimum": 10, "maximum": 300, "value": "{{deform_y}}" },
+          { "type": "label", "text": "{{deform_y_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "高斯模糊", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "blur", "width": 120, "grow": 1, "minimum": 0, "maximum": 40, "value": "{{blur}}" },
+          { "type": "label", "text": "{{blur_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "表面模糊", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "surface", "width": 120, "grow": 1, "minimum": 0, "maximum": 20, "value": "{{surface}}" },
+          { "type": "label", "text": "{{surface_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "马赛克", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "mosaic", "width": 120, "grow": 1, "minimum": 1, "maximum": 40, "value": "{{mosaic}}" },
+          { "type": "label", "text": "{{mosaic_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "锐化", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "sharpen", "width": 120, "grow": 1, "minimum": 0, "maximum": 100, "value": "{{sharpen}}" },
+          { "type": "label", "text": "{{sharpen_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "滤色", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "screen", "width": 120, "grow": 1, "minimum": 0, "maximum": 100, "value": "{{screen}}" },
+          { "type": "label", "text": "{{screen_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "亮度", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "brightness", "width": 120, "grow": 1, "minimum": -100, "maximum": 100, "value": "{{brightness}}" },
+          { "type": "label", "text": "{{brightness_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "对比度", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "contrast", "width": 120, "grow": 1, "minimum": -100, "maximum": 100, "value": "{{contrast}}" },
+          { "type": "label", "text": "{{contrast_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "饱和度", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "saturation", "width": 120, "grow": 1, "minimum": -100, "maximum": 100, "value": "{{saturation}}" },
+          { "type": "label", "text": "{{saturation_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "色相", "style": "muted", "width": 72 },
+          { "type": "numeric_slide_rail", "name": "hue", "width": 120, "grow": 1, "minimum": -180, "maximum": 180, "value": "{{hue}}" },
+          { "type": "label", "text": "{{hue_text}}", "style": "muted", "width": 44 }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 6, "align": "center" },
+        "children": [
+          { "type": "label", "text": "去色", "style": "muted", "width": 72 },
+          { "type": "check_box", "name": "gray", "value": "{{gray}}" }
+        ]
+      },
+      { "type": "text_button", "name": "reset-effects", "text": "重置效果" }
+    ]
+  }
+}

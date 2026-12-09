@@ -24,6 +24,29 @@ const DEFAULT_SCROLLBAR_THUMB: Color = Color::rgb(0x88, 0x88, 0x88);
 /// 滚动条滑块最短长度 = 滚动条厚度 × 该比例：水平滚动条取高度，垂直滚动条取宽度。
 pub const SCROLLBAR_MIN_THUMB_RATIO: f32 = 1.5;
 
+/// 控件统一圆角半径（点）：编辑框、按钮、列表、可滚动页面、面板、下拉按钮等共用。
+pub const CONTROL_RADIUS: f32 = 6.0;
+
+/// 列表 / 文本列表行背景的统一圆角半径（点）。
+pub const ROW_RADIUS: f32 = 4.0;
+
+/// 统一滚动条厚度（点）。列表盒、文本列表、可滚动页面、多行编辑框共用。
+pub const SCROLLBAR_THICKNESS: f32 = 6.0;
+
+/// 统一滚动条与控件边缘的间隙（点）。轨道四周都按它内缩。
+pub const SCROLLBAR_INSET: f32 = 2.0;
+
+/// 统一滚动条轨道颜色。
+pub const SCROLLBAR_TRACK_COLOR: Color = Color::rgba(120, 120, 130, 60);
+
+/// 统一滚动条滑块颜色。
+pub const SCROLLBAR_THUMB_COLOR: Color = Color::rgba(160, 160, 175, 160);
+
+/// 统一滚动条轨道最大长度：控件内部尺寸 - 4 - 圆角半径 × 2。
+pub fn scrollbar_max_length(total: f32, radius: f32) -> f32 {
+    (total - SCROLLBAR_INSET * 2.0 - radius.max(0.0) * 2.0).max(1.0)
+}
+
 /// 标签里的一小段：文字 + 自己的颜色。
 #[derive(Debug, Clone)]
 pub struct LabelRun {
@@ -857,6 +880,10 @@ pub struct ListBoxRow {
     pub selected_elements: Vec<crate::document::Element>,
     /// 悬停态模板展开结果；空时回退到 `elements`。
     pub hovered_elements: Vec<crate::document::Element>,
+    /// 本行是否被选中；复选模式下可以同时有多行为 `true`。
+    pub selected: bool,
+    /// 复选模式下复选框的填充进度（0–1）；单选 / 非复选为 `0`。
+    pub checkbox_progress: f32,
     /// 行内可交互控件的矩形与事件处理器。
     pub hits: Vec<ListBoxHit>,
     /// 普通行底色。
@@ -890,7 +917,14 @@ impl ListBoxRow {
     /// 当前状态该画哪一块行底色。
     pub fn active_background(&self, selected: bool, hovered: bool) -> Option<RowBackground> {
         if selected {
-            self.selected_background.or(self.background)
+            // 复选模式没有选中底色：让悬停 / 普通底色继续生效，选中只由复选框表达。
+            self.selected_background
+                .or(if hovered {
+                    self.hovered_background
+                } else {
+                    None
+                })
+                .or(self.background)
         } else if hovered {
             self.hovered_background.or(self.background)
         } else {
@@ -916,6 +950,36 @@ pub enum ListBoxAlign {
     #[default]
     Center,
     Right,
+}
+
+/// `list_box` 复选模式左侧复选框的绘制参数（点）。
+#[derive(Debug, Clone, Copy)]
+pub struct ListBoxCheckbox {
+    /// 复选框到行内容左边缘的距离。
+    pub left: f32,
+    /// 复选框边长。
+    pub size: f32,
+    /// 复选框与行内容之间的间距。
+    pub gap: f32,
+    /// 复选框圆角。
+    pub radius: f32,
+    /// 未选中时的边框宽度。
+    pub border_width: f32,
+    /// 未选中时的边框颜色。
+    pub border: Color,
+    /// 未选中时的内部底色。
+    pub background: Color,
+    /// 选中时的填充色。
+    pub fill: Color,
+    /// 选中时对勾的颜色。
+    pub check: Color,
+}
+
+impl ListBoxCheckbox {
+    /// 复选框占用的整行左侧宽度（含内容间距）。
+    pub fn slot(self) -> f32 {
+        self.left + self.size.max(0.0) + self.gap.max(0.0)
+    }
 }
 
 /// **单列列表盒**：背景 + 内部行内容 + 内部垂直滚动条。
@@ -956,6 +1020,8 @@ pub struct ListBox {
     pub auto_center_selected: bool,
     /// 当前悬停行（0 起）；没有悬停为 `None`。
     pub hovered_index: Option<i32>,
+    /// 复选模式左侧复选框；`None` = 不显示。
+    pub checkbox: Option<ListBoxCheckbox>,
     /// 自动区域名（同一份内容里唯一）。
     pub region_name: String,
 }
@@ -973,19 +1039,13 @@ impl std::fmt::Debug for ListBox {
 }
 
 impl ListBox {
-    /// 滚动条厚度（点）：竖向与横向一样。
-    pub const SCROLLBAR_THICKNESS: f32 = 8.0;
-
-    /// 滚动条与内容之间的空隙（点）。
-    pub const SCROLLBAR_GAP: f32 = 4.0;
-
     /// 扣掉边框 / 内间隙 / 竖向滚动条后的内容宽度。
     fn inner_width(&self, vertical: bool) -> f32 {
         (self.width
             - self.edge_width * 2.0
             - self.content_gap * 2.0
             - if vertical {
-                Self::SCROLLBAR_THICKNESS + Self::SCROLLBAR_GAP
+                SCROLLBAR_THICKNESS + SCROLLBAR_INSET
             } else {
                 0.0
             })
@@ -998,7 +1058,7 @@ impl ListBox {
             - self.edge_width * 2.0
             - self.content_gap * 2.0
             - if horizontal {
-                Self::SCROLLBAR_THICKNESS + Self::SCROLLBAR_GAP
+                SCROLLBAR_THICKNESS + SCROLLBAR_INSET
             } else {
                 0.0
             })
@@ -1035,27 +1095,35 @@ impl ListBox {
         self.scrollbars().1
     }
 
-    /// 竖向滚动条轨道（相对控件左上角）：右侧内缩 2、宽 8、上下贴边框内沿。
+    /// 竖向滚动条轨道（相对控件左上角）：长度按内部高度 - 4 - 圆角 × 2。
     pub fn track_rect(&self) -> (f32, f32, f32, f32) {
-        // 轨道和内容区使用同一对上下内缩；否则滑块会顶到圆角边框，
-        // 和列表内容之间看起来多出一截。
-        let top = self.edge_width + self.content_gap;
+        let reserve = if self.h_scrollbar_visible() {
+            SCROLLBAR_THICKNESS + SCROLLBAR_INSET
+        } else {
+            0.0
+        };
+        let height = (scrollbar_max_length(self.height, self.radius) - reserve).max(1.0);
         (
-            self.width - self.edge_width - 2.0 - Self::SCROLLBAR_THICKNESS,
-            top,
-            Self::SCROLLBAR_THICKNESS,
-            self.viewport_height().max(1.0),
+            self.width - SCROLLBAR_INSET - SCROLLBAR_THICKNESS,
+            SCROLLBAR_INSET + self.radius.max(0.0),
+            SCROLLBAR_THICKNESS,
+            height,
         )
     }
 
-    /// 横向滚动条轨道：贴内容区下沿，右侧给竖向滚动条让位。
+    /// 横向滚动条轨道：长度按内部宽度 - 4 - 圆角 × 2；竖向滚动条出现时在右侧给它让位。
     pub fn h_track_rect(&self) -> (f32, f32, f32, f32) {
-        let left = self.edge_width + self.content_gap;
+        let reserve = if self.scrollbar_visible() {
+            SCROLLBAR_THICKNESS + SCROLLBAR_INSET
+        } else {
+            0.0
+        };
+        let width = (scrollbar_max_length(self.width, self.radius) - reserve).max(1.0);
         (
-            left,
-            self.height - self.edge_width - 2.0 - Self::SCROLLBAR_THICKNESS,
-            self.viewport_width().max(1.0),
-            Self::SCROLLBAR_THICKNESS,
+            SCROLLBAR_INSET + self.radius.max(0.0),
+            self.height - SCROLLBAR_INSET - SCROLLBAR_THICKNESS,
+            width,
+            SCROLLBAR_THICKNESS,
         )
     }
 
@@ -1211,6 +1279,11 @@ impl ListBox {
 
     pub fn row_mut(&mut self, index: usize) -> Option<&mut ListBoxRow> {
         self.rows.iter_mut().find(|row| row.index == index)
+    }
+
+    /// 行是否处于选中态：单选的 `selected_index` 或复选的 `row.selected`。
+    pub fn is_row_selected(&self, row: &ListBoxRow) -> bool {
+        row.selected || self.selected_index == row.index as i32
     }
 
     /// 命中哪一行（`y` 是相对 list_box 左上角的点坐标），空白返回 `None`。
@@ -1434,6 +1507,8 @@ mod tests {
             hits: Vec::new(),
             selected_elements: Vec::new(),
             hovered_elements: Vec::new(),
+            selected: false,
+            checkbox_progress: 0.0,
             elements: Vec::new(),
             background: None,
             selected_background: None,
@@ -1465,11 +1540,42 @@ mod tests {
             selected_index: -1,
             auto_center_selected: false,
             hovered_index: None,
+            checkbox: None,
             region_name: "list".to_owned(),
         }
     }
 
     /// 滑块最短长度 = 厚度 × 1.5，且不能超过轨道。
+    #[test]
+    fn checkbox_slot_includes_left_size_and_gap() {
+        let checkbox = ListBoxCheckbox {
+            left: 4.0,
+            size: 16.0,
+            gap: 8.0,
+            radius: 4.0,
+            border_width: 1.0,
+            border: Color::rgb(0, 0, 0),
+            background: Color::rgb(255, 255, 255),
+            fill: Color::rgb(0, 0, 255),
+            check: Color::rgb(255, 255, 255),
+        };
+        assert!((checkbox.slot() - 28.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn row_selected_flag_supports_multiple_selection() {
+        let mut list = test_list(0.0);
+        list.selected_index = -1;
+        list.rows[0].selected = true;
+        list.rows[1].selected = true;
+        assert!(list.is_row_selected(&list.rows[0]));
+        assert!(list.is_row_selected(&list.rows[1]));
+
+        list.rows[1].selected = false;
+        assert!(list.is_row_selected(&list.rows[0]));
+        assert!(!list.is_row_selected(&list.rows[1]));
+    }
+
     #[test]
     fn scroll_bar_thumb_keeps_one_and_a_half_thickness() {
         let horizontal = ScrollBar {
@@ -1504,11 +1610,23 @@ mod tests {
         assert_eq!(short.thumb_rect().2, 9.0, "滑块不能超过整条轨道");
     }
 
+    /// 列表盒滚动条轨道也要给圆角留空间。
+    #[test]
+    fn list_box_track_leaves_room_for_rounded_corners() {
+        let mut list = test_list(0.0);
+        list.width = 200.0;
+        list.height = 100.0;
+        list.radius = 8.0;
+        assert_eq!(list.track_rect().1, 10.0, "顶部 = 内缩 2 + 圆角 8");
+        assert_eq!(list.track_rect().3, 100.0 - 4.0 - 16.0);
+        assert_eq!(list.h_track_rect().0, 10.0, "左侧 = 内缩 2 + 圆角 8");
+    }
+
     /// 列表盒的竖向 / 横向滑块同样遵守 1.5 倍厚度下限。
     #[test]
     fn list_box_thumb_keeps_one_and_a_half_thickness() {
         let mut list = test_list(0.0);
-        let min = ListBox::SCROLLBAR_THICKNESS * SCROLLBAR_MIN_THUMB_RATIO;
+        let min = SCROLLBAR_THICKNESS * SCROLLBAR_MIN_THUMB_RATIO;
 
         list.content_height = 100_000.0;
         assert_eq!(list.thumb_rect().3, min);

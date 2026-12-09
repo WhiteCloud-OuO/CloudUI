@@ -10,6 +10,8 @@ cloud-ui-core.workspace = true
 cloud-ui-text.workspace = true
 tiny-skia.workspace = true
 image.workspace = true
+heic-decoder.workspace = true
+qcms.workspace = true
 # 状态条 SVG 图标：usvg 解析 + resvg 光栅化（借它和 tiny-skia 同一版本）
 resvg.workspace = true
 cosmic-text.workspace = true

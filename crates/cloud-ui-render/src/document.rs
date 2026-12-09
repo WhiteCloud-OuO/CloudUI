@@ -782,6 +782,14 @@ pub enum Element {
         family: Option<String>,
         ligatures: bool,
         color: Color,
+        /// 字重（100–900）；`400` = 常规。
+        weight: u16,
+        /// 斜体。
+        italic: bool,
+        /// 下划线。
+        underline: bool,
+        /// 删除线。
+        strike: bool,
         /// 选中文字的字节范围（相对 `text`）与文字颜色。
         spans: Vec<(Range<usize>, Color)>,
     },
@@ -908,6 +916,49 @@ impl HitShape {
     pub fn from_path(commands: &[PathCommand]) -> Option<Self> {
         let contours = path_contours(commands);
         (!contours.is_empty()).then_some(Self::Path { contours })
+    }
+
+    /// 形状的包围盒 `(x, y, width, height)`；路径取所有轮廓点的包围盒。
+    pub fn bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        match self {
+            Self::Rect(rect) => Some((rect.x, rect.y, rect.width, rect.height)),
+            Self::RoundRect {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => Some((*x, *y, *width, *height)),
+            Self::Circle { cx, cy, radius } => {
+                Some((cx - radius, cy - radius, radius * 2.0, radius * 2.0))
+            }
+            Self::Segment {
+                from,
+                to,
+                thickness,
+            } => {
+                let half = thickness * 0.5;
+                Some((
+                    from.0.min(to.0) - half,
+                    from.1.min(to.1) - half,
+                    (from.0 - to.0).abs() + thickness,
+                    (from.1 - to.1).abs() + thickness,
+                ))
+            }
+            Self::Path { contours } => {
+                let mut min_x = f32::MAX;
+                let mut min_y = f32::MAX;
+                let mut max_x = f32::MIN;
+                let mut max_y = f32::MIN;
+                for (x, y) in contours.iter().flatten() {
+                    min_x = min_x.min(*x);
+                    min_y = min_y.min(*y);
+                    max_x = max_x.max(*x);
+                    max_y = max_y.max(*y);
+                }
+                (min_x <= max_x).then_some((min_x, min_y, max_x - min_x, max_y - min_y))
+            }
+        }
     }
 
     /// 按 `(dx, dy)` 平移一份形状（页面树 / 面板局部区域展开到内容坐标时用）。
@@ -1310,6 +1361,10 @@ impl std::fmt::Debug for Element {
                 family,
                 ligatures,
                 color,
+                weight,
+                italic,
+                underline,
+                strike,
                 spans,
             } => f
                 .debug_struct("ShapedText")
@@ -1322,6 +1377,10 @@ impl std::fmt::Debug for Element {
                 .field("family", family)
                 .field("ligatures", ligatures)
                 .field("color", color)
+                .field("weight", weight)
+                .field("italic", italic)
+                .field("underline", underline)
+                .field("strike", strike)
                 .field("spans", spans)
                 .finish(),
             Self::StyledText {

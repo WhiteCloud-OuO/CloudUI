@@ -6,7 +6,10 @@
 //! [`TextListStyle::allow_text_wrapping`] 决定是截断加「…」还是出水平滚动条。
 
 use crate::color::Color;
-use crate::control::{ListBox, ListBoxAlign, ListBoxRow, RowBackground};
+use crate::control::{
+    CONTROL_RADIUS, ListBox, ListBoxAlign, ListBoxRow, ROW_RADIUS, RowBackground, SCROLLBAR_INSET,
+    SCROLLBAR_THICKNESS,
+};
 use crate::document::{Element, FontSlot};
 
 /// 文本列表的样式（点）。
@@ -66,13 +69,13 @@ impl Default for TextListStyle {
             row_height: 26.0,
             gap: 2.0,
             content_gap: 4.0,
-            radius: 8.0,
+            radius: CONTROL_RADIUS,
             fill: Some(Color::rgb(30, 30, 38)),
             edge_color: Color::rgb(58, 58, 70),
             edge_width: 1.0,
             show_border: true,
             padding_x: 10.0,
-            row_radius: 5.0,
+            row_radius: ROW_RADIUS,
             size: 14.0,
             font: FontSlot::Candidate,
             text: Color::rgb(236, 236, 242),
@@ -228,7 +231,7 @@ pub fn auto_height(style: &TextListStyle, rows: usize, width: f32, content_width
     let mut height = style.auto_height(rows);
     let inner = (width - (style.edge() + style.content_inset()) * 2.0).max(0.0);
     if !style.allow_text_wrapping && content_width > inner + 0.01 {
-        height += ListBox::SCROLLBAR_THICKNESS + ListBox::SCROLLBAR_GAP;
+        height += SCROLLBAR_THICKNESS + SCROLLBAR_INSET;
     }
     height
 }
@@ -287,6 +290,7 @@ pub fn build(
         selected_index: -1,
         auto_center_selected: false,
         hovered_index: None,
+        checkbox: None,
         region_name: region_name.to_owned(),
     };
 
@@ -315,6 +319,8 @@ pub fn build(
             elements: row_elements(style, &shown, style.text),
             selected_elements: row_elements(style, &shown, style.selection_text),
             hovered_elements: row_elements(style, &shown, style.text),
+            selected: false,
+            checkbox_progress: 0.0,
             hits: Vec::new(),
             background: None,
             selected_background: Some(RowBackground {
@@ -392,6 +398,11 @@ fn chars(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_list_uses_the_unified_row_radius() {
+        assert_eq!(TextListStyle::default().row_radius, ROW_RADIUS);
+    }
 
     fn items(text: &[&str]) -> Vec<String> {
         text.iter().map(|text| (*text).to_owned()).collect()

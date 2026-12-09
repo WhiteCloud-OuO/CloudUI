@@ -1,0 +1,23 @@
+[package]
+name = "picture-box"
+description = "cloud-ui 图片盒原型：本地 / 在线图片预览与基础变换"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "picture-box"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cloud-ui.workspace = true
+cloud-ui-render.workspace = true
+# 在渲染器已启用的 bmp / png / jpeg 之外，补上图片盒要展示的格式。
+image = { workspace = true, features = ["gif", "ico", "tiff", "webp"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_UI_Controls_Dialogs"] }

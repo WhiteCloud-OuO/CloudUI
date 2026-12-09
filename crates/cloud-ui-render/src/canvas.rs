@@ -428,6 +428,118 @@ pub fn rounded_rect_pixmap(width: u32, height: u32, radius: f32, color: Color) -
     Some(canvas.into_pixmap())
 }
 
+/// HSV 色盘位图：角度 = 色相，半径 = 饱和度，明度固定 1；圆外透明。
+pub fn hsv_wheel_pixmap(size: u32) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(size, size)?;
+    let radius = size as f32 * 0.5;
+    let pixels = pixmap.pixels_mut();
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 + 0.5 - radius;
+            let dy = y as f32 + 0.5 - radius;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance >= radius {
+                continue;
+            }
+            let hue = dy.atan2(dx).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+            let saturation = (distance / radius).clamp(0.0, 1.0);
+            let (r, g, b) = hsv_to_rgb(hue, saturation, 1.0);
+            // 边缘留 1 像素羽化，避免圆盘锯齿。
+            let alpha = ((radius - distance).min(1.0) * 255.0).round() as u8;
+            let scale = f32::from(alpha) / 255.0;
+            let index = (y * size + x) as usize;
+            pixels[index] = PremultipliedColorU8::from_rgba(
+                (f32::from(r) * scale).round() as u8,
+                (f32::from(g) * scale).round() as u8,
+                (f32::from(b) * scale).round() as u8,
+                alpha,
+            )?;
+        }
+    }
+    Some(pixmap)
+}
+
+/// 白 / 淡灰交替的透明栅格，圆角外透明；颜色预览的底色用。
+pub fn checkerboard_pixmap(width: u32, height: u32, radius: f32, cell: u32) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(width, height)?;
+    {
+        let cell = cell.max(1);
+        let pixels = pixmap.pixels_mut();
+        for y in 0..height {
+            for x in 0..width {
+                let light = ((x / cell) + (y / cell)).is_multiple_of(2);
+                let value = if light { 255 } else { 228 };
+                let index = (y * width + x) as usize;
+                pixels[index] = PremultipliedColorU8::from_rgba(value, value, value, 255)?;
+            }
+        }
+    }
+    if let Some(path) = rounded_rect_path(width as f32, height as f32, radius)
+        && let Some(mut mask) = Mask::new(width, height)
+    {
+        mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+        pixmap.apply_mask(&mask);
+    }
+    Some(pixmap)
+}
+
+fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> (u8, u8, u8) {
+    let h = hue.rem_euclid(1.0) * 6.0;
+    let sector = h.floor() as i32;
+    let f = h - sector as f32;
+    let p = value * (1.0 - saturation);
+    let q = value * (1.0 - saturation * f);
+    let t = value * (1.0 - saturation * (1.0 - f));
+    let (r, g, b) = match sector.rem_euclid(6) {
+        0 => (value, t, p),
+        1 => (q, value, p),
+        2 => (p, value, t),
+        3 => (p, q, value),
+        4 => (t, p, value),
+        _ => (value, p, q),
+    };
+    (
+        (r * 255.0).round() as u8,
+        (g * 255.0).round() as u8,
+        (b * 255.0).round() as u8,
+    )
+}
+
+fn rounded_rect_path(width: f32, height: f32, radius: f32) -> Option<Path> {
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let r = radius.clamp(0.0, width.min(height) * 0.5);
+    let mut builder = PathBuilder::new();
+    if r <= 0.0 {
+        builder.move_to(0.0, 0.0);
+        builder.line_to(width, 0.0);
+        builder.line_to(width, height);
+        builder.line_to(0.0, height);
+        builder.close();
+        return builder.finish();
+    }
+    let k = 0.552_284_8 * r;
+    builder.move_to(r, 0.0);
+    builder.line_to(width - r, 0.0);
+    builder.cubic_to(width - r + k, 0.0, width, r - k, width, r);
+    builder.line_to(width, height - r);
+    builder.cubic_to(
+        width,
+        height - r + k,
+        width - r + k,
+        height,
+        width - r,
+        height,
+    );
+    builder.line_to(r, height);
+    builder.cubic_to(r - k, height, 0.0, height - r + k, 0.0, height - r);
+    builder.line_to(0.0, r);
+    builder.cubic_to(0.0, r - k, r - k, 0.0, r, 0.0);
+    builder.close();
+    builder.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,6 +578,20 @@ mod tests {
         assert_eq!(px.alpha(), 255);
         assert_eq!(px.red(), 255);
         assert!((px.green() as i32 - 127).abs() <= 1, "got {}", px.green());
+    }
+
+    #[test]
+    fn hsv_wheel_is_transparent_outside_and_colored_inside() {
+        let pixmap = hsv_wheel_pixmap(32).expect("色盘");
+        assert_eq!(pixmap.pixel(0, 0).unwrap().alpha(), 0);
+        assert!(pixmap.pixel(16, 16).unwrap().alpha() > 200);
+    }
+
+    #[test]
+    fn checkerboard_keeps_transparent_corners_and_gray_inside() {
+        let pixmap = checkerboard_pixmap(20, 20, 8.0, 4).expect("透明栅格");
+        assert_eq!(pixmap.pixel(0, 0).unwrap().alpha(), 0);
+        assert_eq!(pixmap.pixel(10, 10).unwrap().alpha(), 255);
     }
 
     #[test]

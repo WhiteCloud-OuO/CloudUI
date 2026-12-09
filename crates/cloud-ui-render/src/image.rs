@@ -1,11 +1,12 @@
-﻿//! **图像**（`img`）元素：从**文件**或**文件句柄**读一张图（PNG / BMP / JPG），解码成预乘 RGBA 位图；
+//! **图像**（`img`）元素：从**文件**或**文件句柄**读一张图（PNG / BMP / JPG / HEIF），解码成预乘 RGBA 位图；
 //! 画的时候按目标矩形缩放叠上去。
 //!
 //! 这是「能画的元素」里的 `img`（见 `docs/design/windows.md` §6）：
 //! `text` 在 `text`、`svg` 在 [`crate::svg`]、`line` / `rect` / `path` 都走画布那几笔填充原语，
 //! 图像这条以前只能叠**已经在内存里**的位图（`Canvas::blend_pixmap`），现在多了「读进来」这一步。
 //!
-//! 解码：PNG 优先走 tiny-skia（与编码、光栅化同一套）；BMP / JPG 交给 `image`（只开解码特性）。
+//! 解码：PNG 优先走 tiny-skia（与编码、光栅化同一套）；BMP / JPG 等交给 `image`（只开解码特性）；
+//! HEIF / HEIC 交给纯 Rust 的 `heic-decoder`（不依赖系统 HEVC 编解码器）。
 
 use std::io::Read;
 use std::path::Path;
@@ -37,23 +38,87 @@ pub fn read_image(reader: impl Read) -> Result<Pixmap, RenderError> {
     decode_image(&bytes)
 }
 
-/// 从字节解码成预乘 RGBA 位图：PNG（tiny-skia）优先，其余交给 `image`（BMP / JPG）。
+/// 从字节解码成预乘 RGBA 位图：PNG（tiny-skia）优先，HEIF / HEIC 走纯 Rust 解码器，
+/// 其余交给 `image`（BMP / JPG / GIF / ICO / TIFF / WebP）。
+///
+/// HEIF 解码较重（多线程、几十到几百毫秒），调用方应放在后台线程。
 pub fn decode_image(bytes: &[u8]) -> Result<Pixmap, RenderError> {
     if let Ok(pixmap) = Pixmap::decode_png(bytes) {
         return Ok(pixmap);
+    }
+    if crate::heif::is_heif(bytes) {
+        return crate::heif::decode(bytes);
     }
     let decoded = image::load_from_memory(bytes).map_err(|error| RenderError::InvalidImage {
         message: error.to_string(),
     })?;
     let rgba = decoded.to_rgba8();
     let (width, height) = rgba.dimensions();
+    rgba_to_pixmap(width, height, rgba.as_raw(), false)
+}
+
+/// 把紧排的 8 位 RGBA 转成 tiny-skia 的预乘位图。
+///
+/// `premultiplied` 为 `false` 时按 `channel * alpha / 255` 预乘（四舍五入）；
+/// 为 `true` 时认为 RGB 已经是预乘值，只做 `<= alpha` 的夹取。像素数不能超过
+/// [`MAX_IMAGE_PIXELS`]。
+pub(crate) fn rgba_to_pixmap(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    premultiplied: bool,
+) -> Result<Pixmap, RenderError> {
+    rgba_to_pixmap_with_limit(
+        width,
+        height,
+        rgba,
+        premultiplied,
+        u64::from(MAX_IMAGE_PIXELS),
+    )
+}
+
+/// 同 [`rgba_to_pixmap`]，但允许调用方指定更宽松的像素上限（HEIF 用 48M）。
+pub(crate) fn rgba_to_pixmap_with_limit(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    premultiplied: bool,
+    max_pixels: u64,
+) -> Result<Pixmap, RenderError> {
+    if width == 0 || height == 0 {
+        return Err(RenderError::InvalidSize { width, height });
+    }
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(RenderError::InvalidSize { width, height });
+    }
+    let expected = width as usize * height as usize * 4;
+    if rgba.len() < expected {
+        return Err(RenderError::InvalidImage {
+            message: format!("RGBA 数据不足：{} < {expected}", rgba.len()),
+        });
+    }
     let mut pixmap =
         Pixmap::new(width, height).ok_or(RenderError::InvalidSize { width, height })?;
-    for (target, source) in pixmap.pixels_mut().iter_mut().zip(rgba.pixels()) {
-        *target = PremultipliedColorU8::from_rgba(source[0], source[1], source[2], source[3])
+    for (target, source) in pixmap.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
+        let (red, green, blue, alpha) = (source[0], source[1], source[2], source[3]);
+        let (red, green, blue) = if premultiplied {
+            (red.min(alpha), green.min(alpha), blue.min(alpha))
+        } else {
+            (
+                premultiply(red, alpha),
+                premultiply(green, alpha),
+                premultiply(blue, alpha),
+            )
+        };
+        *target = PremultipliedColorU8::from_rgba(red, green, blue, alpha)
             .unwrap_or(PremultipliedColorU8::TRANSPARENT);
     }
     Ok(pixmap)
+}
+
+/// 8 位通道按 alpha 预乘，四舍五入。
+fn premultiply(channel: u8, alpha: u8) -> u8 {
+    ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8
 }
 
 /// **缩放**：按目标宽高重采样（双线性）；尺寸至少 1，像素数不能超过 [`MAX_IMAGE_PIXELS`]。
@@ -185,7 +250,7 @@ pub(crate) fn draw_image_masked(
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 缩放后的像素数上限（与脚本窗口的图像上限一致）。
-const MAX_IMAGE_PIXELS: u32 = 16 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_PIXELS: u32 = 16 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {
@@ -324,6 +389,29 @@ mod tests {
         .expect("蒙版");
         assert_eq!(masked.pixel(0, 0).unwrap().alpha(), 255, "左半边保留");
         assert_eq!(masked.pixel(1, 0).unwrap().alpha(), 0, "右半边被蒙掉");
+    }
+
+    /// 未预乘的 RGBA 按 alpha 预乘；预乘数据原样保留。
+    #[test]
+    fn premultiplies_rgba_once() {
+        let unpremultiplied = rgba_to_pixmap(1, 1, &[200, 100, 50, 128], false).expect("预乘");
+        let pixel = unpremultiplied.pixel(0, 0).expect("像素");
+        assert_eq!(
+            (pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()),
+            (
+                premultiply(200, 128),
+                premultiply(100, 128),
+                premultiply(50, 128),
+                128
+            )
+        );
+
+        let already = rgba_to_pixmap(1, 1, &[100, 50, 25, 128], true).expect("预乘");
+        let pixel = already.pixel(0, 0).expect("像素");
+        assert_eq!(
+            (pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()),
+            (100, 50, 25, 128)
+        );
     }
 
     /// 不是 PNG 就报 `InvalidImage`（不 panic、不画半张）。

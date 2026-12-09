@@ -689,7 +689,6 @@ impl Renderer {
 
     /// 整形一段文字（可多行），返回每行的字形簇；`max_width` / `wrap` 与编辑器布局一致。
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn shape_text(
         &self,
         text: &str,
@@ -700,9 +699,30 @@ impl Renderer {
         wrap: bool,
         line_gap: f32,
     ) -> ShapedText {
+        self.shape_text_styled(
+            text, font, family, ligatures, 400, false, max_width, wrap, line_gap,
+        )
+    }
+
+    /// 带字重 / 斜体的整形：字宽与字形位置按真实字面计算，供文本样式使用。
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_text_styled(
+        &self,
+        text: &str,
+        font: &FontSpec,
+        family: Option<&String>,
+        ligatures: bool,
+        weight: u16,
+        italic: bool,
+        max_width: Option<f32>,
+        wrap: bool,
+        line_gap: f32,
+    ) -> ShapedText {
         let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0)
             .with_family(family)
-            .with_ligatures(ligatures);
+            .with_ligatures(ligatures)
+            .with_weight(weight);
+        let style = if italic { style.italic() } else { style };
         self.text
             .borrow_mut()
             .shape_lines(text, &style, max_width, wrap, line_gap)
@@ -1193,6 +1213,10 @@ fn draw_element(
             family,
             ligatures,
             color,
+            weight,
+            italic,
+            underline,
+            strike,
             spans,
         } => {
             let font = FontSpec::new(*size, *line_height).scaled(scale);
@@ -1201,6 +1225,10 @@ fn draw_element(
                 .clone()
                 .or_else(|| document::family_for(m.theme, *slot).cloned());
             style.ligatures = *ligatures;
+            style.weight = (*weight).clamp(100, 900);
+            style.italic = *italic;
+            style.underline = *underline;
+            style.strike = *strike;
             let width = render.text_spans(text, &style, x_at(*x), y_at(*y), spans) / scale;
             Some(HitShape::Rect(HitRect::new(*x, *y, width, *line_height)))
         }
@@ -1424,22 +1452,34 @@ fn draw_list_box(
     }
     let content_x = edge + gap;
     let content_y = edge + gap;
-    let content_width =
-        (list.width * scale - (edge + gap) * 2.0 - if vertical { 12.0 * scale } else { 0.0 })
-            .ceil()
-            .max(1.0) as u32;
-    let content_height =
-        (list.height * scale - (edge + gap) * 2.0 - if horizontal { 12.0 * scale } else { 0.0 })
-            .ceil()
-            .max(1.0) as u32;
+    let content_width = (list.width * scale
+        - (edge + gap) * 2.0
+        - if vertical {
+            (crate::control::SCROLLBAR_THICKNESS + crate::control::SCROLLBAR_INSET) * scale
+        } else {
+            0.0
+        })
+    .ceil()
+    .max(1.0) as u32;
+    let content_height = (list.height * scale
+        - (edge + gap) * 2.0
+        - if horizontal {
+            (crate::control::SCROLLBAR_THICKNESS + crate::control::SCROLLBAR_INSET) * scale
+        } else {
+            0.0
+        })
+    .ceil()
+    .max(1.0) as u32;
     if let Ok(mut content) = Render::new(content_width, content_height, render.text_handle()) {
         let available = list.content_width(vertical);
+        let checkbox_slot = list.checkbox.map_or(0.0, |checkbox| checkbox.slot());
+        let row_area = (available - checkbox_slot).max(1.0);
         let h_offset = list.clamp_h_scroll();
         for row in &list.rows {
             let Some(row_y) = list.row_view_top(row) else {
                 continue;
             };
-            let selected = list.selected_index == row.index as i32;
+            let selected = list.is_row_selected(row);
             let hovered = list.hovered_index == Some(row.index as i32);
             // 行底色固定在可视区域：横向滚动只移动文字，左右圆角始终完整。
             if let Some(background) = row.active_background(selected, hovered) {
@@ -1453,19 +1493,27 @@ fn draw_list_box(
                 };
                 let _ = draw_element(&mut content, &element, &local, 0.0, (0.0, row_y));
             }
-            let row_width = if row.width > 0.0 {
-                row.width
-            } else {
-                available
-            };
+            let row_width = if row.width > 0.0 { row.width } else { row_area };
             let row_x = match list.align {
                 crate::control::ListBoxAlign::Left => 0.0,
-                crate::control::ListBoxAlign::Center => (available - row_width).max(0.0) * 0.5,
-                crate::control::ListBoxAlign::Right => (available - row_width).max(0.0),
-            } - h_offset;
+                crate::control::ListBoxAlign::Center => (row_area - row_width).max(0.0) * 0.5,
+                crate::control::ListBoxAlign::Right => (row_area - row_width).max(0.0),
+            } + checkbox_slot
+                - h_offset;
             let elements = row.active_elements(selected, hovered);
             for element in elements {
                 let _ = draw_element(&mut content, element, &local, 0.0, (row_x, row_y));
+            }
+            if let Some(checkbox) = list.checkbox {
+                let y = row_y + (row.height - checkbox.size).max(0.0) * 0.5;
+                draw_list_checkbox(
+                    &mut content,
+                    &local,
+                    checkbox,
+                    checkbox.left - h_offset,
+                    y,
+                    row.checkbox_progress,
+                );
             }
         }
         layer.blend_pixmap_at(
@@ -1482,7 +1530,7 @@ fn draw_list_box(
             tw * scale,
             th * scale,
             tw * scale * 0.5,
-            Color::rgb(0xC8, 0xC8, 0xC8),
+            crate::control::SCROLLBAR_TRACK_COLOR,
         );
         let (tx, ty, tw, th) = list.thumb_rect();
         if th > 0.0 {
@@ -1492,7 +1540,7 @@ fn draw_list_box(
                 tw * scale,
                 th * scale,
                 tw * scale * 0.5,
-                Color::rgb(0x88, 0x88, 0x88),
+                crate::control::SCROLLBAR_THUMB_COLOR,
             );
         }
     }
@@ -1504,7 +1552,7 @@ fn draw_list_box(
             tw * scale,
             th * scale,
             th * scale * 0.5,
-            Color::rgb(0xC8, 0xC8, 0xC8),
+            crate::control::SCROLLBAR_TRACK_COLOR,
         );
         let (tx, ty, tw, th) = list.h_thumb_rect();
         if tw > 0.0 {
@@ -1514,7 +1562,7 @@ fn draw_list_box(
                 tw * scale,
                 th * scale,
                 th * scale * 0.5,
-                Color::rgb(0x88, 0x88, 0x88),
+                crate::control::SCROLLBAR_THUMB_COLOR,
             );
         }
     }
@@ -1534,6 +1582,128 @@ fn draw_list_box(
         );
     }
     render.blend_pixmap_at(x.round() as i32, y.round() as i32, &layer.into_pixmap());
+}
+
+/// 画列表盒复选模式左侧的单个复选框；`progress` 是 0–1 的选中动画进度。
+fn draw_list_checkbox(
+    render: &mut Render,
+    m: &Metrics,
+    checkbox: crate::control::ListBoxCheckbox,
+    x: f32,
+    y: f32,
+    progress: f32,
+) {
+    let size = checkbox.size.max(1.0);
+    let radius = checkbox.radius.max(0.0).min(size * 0.5);
+    let progress = progress.clamp(0.0, 1.0);
+    let border = checkbox.border_width.max(0.0).min(size * 0.5);
+    let _ = draw_element(
+        render,
+        &Element::Rect {
+            x,
+            y,
+            width: size,
+            height: size,
+            radius,
+            color: checkbox.border,
+        },
+        m,
+        0.0,
+        (0.0, 0.0),
+    );
+
+    if progress >= 1.0 {
+        let _ = draw_element(
+            render,
+            &Element::Rect {
+                x,
+                y,
+                width: size,
+                height: size,
+                radius,
+                color: checkbox.fill,
+            },
+            m,
+            0.0,
+            (0.0, 0.0),
+        );
+        draw_check_marks(render, m, x, y, size, checkbox.check);
+        return;
+    }
+
+    let inner = (size - border * 2.0).max(0.0);
+    if inner > 0.0 {
+        let _ = draw_element(
+            render,
+            &Element::Rect {
+                x: x + border,
+                y: y + border,
+                width: inner,
+                height: inner,
+                radius: (radius - border).max(0.0),
+                color: checkbox.background,
+            },
+            m,
+            0.0,
+            (0.0, 0.0),
+        );
+    }
+    if progress > 0.0 {
+        let fill_size = size * progress;
+        let fill = fade_color(checkbox.fill, progress);
+        let _ = draw_element(
+            render,
+            &Element::Rect {
+                x: x + (size - fill_size) * 0.5,
+                y: y + (size - fill_size) * 0.5,
+                width: fill_size,
+                height: fill_size,
+                radius: radius * progress,
+                color: fill,
+            },
+            m,
+            0.0,
+            (0.0, 0.0),
+        );
+        draw_check_marks(render, m, x, y, size, fade_color(checkbox.check, progress));
+    }
+}
+
+fn draw_check_marks(render: &mut Render, m: &Metrics, x: f32, y: f32, size: f32, color: Color) {
+    let thickness = (size * 0.12).max(1.0);
+    let _ = draw_element(
+        render,
+        &Element::Line {
+            from: (x + size * 0.24, y + size * 0.52),
+            to: (x + size * 0.44, y + size * 0.72),
+            thickness,
+            color,
+        },
+        m,
+        0.0,
+        (0.0, 0.0),
+    );
+    let _ = draw_element(
+        render,
+        &Element::Line {
+            from: (x + size * 0.44, y + size * 0.72),
+            to: (x + size * 0.78, y + size * 0.30),
+            thickness,
+            color,
+        },
+        m,
+        0.0,
+        (0.0, 0.0),
+    );
+}
+
+fn fade_color(color: Color, progress: f32) -> Color {
+    Color::rgba(
+        color.r,
+        color.g,
+        color.b,
+        (f32::from(color.a) * progress.clamp(0.0, 1.0)).round() as u8,
+    )
 }
 
 /// 在线翻译那一段段文字按 `\n` 拆成几行（脚本体里写了换行就显示成多行，换行后面的字从新一行左端开始）。
@@ -2942,6 +3112,8 @@ mod tests {
                     hits: Vec::new(),
                     selected_elements: Vec::new(),
                     hovered_elements: Vec::new(),
+                    selected: false,
+                    checkbox_progress: 0.0,
                     elements: vec![Element::Rect {
                         x: 0.0,
                         y: 0.0,
@@ -2963,6 +3135,8 @@ mod tests {
                     hits: Vec::new(),
                     selected_elements: Vec::new(),
                     hovered_elements: Vec::new(),
+                    selected: false,
+                    checkbox_progress: 0.0,
                     elements: Vec::new(),
                     background: None,
                     selected_background: None,
@@ -2978,6 +3152,7 @@ mod tests {
             selected_index: -2,
             auto_center_selected: false,
             hovered_index: None,
+            checkbox: None,
             region_name: "list".to_owned(),
         };
         let document = Document {
@@ -2996,7 +3171,188 @@ mod tests {
         assert!(rendered.hits[0].is_some(), "列表盒有命中区域");
         // 内容区里的行，以及右侧滚动条轨道都应被画出来。
         assert_eq!(rendered.rendered.pixmap.pixel(20, 20).unwrap().red(), 255);
-        assert_eq!(rendered.rendered.pixmap.pixel(105, 30).unwrap().red(), 0x88);
+        assert_eq!(rendered.rendered.pixmap.pixel(105, 30).unwrap().red(), 183);
+    }
+
+    #[test]
+    fn selected_row_background_reaches_the_content_edge() {
+        use crate::color::Color;
+        use crate::control::{ListBox, ListBoxRow, RowBackground};
+        use crate::document::{Document, Element};
+
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let list = ListBox {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 60.0,
+            radius: 6.0,
+            fill: Some(Color::rgb(255, 255, 255)),
+            edge_color: Color::rgb(0xD2, 0xD2, 0xD2),
+            edge_width: 1.0,
+            content_gap: 2.0,
+            gap: 0.0,
+            auto_item_gap_averaging: true,
+            align: crate::control::ListBoxAlign::Left,
+            rows: vec![ListBoxRow {
+                index: 0,
+                top: 0.0,
+                height: 40.0,
+                width: 86.0,
+                key: None,
+                elements: Vec::new(),
+                selected_elements: Vec::new(),
+                hovered_elements: Vec::new(),
+                selected: true,
+                checkbox_progress: 0.0,
+                hits: Vec::new(),
+                background: None,
+                selected_background: Some(RowBackground {
+                    color: Color::rgb(255, 0, 0),
+                    radius: 4.0,
+                }),
+                hovered_background: None,
+            }],
+            row_count: 1,
+            scroll_offset: 0.0,
+            content_width: 86.0,
+            h_scroll_offset: 0.0,
+            content_height: 100.0,
+            allow_select: true,
+            selected_index: 0,
+            auto_center_selected: false,
+            hovered_index: None,
+            checkbox: None,
+            region_name: "list".to_owned(),
+        };
+        let document = Document {
+            width: 120.0,
+            height: 80.0,
+            regions: Vec::new(),
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating: false,
+            elements: vec![Element::ListBox(list)],
+        };
+        let rendered = renderer
+            .render_document(&document, &Theme::new(), 1.0, None, false)
+            .expect("画得出来");
+        assert_eq!(
+            rendered.rendered.pixmap.pixel(97, 33).unwrap().red(),
+            255,
+            "选中行背景应画到内容区右边缘，不能被内容层裁成直角"
+        );
+    }
+
+    #[test]
+    fn list_box_draws_left_checkbox_for_multiple_selection() {
+        use crate::color::Color;
+        use crate::control::{ListBox, ListBoxCheckbox, ListBoxRow};
+        use crate::document::{Document, Element};
+
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let row = |index: usize, top: f32, selected: bool| ListBoxRow {
+            index,
+            top,
+            height: 40.0,
+            width: 80.0,
+            key: None,
+            elements: Vec::new(),
+            selected_elements: Vec::new(),
+            hovered_elements: Vec::new(),
+            selected,
+            checkbox_progress: if selected { 1.0 } else { 0.0 },
+            hits: Vec::new(),
+            background: None,
+            selected_background: None,
+            hovered_background: None,
+        };
+        let mut list = ListBox {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 90.0,
+            radius: 3.0,
+            fill: Some(Color::rgb(255, 255, 255)),
+            edge_color: Color::rgb(0xD2, 0xD2, 0xD2),
+            edge_width: 1.0,
+            content_gap: 2.0,
+            gap: 0.0,
+            auto_item_gap_averaging: true,
+            align: crate::control::ListBoxAlign::Left,
+            rows: vec![row(0, 0.0, true), row(1, 40.0, false)],
+            row_count: 2,
+            scroll_offset: 0.0,
+            content_width: 200.0,
+            h_scroll_offset: 0.0,
+            content_height: 80.0,
+            allow_select: true,
+            selected_index: -1,
+            auto_center_selected: false,
+            hovered_index: None,
+            checkbox: Some(ListBoxCheckbox {
+                left: 4.0,
+                size: 16.0,
+                gap: 8.0,
+                radius: 4.0,
+                border_width: 1.0,
+                border: Color::rgb(0, 0, 0),
+                background: Color::rgb(255, 255, 255),
+                fill: Color::rgb(255, 0, 0),
+                check: Color::rgb(255, 255, 255),
+            }),
+            region_name: "list".to_owned(),
+        };
+        let document = Document {
+            width: 120.0,
+            height: 110.0,
+            regions: Vec::new(),
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating: false,
+            elements: vec![Element::ListBox(list.clone())],
+        };
+        let rendered = renderer
+            .render_document(&document, &Theme::new(), 1.0, None, false)
+            .expect("画得出来");
+        assert_eq!(
+            rendered.rendered.pixmap.pixel(19, 33).unwrap().green(),
+            0,
+            "选中行左侧复选框应填成 fill 色"
+        );
+
+        // 横向滚动后，复选框跟着行内容一起左移，不再压住文字。
+        list.h_scroll_offset = 10.0;
+        assert_eq!(list.clamp_h_scroll(), 10.0, "测试需要真实水平偏移");
+        let document = Document {
+            width: 120.0,
+            height: 110.0,
+            regions: Vec::new(),
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating: false,
+            elements: vec![Element::ListBox(list)],
+        };
+        let scrolled = renderer
+            .render_document(&document, &Theme::new(), 1.0, None, false)
+            .expect("画得出来");
+        assert_eq!(
+            scrolled.rendered.pixmap.pixel(9, 33).unwrap().green(),
+            0,
+            "横幅滚动后复选框左移 10"
+        );
+        assert_ne!(
+            scrolled.rendered.pixmap.pixel(25, 33).unwrap().green(),
+            0,
+            "原位置不应再画复选框"
+        );
     }
 
     #[test]
