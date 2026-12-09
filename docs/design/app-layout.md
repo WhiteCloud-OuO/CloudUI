@@ -299,7 +299,7 @@ run_native(options, App { layout, ... })?;
 | `radio_button_with_label` | `name`、`text` | 单选按钮 + 静态文字；`group` / `index` / `value` / `enabled` 同 `radio_button`，整行可点击选中 |
 | `switch_with_label` | `name`、`text` | 开关 + 静态文字；`value` / `enabled` 同 `switch`，整行可点击切换 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字，`enabled` 可绑定 bool |
-| `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
+| `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true，`text_size` 可选（大于 0，缺省取主题）；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
 | `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` 覆盖提示文本颜色；`hint_text_font` 是字体对象 `{ name, size, style }`（`style`：`normal` / `bold` / `italic` / `bold_italic`）；`shape_color` 可选，缺省 `#FF333333` |
 | `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`enabled` / `expanded` 可绑定 bool |
 | `image` | `src` 或 `name` | 静态位图；`src` 是相对当前布局文件的路径或 `{{path}}` 文本绑定，`name` 引用 `AppLayout::set_image` 注册的运行时位图。缺省按像素自然尺寸（按 DPI 折算成点），可用通用 `width` / `height` 覆盖；位图拉伸到节点矩形。支持 PNG / JPEG / BMP / GIF / WebP / TIFF / HEIF 等已接入解码器的格式 |

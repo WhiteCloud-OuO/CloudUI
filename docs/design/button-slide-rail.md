@@ -51,6 +51,7 @@
   "selected": 0,
   "width": "100%",
   "height": 44,
+  "text_size": 12,
   "border_color": "#3a3a46",
   "back_color": "#28282f",
   "slider_color": "#3a3a46",
@@ -63,6 +64,7 @@
 - `list` 必填，非空字符串数组；
 - `selected` 可选，缺省 0；
 - `width` / `height` 使用通用尺寸字段，通常宽度写 `"100%"`；
+- `text_size` 可选，覆盖项目文字字号，必须大于 0；缺省取主题；
 - 颜色字段都可选，缺省用主题值；值支持 `#RRGGBB` 与 `#AARRGGBB`；
 - `slider_color` 缺省跟随 `border_color`（包括 JSON 里刚设置的边框色）。
 
