@@ -45,7 +45,10 @@ pub trait Application {
 | 字段 | 缺省 | 意思 |
 |---|---|---|
 | `title` | `"Cloud UI"` | 窗口标题（自绘标题栏与托盘提示缺省也用它） |
+| `icon` | `None` | 窗口 / 任务栏图标：`WindowIcon::Resource(id)` 取当前 exe 的图标资源，`File(path)` 读 `.ico`，`Bytes(ico)` 读内嵌字节；`None` 不主动设置 |
 | `size` | `(800, 600)` | 初始客户区尺寸（点） |
+| `position` | `None` | 初始**可见界面**（客户区，不含阴影白边）左上角（物理像素，相对虚拟桌面）；`None` = 所在工作区居中。在首次 `ShowWindow` 前生效，不会先居中再跳 |
+| `remember_position` | `None` | 位置记忆文件路径；`Some` 时启动读取上次位置（`position` 为 `None` 时），拖动结束 / 窗口销毁时写回。存的是可见界面坐标；旧坐标不在任何显示器上时自动忽略 |
 | `minimum_width` / `minimum_height` | `None` | 最小客户区宽 / 高（点）；`None` = 用创建时的 `size` 对应维度，创建尺寸不会小于最小值 |
 | `opacity` | `1.0` | 初始不透明度（0.0 - 1.0）；创建后可用 `WindowId::set_opacity` 修改 |
 | `show_close` | `true` | 是否显示标题栏关闭按钮 |
@@ -55,27 +58,64 @@ pub trait Application {
 | `top_most` | `false` | 置顶 |
 | `movable` | `true` | 是否允许用户拖动窗口；`false` 时忽略标题栏拖动与系统菜单移动 |
 | `shadow` | `true` | 是否在内容四周画阴影白边 |
-| `corner_radius` | `12.0` | 窗口圆角（点），同时写进主题 |
+| `corner_radius` | `8.0` | 窗口圆角（点），同时写进主题 |
 | `caption_height` | `None` | 自绘标题栏的拖动区高度（点） |
 | `tray` | `None` | 创建时注册的通知区域图标与菜单 |
 | `mask` | `None` | 窗口蒙版的初始值 |
 | `render_settings` | 库缺省 | 字体、主题等渲染参数 |
+
+位置记忆的实现是 `cloud_ui::placement`：
+
+- 文件内容只有 `{"x": 120, "y": 80}`，坐标是可见界面（客户区）左上角，不含阴影白边；
+- 读写接口是 `placement::load` / `save` / `restore`；
+- `restore` 会检查坐标是否还在某台显示器上，拔掉副屏后自动退回 `None`，窗口重新居中；
+- 传 `remember_position` 后不需要再手写保存逻辑；想让应用自己控制持久化时，用 `WindowId::position` / `set_position` 直接读写。
 
 ### 2.2 `Context`
 
 `Context` 是 `update` / `view` 期间能碰的那点东西：
 
 - `size()` / `dpi()` / `is_maximized()`、`measure_text(text, slot, size)`；
+- `window_id()` / `position()` / `set_position((x, y))` / `move_by((dx, dy))` / `set_position_relative_to(&target, anchor, offset)`：当前窗口 id、可见界面位置（物理像素）与三种移动方式；
 - `load_font_family(family)`：按字族名加载系统字体文件（字体预览用，已加载 / 不可用返回 `bool`）；
 - `shadow_margin()`：内容区四周的阴影留白（物理像素）；
 - `region_screen_rect(name)`：上一帧某个区域在屏幕上的矩形（物理像素），辅助窗口定位用；
 - `request_redraw()`、`close()`、`minimize()`、`toggle_maximize()`；
 - `show()` / `hide()`（托盘「显示 / 隐藏」用）；
 - `set_mask(Option<WindowMask>)`；
+- `dispatcher()` / `take_user_events()` / `post(value)`：后台任务投递，见 2.2.1；
 - `open_window(WindowOptions, app) -> Option<WindowId>`。
 
 窗口命令（最小化 / 最大化 / 关闭 / 显示 / 隐藏）只排队，等当前 `WM_PAINT` 的借用结束后再执行；
 否则 `ShowWindow` 会同步发 `WM_SIZE`，重入窗口状态。
+
+#### 2.2.1 后台任务投递
+
+后台线程不能碰 `Context` / `View` / `AppLayout`，只拿 `Context::dispatcher()` 返回的
+`Dispatcher`（`Clone + Send + Sync`）：
+
+```rust
+let worker = ctx.dispatcher();
+std::thread::spawn(move || {
+    let result = expensive_work();
+    worker.post(MyMessage(result)); // 任意 `Send + 'static` 类型
+});
+```
+
+`post` 把值放进窗口级队列，并用 `WM_APP + 0x52` 唤醒 UI 线程；下一帧
+`Application::update` 通过 `ctx.take_user_events()` 取走：
+
+```rust
+for event in ctx.take_user_events() {
+    if let Some(message) = event.downcast_ref::<MyMessage>() {
+        // 在 UI 线程处理结果
+    }
+}
+```
+
+- `UserEvent` 支持 `downcast_ref` / `downcast_mut` / `into_inner`；
+- 窗口销毁后 `Dispatcher::post` 直接丢弃事件，不会 panic；
+- `Context::post(value)` 是 `ctx.dispatcher().post(value)` 的快捷方式。
 
 ### 2.3 `AppEvent`
 
@@ -140,11 +180,45 @@ pub trait Application {
 
 - 线程本地表是 `WINDOWS`（`HWND` → 窗口状态），窗口过程按 `HWND` 找自己那块，不再假设线程上只有一个窗口；
 - 每块窗口有自己的 `Application`、`Painter`、`Document`、标题栏和窗口命令；
-- `WindowId` 支持 `is_open` / `close` / `focus` / `is_maximized`；
+- `WindowId` 支持 `is_open` / `close` / `focus` / `is_maximized` / `position` / `set_position` /
+  `move_by` / `set_position_relative_to`；
+  `position` 返回可见界面左上角（物理像素，不含阴影白边），`set_position` 只移动不改尺寸，
+  `move_by` 是相对位移，`set_position_relative_to` 锚定另一个窗口；
 - `WindowId::set_opacity(0.0 - 1.0)` 设置整块窗口（含阴影）的不透明度并立刻重绘，窗口淡入 / 淡出动画用；
 - `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
 - 新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束后再统一 `ShowWindow`，避免同步焦点消息重入；
 - 最后一个窗口销毁时才退出消息循环。
+
+### 5.1 移动窗口的三种方式
+
+```rust
+// 1. 绝对位置（可见界面左上角，物理像素）
+ctx.set_position((100, 100));
+
+// 2. 相对位移（从当前可见界面左上角算）
+ctx.move_by((0, 40));
+
+// 3. 锚定另一个窗口：目标窗口可见界面左上角 + (16, 16)
+let target = WindowTarget::ProcessName("cloudime.exe".to_owned());
+ctx.set_position_relative_to(&target, AnchorPoint::TopLeft, (16, 16));
+```
+
+`WindowTarget` 支持三种找窗口的方式：
+
+| 变体 | 意思 |
+|---|---|
+| `Handle(isize)` | 原生 `HWND` 数值；可以用 `WindowTarget::from(window_id)` 把本进程 `WindowId` 转进去 |
+| `ProcessId(u32)` | 进程 ID；取该进程第一个可见、无 owner 的顶层窗口 |
+| `ProcessName(String)` | 可执行文件名，不区分大小写、可省略 `.exe`、也可写完整路径 |
+
+`AnchorPoint` 决定自身的哪个角 / 中心对齐到目标窗口的同名点：`TopLeft`（缺省）、`TopRight`、
+`BottomLeft`、`BottomRight`、`Center`；`offset` 在对齐之后再平移。
+
+- 两边都按**可见界面**计算：本窗口扣掉自绘阴影白边，外部窗口用 DWM 可见边界；
+- 目标窗口最小化时按它的正常位置计算，不会用到 `-32000` 这类图标坐标；
+- 目标窗口不存在 / 已销毁时返回 `None`，当前窗口不动；
+- `WindowTarget::rect()` 可以单独取目标可见界面矩形（`WindowRect`），自己算位置；
+- 所有坐标都是物理像素、相对虚拟桌面，不受 DPI 缩放影响。
 
 ## 6. 窗口蒙版
 
@@ -187,13 +261,16 @@ pub trait Application {
 - 容器：`column` / `row` / `grid`（列 / 行轨道、跨行跨列、行 / 列独立间距）/ `table`
   （表头 / 数据行 / 分隔线 / 整行内容）/ `panel` / `scrollable_page`；
 - `scrollable_page` 的子内容放在**客户区**（Client Area）里：客户区从控件矩形四边内缩
-  `client_gap`（缺省 4，与列表盒的 `content_gap` 一致），右侧再让出滚动条宽度；
+  `client_gap`（缺省 4，与列表盒的 `content_gap` 一致），右侧再让出滚动条宽度 + 2 点内缩；
   子内容裁剪在客户区，滚动时也不会画到客户区与控件边界之间的间隙里；
 - `scrollable_page` 的滚轮一格按**最大滚动范围的 10%** 移动（`WHEEL_STEP_RATIO`），
   不按可见行 / 控件数；`list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4`；
   这些滚轮目标都走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION`），拖动滚动条仍然即时跟手；
-- 启用滚动条时内容区右侧预留 `scrollbar_width`（`content_padding`），滚动条不再与内容重叠；
-- 滚动条滑块最短高度 = `scrollbar_width` × 1.5，内容再长也不会短于这个高度；
+- 滚动条统一规格：厚 6 点、四边内缩 2 点、轨道 / 滑块共用同一组颜色；内容区右侧预留
+  滚动条宽度 + 内缩，滚动条不与内容重叠；水平滚动条使用同样规格；
+- 滚动条轨道最大长度避开圆角：垂直 = 控件内部高度 - 4 - 圆角半径 × 2，水平 = 控件内部宽度 -
+  4 - 圆角半径 × 2；两条滚动条同时出现时再互相让位；
+- 滚动条滑块最短长度 = 滚动条厚度 × 1.5，内容再长也不会短于这个长度；
 - 布局：`cloud-ui-core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
   节点尺寸 / 伸缩用 `set_width` / `set_width_percent` / `set_height` / `set_grow` / `set_shrink` /
   `set_align_self` / `set_min_width` / `set_max_width` 等调整（点；百分比相对父容器内容宽高；
@@ -201,7 +278,9 @@ pub trait Application {
   但只有该轴是 `Fixed` / `Percent`（确定尺寸）时才这样，`Auto` 的行高 / 列宽仍由内容撑开）；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
   有动画时 `Document.animating = true`，窗口壳每 16ms 重绘一帧；
-- 主题：`view::Theme` 提供颜色、字号、圆角、按钮高度等，`dark()` / `light()` 两套缺省；
+- 主题：`view::Theme` 提供颜色、字号、圆角、按钮高度等，只保留 `Theme::default()` 一套缺省；
+  颜色含 `background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` /
+  `accent_text` / `danger` / `warning` / `card` / `divider`；
   派生 `title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` /
   `switch()` / `numeric_slide_rail()` / `drop_down_button()` / `panel()` / `list_box(h)` /
   `text_edit()` / `text_box(h)` / `scrollable_page(h)` 等样式。

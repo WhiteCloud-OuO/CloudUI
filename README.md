@@ -20,9 +20,9 @@ crates/
   cloud-ui/examples  hello.json（前端界面）+ hello.rs（后端逻辑）
 apps/
   cloud-ui-demo      demo.json / p0.json / child.json（前端）+ 同名 .rs（后端）+ main.rs 入口
-  quickfontbox       app.json（前端）+ app.rs / quickfontbox.rs（后端与复合控件）
+  quickfontbox       app.json（前端，font_box 节点）+ app.rs（后端）
   calendarbox        app.json（前端）+ app.rs（CalendarBox 日期 / 月份模式）
-  quickcolorbox      app.json（前端）+ app.rs / quickcolorbox.rs（颜色下拉与调色窗口）
+  quickcolorbox      app.json（前端，color_box 节点）+ app.rs（后端）
   activepanel        app.json / settings.json / notes.json（前端）+ app.rs（ActivePanel 窗口内浮层）
 Images/SVG/          自绘标题栏使用的 SVG 图标
 ```
@@ -40,4 +40,5 @@ cargo test --workspace
 
 ## 许可
 
-MIT No Attribution（MIT-0），见 [LICENSE](LICENSE)。
+Cloud UI 自身代码使用 MIT No Attribution（MIT-0），见 [LICENSE](LICENSE)。
+随仓库分发或构建的第三方组件按各自许可证使用，见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

@@ -96,12 +96,12 @@ pub struct SwitchStyle {
     pub fill_color: Color,
     pub on_slider_color: Color,
     pub off_slider_color: Color,
-    pub width: f32,  // 物理像素，缺省 45
     pub height: f32, // 物理像素，缺省 18
 }
 ```
 
-`View::switch(name, style)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `width × height`）。
+`View::switch(name, style)` 是叶子控件（`NodeKind::Control`，尺寸为 `SwitchStyle::width() × height`）。
+轨道宽度不再独立配置，固定为 **高度 × 2 + 2 物理像素**（由 `SwitchStyle::width()` 计算）。
 
 - **颜色缺省关系**：`SwitchStyle::new(border, back)` 和 `sync_colors()` 把
   `fill_color = border_color`、`on_slider_color = back_color`、`off_slider_color = border_color`。
@@ -115,6 +115,18 @@ pub struct SwitchStyle {
 - 命中区域是胶囊；处理器：`switch_value` → `"true"` / `"false"`，禁用时追加 `disabled`。
 - 按下时派 `AppEvent::RegionClicked(name)` 和
   `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值。
+
+## 4.1 带文字的衍生控件
+
+`View::check_box_with_label` / `radio_button_with_label` / `switch_with_label` 由
+“基础控件 + 静态 `label` + 整行命中层”组成：
+
+- 基础控件的样式、动画、命中区域和事件与原来的 `check_box` / `radio_button` / `switch` 完全一致；
+- 文字是普通 `LabelStyle`，不响应任何事件；
+- 额外加一层整行透明的 `hit_surface`，带同样的 `check_box_value` / `switch_value` /
+  `radio_changed` + `radio_value` 处理器；鼠标点文字或行内空白都会切换；
+- `enabled == false` 时整行追加 `disabled`，文字与基础控件一起转灰；
+- 键盘焦点仍落在基础控件上，Space / Enter 的 `ControlActivated` 与结构化 `LayoutEvent` 不变。
 
 ## 5. numeric_slide_rail（数值滑轨）
 
@@ -154,7 +166,7 @@ pub struct DropDownButtonStyle {
     pub expanded: bool,
     pub width: f32,  // 物理像素，缺省 220
     pub height: f32, // 物理像素，缺省 32
-    pub radius: f32, // 物理像素，缺省 8
+    pub radius: f32, // 物理像素，缺省 6
     pub background: Color,
     pub text_color: Color,
     pub chevron_color: Color,
@@ -249,8 +261,7 @@ pub struct DropDownButtonStyle {
 - **无标题 / 无列表边框**：`caption_height: None`（所有窗口统一无边框分层窗口），
   列表盒 `border_width = 0`，窗口圆角和阴影负责外轮廓。
 - **topmost**：列表窗口 `top_most: true`，确保盖在按钮所在窗口上方。
-- **主题**：共享一个 `Rc<Cell<bool>>` 浅色标记；主窗口换主题时更新标记并对列表窗口
-  `InvalidateRect`，列表窗口按标记选 `Theme::light()` / `dark()`，背景 / 文字 / 悬停色一起变。
+- **主题**：主窗口与列表窗口统一使用 `Theme::default()`；不再维护深浅主题切换标记。
 - **窗口尺寸变化**：若按钮所在布局随窗口尺寸变化，还要在 `Resized` 后重排列表窗口；
   移动由 `Moved` 负责。
 - **焦点**：主窗口 `Focused(false)` 只在 `GetForegroundWindow()` 既不是主窗口、也不是列表窗口时
@@ -312,9 +323,26 @@ pub struct DropDownButtonStyle {
 
 日历的整个面板就是用它画的，可作为复合控件里“布局简单、绘制自由”部分的参考。
 
-## 10. 主题
+## 10. QuickColorBox / QuickFontBox（颜色 / 字体复合控件）
 
-`view::Theme` 派生这 5 个控件的样式：
+`view::QuickColorBox` / `view::QuickFontBox` 是内置辅助窗口的下拉式复合控件：
+
+- `QuickColorBox::new(name)`；`color()` / `set_color(Rgba)`、`use_opacity()` /
+  `set_use_opacity(bool)`、`view(view, theme, name)`、`sync(ctx)`、`handle(ctx, event)`、
+  `reposition(ctx)`、`close()`；`take_changed()` 读取用户是否改过颜色。
+- `QuickFontBox::new(name)`；`selection() -> FontSelection` / `set_selection(FontSelection)`、
+  同样的 `view` / `sync` / `handle` / `reposition` / `close` / `take_changed`。
+- 颜色 / 字体的辅助窗口由控件调用 `Context::open_window` 打开；主窗口移动 / 缩放后调
+  `reposition`，失焦 / Esc / 关窗时关闭。
+- `AppLayout` 的 JSON 节点是 `color_box` / `font_box`，应用不需要自己注册 `custom`；
+  读值用 `color_box_color(name)` / `font_box_selection(name)`，变化事件是
+  `LayoutEvent::ColorChanged` / `FontChanged`。
+
+## 11. 主题
+
+`view::Theme` 目前只有 `Theme::default()`；颜色字段包括
+`background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` /
+`accent_text` / `danger` / `warning` / `card` / `divider`。派生这些控件的样式：
 
 | 方法 | 说明 |
 |---|---|
@@ -324,4 +352,4 @@ pub struct DropDownButtonStyle {
 | `numeric_slide_rail()` | `border` 滑槽，`accent` 滑块，宽度 120 |
 | `drop_down_button()` | `surface_alt` 背景，`text` 文字，`muted` 箭头 |
 
-换主题 = 换一本 `Theme` 再重建一帧，控件样式跟着走；动画状态按控件名保留。
+换主题 = 换一本 `Theme`（目前只有浅色）再重建一帧，控件样式跟着走；动画状态按控件名保留。

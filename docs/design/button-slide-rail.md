@@ -34,6 +34,7 @@
 | `slider_color` / `thumb_inset` | 选中滑块颜色 / 相对项目矩形的内缩 |
 | `text_size` | 文字字号 |
 | `normal_item_color` / `selected_item_color` | 未选中 / 选中文字色 |
+| `enabled` | 是否可点击 / 滚轮切换；缺省 true，禁用时自动转灰并追加 `disabled` |
 
 项目宽度 = `(控件宽度 - padding × 2 - gap × (n-1)) / n`。
 
@@ -105,12 +106,12 @@ AppEvent::ButtonSlideRailSelectedIndexChanged { name, selected_index }
   `AppEvent::ButtonSlideRailWheel { name, delta }`（`delta < 0` 上一项，`delta > 0` 下一项），
   第一项继续向上 / 最后一项继续向下不变化、不派发事件；
 - 选中状态由应用 / `AppLayout` 保存，每帧写回 `style.selected`；
-- 当前不做悬停高亮、键盘焦点、禁用态、图标。
+- 当前不做悬停高亮、禁用态、图标；键盘导航已接入，但不画焦点框。
 
 ## 6. 后续完善
 
 - 悬停 / 按下反馈；
 - 禁用项与禁用颜色；
 - 图标 + 文字项目；
-- 键盘方向键 / Tab 焦点；
+- 键盘方向键 / Tab 导航（不使用焦点框）；
 - 文字省略与超窄窗口处理。

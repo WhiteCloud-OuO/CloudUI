@@ -53,8 +53,10 @@ pub trait Renderer {
 | 2D 栅格 | `tiny-skia` | 纯 Rust、CPU、依赖少；面板 / 弹窗尺寸下延迟足够低 |
 | 文字 | `cosmic-text` | fontdb 找字体、rustybuzz 整形、swash 栅格，带回退链与彩色 emoji |
 | SVG | `usvg` + `resvg` | 矢量图标按目标尺寸光栅化，可按 alpha 染色 |
-| 图片 | `image` | PNG 等常见格式解码后按目标矩形缩放 |
+| 图片 | `image` + `heic-decoder` | PNG 等常见格式解码后按目标矩形缩放；HEIF / HEIC 交给纯 Rust 解码器，不依赖系统 HEVC 编解码器 |
 | 主题 | JSON | 结构简单，宿主和工具都容易读写 |
+
+图片解码顺序：PNG 先走 `tiny-skia`；HEIF / HEIC 走 `heic-decoder`（纯 Rust，不要求系统安装 HEVC 编解码器），解码后按文件里的 ICC 配置用 `qcms` 转到 sRGB；其余交给 `image`。普通图片上限 16M 像素，HEIF 放宽到 48M 像素。HEVC 可能涉及专利许可，见 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。
 
 不上 GPU：`cloudui` 面向的是中小尺寸的浮层和面板，CPU 栅格更简单、结果更稳定。将来如果要画大面积动画，
 再评估 GPU 后端，但不改变 `Document -> Rendered` 的契约。

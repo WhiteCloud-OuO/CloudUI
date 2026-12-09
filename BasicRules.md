@@ -18,8 +18,23 @@
 - 应用后端按控件拆分事件响应，顶层只做路由；
 - 绑定默认严格：缺失字段、类型错误、未知字段、状态控件重名都应直接报错，不静默兜底。
 
+## 控件边界
+
+- **图标按钮 / 图标和文字按钮完全分离**：不做“既有 SVG 图标又有文本”的按钮；图标按钮只放图标，文字按钮只放文字。
+- 文本按钮不能使用 SVG 图标，但可以使用 emoji（走普通文本 shaping，允许彩色 emoji）。
+- `list_box` / `text_list` 一律不接键盘切换 / 移动选中项；键盘只用于 Tab 进出和普通焦点路由。
+- `table` 没有选中行 / 悬停行的渲染效果；需要选中或悬停反馈时，在单元格里放复选框 / 按钮，或由应用自己画状态。
+- `check_box` / `radio_button` / `switch` 只画控件本体；需要可点击文字时用
+  `check_box_with_label` / `radio_button_with_label` / `switch_with_label`，标签本身仍是静态文字。
+- `text_edit` / `text_box` 的可接触性统一用 `accessibility`：`full` / `read_only` / `disabled`；
+  不再保留独立的 `read_only` / `enabled` 字段。
+- 按钮、图标按钮、按钮滑轨、数值滑轨都有 `enabled`（缺省 true）；禁用时转灰、不进焦点顺序、不响应鼠标。
+- 动态表格需要逐行数据 + 行内控件时用 `table.row_template` + `rows: "{{path}}"`；
+  `table.rows` 普通二维单元格模式继续保留。
+
 ## 窗口
 
+- 独立窗口和辅助窗口的圆角半径统一为 **8pt**（`WindowOptions::corner_radius` 缺省值 / 辅助窗口主题）。
 - `AppLayout` / `View::title_bar` 的最小化、最大化 / 还原、关闭按钮由窗口壳自动执行
   `ctx.minimize()` / `toggle_maximize()` / `close()`；应用不再需要写对应 `RegionClicked` 分支，
   独立窗口和辅助窗口都适用。
@@ -28,17 +43,38 @@
 
 - Cloud UI 的默认界面字体统一为 **更纱黑体 UI SC**；系统没有这个字体时统一兜底 **微软雅黑**，
   两者都没有才退回平台界面字体清单。
-- 该规则对所有控件（含 `list_box` / `scrollable_page` / ComboBox / CalendarBox / QuickFontBox
-  等复合控件及其辅助窗口）生效。
+- 该规则对所有控件（含 `list_box` / `scrollable_page` / ComboBox / CalendarBox / QuickFontBox /
+  QuickColorBox 等复合控件及其辅助窗口）生效。
 - 控件样式可以改字号、颜色、字重，但不要为单个控件各写一套默认字族；应用显式配置界面字体时以配置为准。
 
 ## 滚动条
 
+- **根页面不支持滚轮滚动，也不绘制滚动条**；根页面内容需要滚动时，必须在根页面里放一个显式
+  `scrollable_page` 容器，由它承担滚动和滚动条。
+- 所有滚动条统一以 `scrollable_page` 为基准：厚度 **6pt**、轨道四边内缩 **2pt**、圆角为厚度一半；
+  轨道 `rgba(120,120,130,60)`，滑块 `rgba(160,160,175,160)`；水平滚动条使用同样规格。
+- 滚动条轨道最大长度必须避开圆角：
+  - 垂直：**控件内部高度 - 4 - 控件圆角半径 × 2**；
+  - 水平：**控件内部宽度 - 4 - 控件圆角半径 × 2**；
+  - 同一控件同时出现垂直 / 水平滚动条时，再互相让出对方厚度 + 内缩。
 - 所有滚动条的滑块最短长度 = **滚动条厚度 × 1.5**：水平滚动条取高度，垂直滚动条取宽度；
   按内容比例算出的长度更短时按这个下限画，且不超过整条轨道。
 - 适用于所有带滚动条的控件：`list_box` / `text_list` / ComboBox 列表 / `scrollable_page` /
-  多行 `text_box` 以及独立 `ScrollBar` 元素；新控件不要各自写一份下限。
-- 下限统一由 `cloud-ui-render` 的 `SCROLLBAR_MIN_THUMB_RATIO` 提供。
+  多行 `text_box` 以及独立 `ScrollBar` 元素；新控件不要各自写一份尺寸、颜色或下限。
+- 统一常量由 `cloud-ui-render` 提供：`SCROLLBAR_THICKNESS` / `SCROLLBAR_INSET` /
+  `SCROLLBAR_TRACK_COLOR` / `SCROLLBAR_THUMB_COLOR` / `SCROLLBAR_MIN_THUMB_RATIO`。
+
+## 控件圆角
+
+- 以下控件外框统一使用 **6pt** 圆角：单行 / 多行编辑框、文本按钮、SVG 扁平按钮、`list_box`、
+  `text_list`、`scrollable_page`、`panel`、`drop_down_button`。
+- 统一常量由 `cloud-ui-render` 的 `CONTROL_RADIUS` 提供；新控件默认使用它，不要各写一套。
+- 列表盒 / 文本列表的行背景圆角统一为 **4pt**（`ROW_RADIUS`）；选中、悬停都保持圆角矩形。
+- 复选框等更小的内部圆角可以单独定义。
+
+## 开关
+
+- 开关轨道宽度固定为 **高度 × 2 + 2 物理像素**，不再单独配置 `width`；改高度时宽度自动跟随。
 
 ## 页面与文件
 

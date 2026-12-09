@@ -130,7 +130,9 @@ struct TextEditState {
 - 鼠标三击全选，双击选词；双击后继续拖动按词扩展；拖选越出可见区时自动滚动；
 - 右键编辑框：点在选区内保留选区，否则把光标挪到点击处，弹出「撤销 / 重做 /
   剪切 / 复制 / 粘贴 / 全选」菜单（Windows 原生弹出菜单，`crate::text_menu`）；
-- `Tab` / `Shift+Tab` 按本帧编辑框的布局顺序循环切换焦点，并全选新焦点内容。
+- `Tab` / `Shift+Tab` 按本帧编辑框的布局顺序循环切换焦点，并全选新焦点内容；
+  多行 `text_box` 可用 `tab_key_function` 改为在插入点插入 `\t`（`insert`）或按段落缩进 / 取消缩进（`indent`），
+  这两种模式下 Tab 不再切换焦点。
 
 键盘路由：
 
@@ -270,12 +272,13 @@ IMM32 分支把组合串**当正文插进 `Editor`**（`ImePreedit` 时替换上
 `integer_range = Some((min, max))` 优先于 `text_type`：只允许 0-9，输入过程中限制上限 `max`，
 外部赋值 / 提交时再检查 `min`；空串允许。整数范围同样关闭输入法。
 
-`read_only = true` 时仍可聚焦、选择、复制和移动光标，但插入、删除、剪切、粘贴、输入法提交
-与撤销 / 重做都会被忽略。
+`accessibility = read_only` 时仍可聚焦、选择、复制和移动光标，但插入、删除、剪切、粘贴、输入法提交
+与撤销 / 重做都会被忽略；`accessibility = disabled` 时还会跳过焦点、鼠标命中和光标绘制，文字与
+边框转灰；缺省 `full`。
 
 `placeholder` 在正文和组合串都为空时画一段浅色提示；`max_length` 按 grapheme 截断输入与粘贴。
-JSON `text_edit` 支持 `text_type`、`read_only`、`integer_range`、`placeholder`、`max_length`；
-`text_box` 支持 `read_only`、`placeholder`、`max_length`，文本类型固定为富文本（接受 emoji）。
+JSON `text_edit` 支持 `text_type`、`accessibility`、`integer_range`、`placeholder`、`max_length`；
+`text_box` 支持 `accessibility`、`placeholder`、`max_length`，文本类型固定为富文本（接受 emoji）。
 
 ## 7.1 连字与字形簇
 

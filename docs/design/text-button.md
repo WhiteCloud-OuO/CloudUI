@@ -11,7 +11,7 @@
 3. **文本**：默认在背景形状正中央，画在最上层。
 
 它和扁平按钮一样参与页面树布局、可以绑定事件；另外增加了阴影、文本样式和默认按钮绑定。
-`text_button` 不继承扁平按钮的 SVG 部分。
+`text_button` 不继承扁平按钮的 SVG 部分；文本可以使用 emoji，但不能放 SVG 图标，也不做“图标 + 文字”混合按钮。
 
 ## 2. 数据模型
 
@@ -67,7 +67,7 @@ pub enum DefaultButton {
 ```
 
 - `background.shape`：`rect` / `round_rect` / `circle` / `path`。
-- 背景缺省为 `round_rect`，`radius = 3`。
+- 背景缺省为 `round_rect`，`radius = 6`。
 - 四态颜色：`normal` / `hovered` / `pressed` / `disabled`，每态各有 `background` 与 `text`；
   未写的状态沿用正常态颜色。`background.color` / `text_color` 是正常态的缺省值。
 - 状态优先级：`enabled = false` → `disabled`；否则按下 → `pressed`、悬停 → `hovered`、其余 → `normal`。
@@ -174,7 +174,7 @@ pub enum DefaultButton {
   },
   "background": {
     "shape": "round_rect",
-    "radius": 3,
+    "radius": 6,
     "color": "#FFFFFFFF"
   },
   "normal": {
@@ -247,5 +247,5 @@ pub enum DefaultButton {
 ## 10. 后续
 
 - 自定义文本内边距、自动换行、字号自适应。
-- 默认按钮的焦点框与键盘导航。
+- 默认按钮的键盘导航（不使用焦点框）。
 - 字体下划线 / 删除线 / 字距。

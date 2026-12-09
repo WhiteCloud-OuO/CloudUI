@@ -20,9 +20,9 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 `run_native(WindowOptions, app)` 在 UI 线程上建窗口并跑消息循环：
 
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`；
-- `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、`region_screen_rect(name)`、`shadow_margin()`；
+- `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、窗口位置与移动（绝对 / 相对 / 锚定其它窗口）、`region_screen_rect(name)`、`shadow_margin()`；
 - `AppEvent`：尺寸 / 移动 / 鼠标 / 滚轮 / 键盘 / 字符 / 焦点 / 文本编辑 / 托盘 / 各控件事件；
-- `WindowOptions`：尺寸、每一维的最小尺寸（缺省用创建时的宽 / 高）、窗口按钮显示开关、缩放开关、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
+- `WindowOptions`：尺寸、首帧可见界面位置（`position`，不含阴影白边）、位置记忆文件（`remember_position`）、每一维的最小尺寸（缺省用创建时的宽 / 高）、窗口按钮显示开关、缩放开关、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
 
 每个窗口一份 `AppWindow`，按 HWND 存在线程本地表里；`Context::open_window` 可以再开一个普通窗口，共用同一个消息循环。
 
@@ -66,6 +66,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 ## 对话框与辅助窗口
 
 - 内置对话框：`MessageDialog`、`TextInputDialog`、`TextListDialog`，都是类 + 同步 `show()`；
+- 文件打开 / 保存对话框当前**不内置**：设置程序暂时使用系统 `IFileOpenDialog` / `IFileSaveDialog`。自绘方案见 [`self-drawn-file-dialog.md`](self-drawn-file-dialog.md)，尚未实现。
 - 对话框 / 辅助窗口共用 `AuxiliaryWindowTemplate`，所有权、焦点、模态、拖拽、蒙版由模板管理；
 - `auxiliary` 资产模型、`independent_window_template` 的资产 / 焦点桥接保留通用部分；本仓库没有 IME 的键位映射 / 候选窗资产；
 - 辅助窗口可以 `Asset::set_document` 换内容，也可以作为下拉式列表的独立列表窗口（见 `view-controls.md`）。
@@ -102,8 +103,8 @@ cargo run --release -p cloud-ui-demo
 主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、text_type 数值输入、
 CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
-`apps/quickfontbox` 是 QuickFontBox 复合控件 demo：主页面在 `app.json`，后端在 `app.rs`，
-控件与内置字体辅助窗口在 `quickfontbox.rs`。
+`apps/quickfontbox` 是 `font_box` JSON 节点 demo：主页面在 `app.json`，后端在 `app.rs`；
+控件与内置字体辅助窗口由 `cloud-ui` 的 `QuickFontBox` 提供。
 
 ```bash
 cargo run --release -p quickfontbox
@@ -116,8 +117,8 @@ cargo run --release -p quickfontbox
 cargo run --release -p calendarbox
 ```
 
-`apps/quickcolorbox` 是 QuickColorBox 复合控件 demo：主页面在 `app.json`，后端在 `app.rs`，
-控件与内置调色辅助窗口在 `quickcolorbox.rs`。
+`apps/quickcolorbox` 是 `color_box` JSON 节点 demo：主页面在 `app.json`，后端在 `app.rs`；
+控件与内置调色辅助窗口由 `cloud-ui` 的 `QuickColorBox` 提供。
 
 ```bash
 cargo run --release -p quickcolorbox

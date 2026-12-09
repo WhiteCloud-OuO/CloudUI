@@ -1,6 +1,16 @@
 # 列表盒（list_box）
 
-状态：设计初稿，待实现。
+> 当前实现（2026-12-07）以 [app-layout.md](app-layout.md) 3.3 为准：
+> - 支持单选 / 复选（`multiple: true`），选中行有背景与文字效果；
+> - 不接键盘切换 / 移动选中项，选择只由鼠标点击触发；
+> - 复选模式每行左侧自动画复选框，点击复选框或行内其它位置都会切换该行；选中只由复选框表达，不画整行选中底色，复选框切换带填充动画；横向滚动时复选框随行内容一起移动；
+> - 行模板只允许静态节点（`label` / `text_block` / `image` / `panel` / `stem` / `spacer` / `flex_spacer`）；
+> - 行模板内所有元素都不参与鼠标 / 键盘交互，整行点击 / 选中由 `list_box` 自己处理；
+> - 需要行内按钮 / 开关时改用 `table`，或把行直接放进 `scrollable_page`。
+>
+> 本文其余章节是早期虚拟化 / 模板状态设计的草案，尚未实现；与当前实现冲突时以 `app-layout.md` 为准。
+
+状态：早期设计草案（未实现）；当前实现见上方说明与 `app-layout.md`。
 
 ## 1. 定位
 
@@ -37,7 +47,7 @@ Container（抽象）
   "gap": 0,
   "auto_item_gap_averaging": true,
   "the_gap_between_border_and_content": 2,
-  "radius": 3,
+  "radius": 6,
   "fill": null,
   "edge_color": "#FFD2D2D2",
   "edge_width": 1,
@@ -77,7 +87,7 @@ ch = h - edge_width * 2 - the_gap_between_border_and_content * 2
 - 内容区宽度记作 `cw`；`self_adaption = false` 时：
 
 ```text
-cw = w - edge_width * 2 - the_gap_between_border_and_content * 2 - (滚动条可见 ? 8 + 4 : 0)
+cw = w - edge_width * 2 - the_gap_between_border_and_content * 2 - (滚动条可见 ? 6 + 2 : 0)
 ```
 
 - `edge_width` 是固定物理像素，不随 DPI 缩放；内容区计算按 `edge_width` 数值（点）扣减，
@@ -89,7 +99,7 @@ cw = w - edge_width * 2 - the_gap_between_border_and_content * 2 - (滚动条可
   - `w` 逻辑无效；如果写了 `w`，忽略且不警告；
   - 先量子页面模板的自然宽度；没有项目时用模板宽度；
   - 若模板为空或宽度为 0，失败并进入延迟 panic；
-  - 若内容高度超过 `ch`，滚动条出现，再从备选内容宽度中扣除滚动条宽度和 4 点间隙，
+  - 若内容高度超过 `ch`，滚动条出现，再从备选内容宽度中扣除滚动条宽度（6 点）和 2 点内缩，
     重新量子页面内容；
   - 最多重新测量 3 次；
   - 3 次后如果行宽与滚动条状态仍有冲突，固定采用“保留滚动条 + 最后一次行宽”；
@@ -119,7 +129,7 @@ cw = w - edge_width * 2 - the_gap_between_border_and_content * 2 - (滚动条可
 
 | 属性 | 缺省 |
 |---|---|
-| `radius` | `3` |
+| `radius` | `6` |
 | `fill` / `back_color` | 无填充 |
 | `edge_color` | `#FFD2D2D2` |
 | `edge_width` | `1` 物理像素，固定不随 DPI 缩放 |
@@ -138,14 +148,14 @@ cw = w - edge_width * 2 - the_gap_between_border_and_content * 2 - (滚动条可
 
 ## 6. 滚动条
 
-内部垂直滚动条沿用 `text_box` 的缺省参数：
+内部垂直滚动条与 `scrollable_page` / `text_list` / 多行 `text_box` 共用同一套规格：
 
-- 宽 8 点；
-- 与内容之间留 4 点间隙；
-- 右侧内缩 2 点；
-- 上下各内缩 `the_gap_between_border_and_content`，与内容区上下沿对齐；
-- 轨道 `#FFC8C8C8`，滑块 `#FF888888`；
-- 滑块最短长度 = 滚动条厚度 × 1.5（竖向滚动条宽 8 点，最短高 12 点）；具体长度按内容总高度和控件高度共同计算；
+- 宽 6 点；
+- 轨道四边内缩 2 点；
+- 轨道 `rgba(120,120,130,60)`，滑块 `rgba(160,160,175,160)`；
+- 轨道最大长度避开圆角：垂直 = 控件内部高度 - 4 - 圆角半径 × 2；水平 = 控件内部宽度 - 4 - 圆角半径 × 2；同时有两条滚动条时再互相让位；
+- 滑块最短长度 = 滚动条厚度 × 1.5；具体长度按内容总高度和控件高度共同计算；
+- 水平滚动条使用同样的厚度、颜色、内缩和圆角；
 - 只有内容高度大于 `ch` 时显示；
 - 不覆盖行内容；滚动条出现 / 消失时内容宽度变化，并触发一次重排和重绘。
 
