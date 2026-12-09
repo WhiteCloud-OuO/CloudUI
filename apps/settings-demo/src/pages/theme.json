@@ -4,11 +4,305 @@
     "layout": { "direction": "column", "gap": 12 },
     "children": [
       { "type": "label", "text": "主题", "style": "title" },
-      { "type": "text_block", "text": "主题选择、颜色槽位、导入导出与预览。", "auto_wrap": true },
-      { "type": "spacer", "height": 18 },
-      { "type": "label", "text": "页顶预览", "style": "muted" },
-      { "type": "image", "name": "theme-preview", "width": 256, "height": 256 },
-      { "type": "label", "text": "页面其余内容待迁移", "style": "muted" }
+      {
+        "type": "text_block",
+        "text": "选 / 新建 / 编辑 Themes\\*.json（三个窗口的 21 个颜色），顶部一块真渲染预览。改动先进草稿：点「确认保存」只写到用户主题目录，点「应用主题」才会重启输入法服务生效。",
+        "auto_wrap": true
+      },
+
+      { "type": "label", "text": "预览（演示用同一张内嵌位图代替真实渲染）", "style": "muted" },
+      {
+        "type": "stem",
+        "layout": { "type": "responsive", "min_item_width": 180, "gap": 12 },
+        "children": [
+          {
+            "type": "panel",
+            "background": "surface_alt",
+            "radius": 6,
+            "border_width": 1,
+            "border_color": "divider",
+            "padding": 8,
+            "children": [
+              { "type": "label", "text": "候选窗口", "style": "muted" },
+              { "type": "image", "name": "theme-preview", "width": 168, "height": 168 }
+            ]
+          },
+          {
+            "type": "panel",
+            "background": "surface_alt",
+            "radius": 6,
+            "border_width": 1,
+            "border_color": "divider",
+            "padding": 8,
+            "children": [
+              { "type": "label", "text": "悬浮工具栏", "style": "muted" },
+              { "type": "image", "name": "theme-preview-bar", "width": 168, "height": 168 }
+            ]
+          },
+          {
+            "type": "panel",
+            "background": "surface_alt",
+            "radius": 6,
+            "border_width": 1,
+            "border_color": "divider",
+            "padding": 8,
+            "children": [
+              { "type": "label", "text": "状态切换提示", "style": "muted" },
+              { "type": "image", "name": "theme-preview-tip", "width": 168, "height": 168 }
+            ]
+          }
+        ]
+      },
+
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "text_button", "name": "theme-new", "text": "新建主题" },
+          {
+            "type": "text_edit",
+            "name": "theme-new-name",
+            "text": "{{theme_new_name}}",
+            "placeholder": "新主题名字",
+            "width": 220
+          },
+          { "type": "text_button", "name": "theme-save", "text": "确认保存" },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "选择主题", "width": 80 },
+          {
+            "type": "combo_box",
+            "name": "theme-select",
+            "items": "{{theme_names}}",
+            "selected": 0,
+            "width": 220
+          },
+          { "type": "text_button", "name": "theme-refresh", "text": "刷新主题" },
+          { "type": "text_button", "name": "theme-apply", "text": "应用主题" },
+          { "type": "text_button", "name": "theme-import", "text": "导入主题" },
+          { "type": "text_button", "name": "theme-export", "text": "导出当前主题" }
+        ]
+      },
+      { "type": "label", "text": "{{theme_status}}", "style": "muted" },
+      { "type": "spacer", "height": 6 },
+
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口背景颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-0", "color": "{{theme_colors.0}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口高亮条颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-1", "color": "{{theme_colors.1}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口阴影颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-2", "color": "{{theme_colors.2}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口拼音串颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-3", "color": "{{theme_colors.3}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口拼音串光标颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-4", "color": "{{theme_colors.4}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口高亮候选项颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-5", "color": "{{theme_colors.5}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口普通候选项颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-6", "color": "{{theme_colors.6}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口高亮候选项序号颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-7", "color": "{{theme_colors.7}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口普通候选项序号颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-8", "color": "{{theme_colors.8}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口页码颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-9", "color": "{{theme_colors.9}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口候选项角标颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-10", "color": "{{theme_colors.10}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "翻译 Tip 词性和分号颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-11", "color": "{{theme_colors.11}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "翻译 Tip 已学习释义颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-12", "color": "{{theme_colors.12}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "翻译 Tip 未学习释义颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-13", "color": "{{theme_colors.13}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口候选项额外内容颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-14", "color": "{{theme_colors.14}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "悬浮工具栏背景颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-15", "color": "{{theme_colors.15}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "悬浮工具栏图标颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-16", "color": "{{theme_colors.16}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "悬浮工具栏阴影颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-17", "color": "{{theme_colors.17}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "状态切换提示背景颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-18", "color": "{{theme_colors.18}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "状态切换提示图标颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-19", "color": "{{theme_colors.19}}", "use_opacity": true, "width": 200 }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "状态切换提示阴影颜色", "width": 330 },
+          { "type": "flex_spacer" },
+          { "type": "color_box", "name": "theme-color-20", "color": "{{theme_colors.20}}", "use_opacity": true, "width": 200 }
+        ]
+      }
     ]
   }
 }

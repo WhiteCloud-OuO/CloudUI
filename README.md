@@ -24,6 +24,8 @@ apps/
   calendarbox        app.json（前端）+ app.rs（CalendarBox 日期 / 月份模式）
   quickcolorbox      app.json（前端，color_box 节点）+ app.rs（后端）
   activepanel        app.json / settings.json / notes.json（前端）+ app.rs（ActivePanel 窗口内浮层）
+  settings-demo      app.json + pages/*.json（CloudIME 设置页 8 页原型）+ app.rs / main.rs
+  message-dialogs    app.json + main.rs（MessageDialog 四种图标示例）
 Images/SVG/          自绘标题栏使用的 SVG 图标
 ```
 

@@ -4,6 +4,8 @@
 //! 每个设置页是 `pages/` 下的独立 JSON，由 `scrollable_page.subpage` 绑定。
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// 设置页的 data 是一棵很大的 json! 对象，默认递归上限不够。
+#![recursion_limit = "512"]
 
 mod app;
 
@@ -47,4 +49,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     options.icon = Some(WindowIcon::Bytes(include_bytes!("cloudime.ico").to_vec()));
     run_native(options, app::SettingsDemo::new(layout))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use cloud_ui::AppLayout;
+
+    /// JSON 能加载、演示 data 覆盖全部绑定；改页面时这条先炸，比开窗口才发现快。
+    #[test]
+    fn layout_and_demo_data_validate() {
+        let layout = AppLayout::parse_with_sources(include_str!("app.json"), super::PAGES)
+            .expect("布局应能加载");
+        let demo = super::app::SettingsDemo::new(layout);
+        let data = demo.data(600.0);
+        demo.layout()
+            .validate_data(&data)
+            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
 }
