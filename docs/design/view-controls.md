@@ -342,12 +342,13 @@ pub struct DropDownButtonStyle {
 
 `view::Theme` 目前只有 `Theme::default()`；颜色字段包括
 `background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` /
-`accent_text` / `button_background_color` / `button_border` / `button_text_color` / `danger` /
-`warning` / `card` / `divider`。派生这些控件的样式：
+`accent_text` / `button_background_color` / `button_border` / `button_text_color` /
+`button_text_color_hovered` / `danger` / `warning` / `card` / `divider`。
+派生这些控件的样式：
 
 | 方法 | 说明 |
 |---|---|
-| `button()` | `button_background_color` 填充、`button_border` 边框（`a == 0` 不画）、`button_text_color` 文字 |
+| `button()` | `button_background_color` 填充、`button_border` 边框（`a == 0` 不画）、`button_text_color` 文字；悬停填充 `accent`、文字 `button_text_color_hovered`、边框不变 |
 | `radio_button()` | 强调色边框 / 填充，`surface_alt` 底色，直径 18 |
 | `check_box()` | 强调色边框 / 填充，`surface_alt` 空白，`accent_text` 对勾 |
 | `switch()` | `SwitchStyle::new(accent, surface_alt)` |

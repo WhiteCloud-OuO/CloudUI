@@ -47,8 +47,9 @@ let text = input.show();             // String
 | `background` | 主题背景色 | 面板底色 |
 | `title_color` | 主题次要文字色 | 标题颜色 |
 | `text_color` | 主题正文色 | 正文 / 编辑框文字颜色 |
-| `button_background` | 主题强调色 | 按钮底色 |
-| `button_text_color` | 主题强调文字色 | 按钮文字颜色 |
+| `button_background` | 主题按钮填充色 | 按钮底色 |
+| `button_text_color` | 主题按钮文字色 | 按钮文字颜色 |
+| `button_border` | 主题按钮边框色（默认透明） | 按钮边框颜色，`a == 0` 时不画 |
 
 颜色覆盖写进主题副本；字号 / 字体槽作为参数传给标题、正文、按钮与编辑框的排版。
 未设置的项跟随浅色主题。
