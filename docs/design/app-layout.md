@@ -214,6 +214,23 @@ run_native(options, App { layout, ... })?;
 
 `columns` 也可以直接写正整数 `N`，表示 `N` 个 `1fr` 列。
 
+**自动列网格**：`columns` 留空、只给 `min_item_width` 时，按容器宽度算列数、每列等宽（至少 1 列，最多每格一个），窗口变窄自动减少列数：
+
+```json
+{
+  "type": "stem",
+  "layout": { "type": "grid", "min_item_width": 130, "gap": 6 },
+  "children": [
+    { "type": "check_box_with_label", "name": "fuzzy-0", "text": "zh / z", "value": "{{fuzzy.0}}" },
+    { "type": "check_box_with_label", "name": "fuzzy-1", "text": "ch / c", "value": "{{fuzzy.1}}" }
+  ]
+}
+```
+
+- `columns`（含 `"auto"`）与 `min_item_width` 只能给一个：显式轨道按轨道排，自动列按最小列宽算；
+- 带标签的复选框 / 单选框 / 开关放进这种网格时，标签会按单元格剩余宽度截断成「…」，不会顶到下一列；
+- 单元格宽度足够时标签按原样显示，不额外留省略号。
+
 **断点**：每个 `layout` 可带 `breakpoints` 数组，按当前布局的可用内容宽度选择并覆盖布局参数（根页面即窗口内容宽度，子页面为面板内容宽度）：
 
 ```json
@@ -227,7 +244,6 @@ run_native(options, App { layout, ... })?;
 - 从大到小应用所有满足 `窗口宽度 <= max_width` 的断点，窄断点覆盖宽断点；
 - 只改布局参数（方向、换行、对齐、间距、grid 轨道、`min_item_width`），不改页面树、不改字号；
 - flex 断点不能覆盖 `columns` / `rows` / `min_item_width`；grid 断点不能覆盖 `direction` / `wrap` / `justify` / `align`；responsive 断点不能覆盖 `direction` / `wrap` / `columns` / `rows`。
-
 ### 3.2 基础控件
 
 ```json
@@ -295,9 +311,9 @@ run_native(options, App { layout, ... })?;
 | `radio_button` | `name` | 单选按钮；`group` / `index` 分组，`value` / `enabled` 是 bool 或 bool 绑定 |
 | `check_box` | `name` | 复选框；`value` / `enabled` 是 bool 或 bool 绑定 |
 | `switch` | `name` | 开关；`value` / `enabled` 是 bool 或 bool 绑定 |
-| `check_box_with_label` | `name`、`text` | 复选框 + 静态文字；`text` 是标签，样式字段与 `label` 相同；整行可点击切换，标签本身不产生事件。`value` / `enabled` 是 bool 或 bool 绑定；`gap` 缺省 8 |
-| `radio_button_with_label` | `name`、`text` | 单选按钮 + 静态文字；`group` / `index` / `value` / `enabled` 同 `radio_button`，整行可点击选中 |
-| `switch_with_label` | `name`、`text` | 开关 + 静态文字；`value` / `enabled` 同 `switch`，整行可点击切换 |
+| `check_box_with_label` | `name`、`text` | 复选框 + 静态文字；`text` 是标签，样式字段与 `label` 相同；整行可点击切换，标签本身不产生事件。`value` / `enabled` 是 bool 或 bool 绑定；`gap` 缺省 8。行宽不够时标签截断成「…」，不会压到旁边的控件 |
+| `radio_button_with_label` | `name`、`text` | 单选按钮 + 静态文字；`group` / `index` / `value` / `enabled` 同 `radio_button`，整行可点击选中；标签同样按可用宽度截断 |
+| `switch_with_label` | `name`、`text` | 开关 + 静态文字；`value` / `enabled` 同 `switch`，整行可点击切换；标签同样按可用宽度截断 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字，`enabled` 可绑定 bool |
 | `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true，`text_size` 可选（大于 0，缺省取主题）；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
 | `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` 覆盖提示文本颜色；`hint_text_font` 是字体对象 `{ name, size, style }`（`style`：`normal` / `bold` / `italic` / `bold_italic`）；`shape_color` 可选，缺省 `#FF333333` |

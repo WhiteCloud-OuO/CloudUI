@@ -122,7 +122,8 @@ pub struct SwitchStyle {
 “基础控件 + 静态 `label` + 整行命中层”组成：
 
 - 基础控件的样式、动画、命中区域和事件与原来的 `check_box` / `radio_button` / `switch` 完全一致；
-- 文字是普通 `LabelStyle`，不响应任何事件；
+- 文字是普通 `LabelStyle`，不响应任何事件；行宽不够时按剩余宽度截断成「…」（`Widget::Label` +
+  `Node::truncate`），不会盖到旁边的控件；放进自动列网格（`grid` + `min_item_width`）时随单元格宽度自适应；
 - 额外加一层整行透明的 `hit_surface`，带同样的 `check_box_value` / `switch_value` /
   `radio_changed` + `radio_value` 处理器；鼠标点文字或行内空白都会切换；
 - `enabled == false` 时整行追加 `disabled`，文字与基础控件一起转灰；

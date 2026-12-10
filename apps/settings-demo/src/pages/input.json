@@ -59,7 +59,7 @@
           },
           {
             "type": "stem",
-            "layout": { "type": "grid", "columns": 3, "gap": 6 },
+            "layout": { "type": "grid", "min_item_width": 130, "gap": 6 },
             "children": [
               { "type": "check_box_with_label", "name": "fuzzy-0", "text": "zh / z", "value": "{{fuzzy.0}}" },
               { "type": "check_box_with_label", "name": "fuzzy-1", "text": "ch / c", "value": "{{fuzzy.1}}" },
@@ -436,7 +436,7 @@
       },
       {
         "type": "stem",
-        "layout": { "type": "grid", "columns": 3, "gap": 6 },
+        "layout": { "type": "grid", "min_item_width": 160, "gap": 6 },
         "children": [
           { "type": "check_box_with_label", "name": "mapping-0", "text": "/ → 、", "value": "{{mapping.0}}" },
           { "type": "check_box_with_label", "name": "mapping-1", "text": "小键盘 / → 、", "value": "{{mapping.1}}" },
@@ -454,7 +454,7 @@
       },
       {
         "type": "stem",
-        "layout": { "type": "grid", "columns": 5, "gap": 6 },
+        "layout": { "type": "grid", "min_item_width": 78, "gap": 6 },
         "children": [
           { "type": "check_box_with_label", "name": "pairwise-0", "text": "()", "value": "{{pairwise.0}}" },
           { "type": "check_box_with_label", "name": "pairwise-1", "text": "[]", "value": "{{pairwise.1}}" },
