@@ -50,6 +50,11 @@ let text = input.show();             // String
 | `button_background` | 主题按钮填充色 | 按钮底色 |
 | `button_text_color` | 主题按钮文字色 | 按钮文字颜色 |
 | `button_border` | 主题按钮边框色（默认透明） | 按钮边框颜色，`a == 0` 时不画 |
+| `button_background_hovered` | 主题按钮悬停填充色 | 悬停时按钮底色 |
+| `button_text_color_hovered` | 主题按钮悬停文字色 | 悬停时按钮文字颜色 |
+| `button_border_hovered` | 主题按钮悬停边框色 | 悬停时按钮边框颜色 |
+
+消息 / 文本输入 / 文本列表三种对话框的按钮都支持常态与悬停两套颜色，指针移入移出按 120ms 过渡。
 
 颜色覆盖写进主题副本；字号 / 字体槽作为参数传给标题、正文、按钮与编辑框的排版。
 未设置的项跟随浅色主题。
