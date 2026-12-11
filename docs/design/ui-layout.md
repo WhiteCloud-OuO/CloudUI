@@ -90,6 +90,8 @@ Page（主页面，一窗口一棵）
 - `justify`: `start` / `center` / `end` / `space-between` / `space-around` / `space-evenly`。
 - `align`: `start` / `center` / `end` / `stretch`。
 - `gap`、子节点 `margin`、`grow` / `shrink` / `basis`、`align_self`。
+- `grow` 子项如果量出来就占满整行（自动宽度的文本编辑框这类“填满”控件），基准尺寸按 0 算，
+  剩余空间由 `grow` 分配；否则它会把整行吃光、自己被挤出容器。
 - 交叉轴默认 `stretch` 还是不拉伸，由第 4 节的尺寸规则决定；实现时必须固定一个缺省。
 
 ### 3.3 网格布局 `grid`
