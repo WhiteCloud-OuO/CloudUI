@@ -5,213 +5,110 @@
     "children": [
       {
         "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
         "background": "#00000000",
-        "height": 44,
-        "padding": 5,
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
         "children": [
+          { "type": "label", "text": "模型和联想", "weight": 600 },
           {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
             "children": [
-              { "type": "label", "text": "本地模型", "width": 190 },
               {
-                "type": "hint_box",
-                "name": "hint-local-model",
-                "hint_text": "关闭只用词库与短语匹配；基本使用含章整句模型；增强使用知意，读光标前文重排候选并按音节出字；混合启动只装知意，输入到 6 个音节才在后台补装含章。"
-              },
-              { "type": "flex_spacer" },
-              {
-                "type": "combo_box",
-                "name": "local-model",
-                "items": ["关闭", "基本（含章）", "增强（知意）", "混合（含章+知意）"],
-                "selected": 0,
-                "width": 260
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "本地模型", "width": 190 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-local-model",
+                    "hint_text": "关闭只用词库与短语匹配；基本使用含章整句模型；增强使用知意，读光标前文重排候选并按音节出字；混合启动只装知意，输入到 6 个音节才在后台补装含章。"
+                  },
+                  { "type": "flex_spacer" },
+                  {
+                    "type": "combo_box",
+                    "name": "local-model",
+                    "items": ["关闭", "基本（含章）", "增强（知意）", "混合（含章+知意）"],
+                    "selected": 0,
+                    "width": 260
+                  }
+                ]
               }
             ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
+          },
           {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
             "children": [
-              { "type": "label", "text": "候选项排布方向", "width": 190 },
               {
-                "type": "hint_box",
-                "name": "hint-arrangement",
-                "hint_text": "横排时只给高亮的候选单独一行。"
-              },
-              { "type": "flex_spacer" },
-              { "type": "radio_button", "name": "arrangement-0", "group": "arrangement", "index": 0, "value": "{{arrangement.0}}" },
-              { "type": "label", "text": "竖排" },
-              { "type": "radio_button", "name": "arrangement-1", "group": "arrangement", "index": 1, "value": "{{arrangement.1}}" },
-              { "type": "label", "text": "横排" }
-            ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "visible": "{{arr_v}}",
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "visible": "{{arr_v}}",
-            "children": [
-              { "type": "label", "text": "自动使用反向排列", "width": 190 },
-              {
-                "type": "hint_box",
-                "name": "hint-reverse",
-                "hint_text": "候选窗位于光标上方时，把拼音串放到最下面贴近光标，候选项、翻译 Tip（含页码）、额外内容依次往上排；位于光标下方时保持现在的顺序。"
-              },
-              { "type": "flex_spacer" },
-              { "type": "switch", "name": "auto-reverse", "value": "{{auto_reverse}}" }
-            ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "visible": "{{arr_h}}",
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "visible": "{{arr_h}}",
-            "children": [
-              { "type": "label", "text": "使用更紧凑的候选窗口", "width": 190 },
-              {
-                "type": "hint_box",
-                "name": "hint-compact",
-                "hint_text": "把翻译 Tip 移到拼音串那一行右侧、页码移到候选项行最右侧，原来的 Tip 行只留给额外内容；没有额外内容时窗口少一行。"
-              },
-              { "type": "flex_spacer" },
-              { "type": "switch", "name": "compact", "value": "{{compact}}" }
-            ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "候选项个数", "width": 190 },
-              { "type": "flex_spacer" },
-              { "type": "label", "text": "{{candidate_count_text}}", "style": "muted", "width": 24 },
-              {
-                "type": "numeric_slide_rail",
-                "name": "candidate-count",
-                "width": 200,
-                "minimum": 1,
-                "maximum": 9,
-                "value": "{{candidate_count}}"
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "联想候选项目上限", "width": 190 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-association",
+                    "hint_text": "候选里「比读法更长的词」（联想）最多留几条。打得短（尤其单个字母）时联想候选会很多，调小能让要选的字 / 词留在候选窗口里；0 表示不显示联想候选。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "label", "text": "{{association_count_text}}", "style": "muted", "width": 24 },
+                  {
+                    "type": "numeric_slide_rail",
+                    "name": "association-count",
+                    "width": 200,
+                    "minimum": 0,
+                    "maximum": 10,
+                    "value": "{{association_count}}"
+                  }
+                ]
               }
             ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
+          },
           {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
             "children": [
-              { "type": "label", "text": "联想候选项目上限", "width": 190 },
               {
-                "type": "hint_box",
-                "name": "hint-association",
-                "hint_text": "候选里「比读法更长的词」（联想）最多留几条。打得短（尤其单个字母）时联想候选会很多，调小能让要选的字 / 词留在候选窗口里；0 表示不显示联想候选。"
-              },
-              { "type": "flex_spacer" },
-              { "type": "label", "text": "{{association_count_text}}", "style": "muted", "width": 24 },
-              {
-                "type": "numeric_slide_rail",
-                "name": "association-count",
-                "width": 200,
-                "minimum": 0,
-                "maximum": 10,
-                "value": "{{association_count}}"
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "grow": 1,
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "停键时再整句", "width": 190 },
-              {
-                "type": "hint_box",
-                "name": "hint-sentence-delay",
-                "hint_text": "停键之后才补整句候选：0 直接出；1–5 分别是停键 100–500 毫秒后出（缺省 500）。连着敲时只出词级候选，停键再算整句。"
-              },
-              { "type": "flex_spacer" },
-              { "type": "label", "text": "{{sentence_delay_text}}", "style": "muted", "width": 48 },
-              {
-                "type": "numeric_slide_rail",
-                "name": "sentence-delay",
-                "width": 200,
-                "minimum": 0,
-                "maximum": 5,
-                "value": "{{sentence_delay}}"
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "停键时再整句", "width": 190 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-sentence-delay",
+                    "hint_text": "停键之后才补整句候选：0 直接出；1–5 分别是停键 100–500 毫秒后出（缺省 500）。连着敲时只出词级候选，停键再算整句。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "label", "text": "{{sentence_delay_text}}", "style": "muted", "width": 48 },
+                  {
+                    "type": "numeric_slide_rail",
+                    "name": "sentence-delay",
+                    "width": 200,
+                    "minimum": 0,
+                    "maximum": 5,
+                    "value": "{{sentence_delay}}"
+                  }
+                ]
               }
             ]
           }
@@ -441,7 +338,121 @@
         "border_color": "divider",
         "padding": 16,
         "children": [
-          { "type": "label", "text": "候选窗行为", "weight": 600 },
+          { "type": "label", "text": "候选窗口行为", "weight": 600 },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "候选项排布方向", "width": 190 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-arrangement",
+                    "hint_text": "横排时只给高亮的候选单独一行。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "radio_button", "name": "arrangement-0", "group": "arrangement", "index": 0, "value": "{{arrangement.0}}" },
+                  { "type": "label", "text": "竖排" },
+                  { "type": "radio_button", "name": "arrangement-1", "group": "arrangement", "index": 1, "value": "{{arrangement.1}}" },
+                  { "type": "label", "text": "横排" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "visible": "{{arr_v}}",
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "visible": "{{arr_v}}",
+                "children": [
+                  { "type": "label", "text": "自动使用反向排列", "width": 190 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-reverse",
+                    "hint_text": "候选窗位于光标上方时，把拼音串放到最下面贴近光标，候选项、翻译 Tip（含页码）、额外内容依次往上排；位于光标下方时保持现在的顺序。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "auto-reverse", "value": "{{auto_reverse}}" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "visible": "{{arr_h}}",
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "visible": "{{arr_h}}",
+                "children": [
+                  { "type": "label", "text": "使用更紧凑的候选窗口", "width": 190 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-compact",
+                    "hint_text": "把翻译 Tip 移到拼音串那一行右侧、页码移到候选项行最右侧，原来的 Tip 行只留给额外内容；没有额外内容时窗口少一行。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "compact", "value": "{{compact}}" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "候选项个数", "width": 190 },
+                  { "type": "flex_spacer" },
+                  { "type": "label", "text": "{{candidate_count_text}}", "style": "muted", "width": 24 },
+                  {
+                    "type": "numeric_slide_rail",
+                    "name": "candidate-count",
+                    "width": 200,
+                    "minimum": 1,
+                    "maximum": 9,
+                    "value": "{{candidate_count}}"
+                  }
+                ]
+              }
+            ]
+          },
           {
             "type": "panel",
             "border_width": 1,
@@ -600,6 +611,32 @@
                     "width": 220
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "候选窗口显示时大写锁定键重映射退格", "width": 240 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-caps-backspace",
+                    "hint_text": "候选窗口显示期间，单独按 Caps Lock 等于 Backspace：删光标前一个拼音字母或撤回上一次选择，不会切换大写锁定。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "caps-lock-backspace", "value": "{{caps_lock_backspace}}" }
+                ],
+                "grow": 1
               }
             ]
           }
