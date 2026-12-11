@@ -55,7 +55,7 @@
       {
         "type": "panel",
         "visible": "{{input_scheme_full}}",
-        "background": "card",
+        "background": "#00000000",
         "radius": 6,
         "border_width": 1,
         "border_color": "divider",
@@ -171,7 +171,7 @@
       {
         "type": "panel",
         "visible": "{{input_scheme_dual}}",
-        "background": "card",
+        "background": "#00000000",
         "radius": 6,
         "border_width": 1,
         "border_color": "divider",
@@ -438,7 +438,7 @@
       {
         "type": "panel",
         "visible": "{{input_scheme_shape}}",
-        "background": "card",
+        "background": "#00000000",
         "radius": 6,
         "border_width": 1,
         "border_color": "divider",
