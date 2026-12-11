@@ -20,6 +20,9 @@
 - **动画帧**：`View::build` 把这一帧是否还有动画写进 `Document.animating`；
   `cloud-ui` 窗口壳为 true 时每 16ms 重绘一帧，动画结束自动停。
   动画状态按控件名存在 UI 线程的 `thread_local!` 表里，跨帧接续。
+- **辅助窗口动画**：下拉列表、日历、颜色 / 字体选择这些复合控件弹出的辅助窗口强制开启
+  200ms 高度动画（出现 1 → 目标高度，关闭前缩回 1 点再销毁），动画期间输入屏蔽；
+  由 `WindowOptions::use_window_animation` / `window_animation_time` 驱动。
 
 ## 2. radio_button（单选按钮）
 
