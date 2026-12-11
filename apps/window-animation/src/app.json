@@ -21,9 +21,9 @@
       {
         "type": "text_block",
         "auto_wrap": true,
-        "text": "动画由窗口壳驱动：出现时客户区高度从 1 点长到目标高度；关闭（标题栏 ×、Alt+F4、Esc 或下面的按钮）时先从当前高度缩到 1 点，再销毁窗口。"
+        "text": "出现前窗口壳先把「完全展开后的第一帧」预渲染一次；动画过程中只按当前高度从这张图里裁一段贴出去，不再逐帧重排 / 重绘，所以展开很稳。关闭时同样用缓存帧从当前高度缩回 1 点再销毁。"
       },
-      { "type": "label", "text": "当前客户区：{{width_text}} × {{height_text}}", "style": "muted" },
+      { "type": "label", "text": "窗口尺寸：{{width_text}} × {{height_text}}", "style": "muted" },
       { "type": "label", "text": "use_window_animation = true，window_animation_time = 320 ms", "style": "muted" },
       { "type": "flex_spacer" },
       {
