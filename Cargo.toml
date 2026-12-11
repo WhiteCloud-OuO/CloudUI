@@ -16,6 +16,7 @@ members = [
     "apps/hint-box",
     "apps/picture-box",
     "apps/message-dialogs",
+    "apps/window-animation",
 ]
 
 [workspace.package]
