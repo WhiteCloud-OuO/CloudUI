@@ -51,6 +51,8 @@ pub trait Application {
 | `remember_position` | `None` | 位置记忆文件路径；`Some` 时启动读取上次位置（`position` 为 `None` 时），拖动结束 / 窗口销毁时写回。存的是可见界面坐标；旧坐标不在任何显示器上时自动忽略 |
 | `minimum_width` / `minimum_height` | `None` | 最小客户区宽 / 高（点）；`None` = 用创建时的 `size` 对应维度，创建尺寸不会小于最小值 |
 | `opacity` | `1.0` | 初始不透明度（0.0 - 1.0）；创建后可用 `WindowId::set_opacity` 修改 |
+| `use_window_animation` | `false` | 是否启用窗口高度动画：出现时客户区高度从 1 点长到目标高度；关闭（标题栏 `×`、Alt+F4、`ctx.close()`）时先从当前高度缩到 1 点再销毁 |
+| `window_animation_time` | `220` | 高度动画时长（毫秒，≥ 1），出现与收起共用 |
 | `show_close` | `true` | 是否显示标题栏关闭按钮 |
 | `show_maximize` | `true` | 是否显示标题栏最大化 / 还原按钮 |
 | `show_minimize` | `true` | 是否显示标题栏最小化按钮 |
@@ -70,6 +72,20 @@ pub trait Application {
 - 读写接口是 `placement::load` / `save` / `restore`；
 - `restore` 会检查坐标是否还在某台显示器上，拔掉副屏后自动退回 `None`，窗口重新居中；
 - 传 `remember_position` 后不需要再手写保存逻辑；想让应用自己控制持久化时，用 `WindowId::position` / `set_position` 直接读写。
+
+### 2.1.1 窗口高度动画
+
+`use_window_animation = true` 时窗口壳负责高度过渡，应用不用改：
+
+- **出现**：窗口按 1 点客户区创建并显示，随后按 `window_animation_time`（ease-out）长到配置的
+  `size[1]`；计时从第一帧贴图开始，首个可见帧高度就是 1，看不到整窗闪一下。
+- **关闭**：`WM_CLOSE`（标题栏 `×` / Alt+F4）和 `Context::close()` 都先播收起动画（ease-in-out，
+  缩到 1 点）再 `DestroyWindow`；动画期间再收到关闭请求会从当前高度重新收起。
+- 每帧只改**文档高度**：分层窗口贴图（`UpdateLayeredWindow`）会按位图尺寸调整窗口大小，所以
+  不需要额外 `SetWindowPos`；应用在 `view()` 里拿到的 `ctx.size()` 就是这一帧的动画高度，
+  内容按正常 resize 重新排版（顶边固定、向下展开）。
+- 用户拖拽改变窗口大小后，新高度会作为下次出现动画的目标；最大化时不播动画。
+- 缺省 `false`，行为与之前一致（窗口直接以目标尺寸出现、关闭立即销毁）。
 
 ### 2.2 `Context`
 

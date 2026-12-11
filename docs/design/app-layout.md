@@ -84,6 +84,8 @@ run_native(options, App { layout, ... })?;
 | `show_maximize` | **必填** | 是否显示最大化 / 还原按钮 |
 | `show_minimize` | **必填** | 是否显示最小化按钮 |
 | `allow_resize` | **必填** | 是否允许鼠标拖拽窗口边缘改变尺寸 |
+| `use_window_animation` | `false` | 是否启用窗口高度动画：出现 1 → 目标高度，关闭前 → 1 再销毁 |
+| `window_animation_time` | `220` | 高度动画时长（毫秒，1–60000 的整数），出现与收起共用 |
 | `close_hover_back_color` | 主题（红） | 关闭按钮悬停背景色 |
 | `close_hover_fore_color` | 主题（白） | 关闭按钮悬停时 `╳` 图标颜色 |
 | `minimize_hover_back_color` | 主题（淡灰） | 最小化按钮悬停背景色 |

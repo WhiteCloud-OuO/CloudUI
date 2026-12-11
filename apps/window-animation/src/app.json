@@ -2,11 +2,13 @@
   "version": 2,
   "window": {
     "title": "窗口高度动画",
-    "size": [360, 1],
+    "size": [360, 420],
     "minimum_width": 360,
     "minimum_height": 1,
     "corner_radius": 10,
-    "show_close": false,
+    "use_window_animation": true,
+    "window_animation_time": 320,
+    "show_close": true,
     "show_maximize": false,
     "show_minimize": false,
     "allow_resize": false
@@ -19,16 +21,15 @@
       {
         "type": "text_block",
         "auto_wrap": true,
-        "text": "窗口出现时不直接显示：客户区高度从 1 点开始，逐渐长到目标高度。收到销毁标记（「收起并关闭」或 Esc）后，高度从当前值缩回 1 点再销毁。"
+        "text": "动画由窗口壳驱动：出现时客户区高度从 1 点长到目标高度；关闭（标题栏 ×、Alt+F4、Esc 或下面的按钮）时先从当前高度缩到 1 点，再销毁窗口。"
       },
-      { "type": "label", "text": "当前高度：{{height_text}}", "style": "muted" },
-      { "type": "label", "text": "阶段：{{phase_text}}", "style": "muted" },
+      { "type": "label", "text": "当前客户区：{{width_text}} × {{height_text}}", "style": "muted" },
+      { "type": "label", "text": "use_window_animation = true，window_animation_time = 320 ms", "style": "muted" },
       { "type": "flex_spacer" },
       {
         "type": "stem",
         "layout": { "direction": "row", "gap": 12 },
         "children": [
-          { "type": "text_button", "name": "anim-replay", "text": "重播动画" },
           { "type": "text_button", "name": "anim-close", "text": "收起并关闭" }
         ]
       },
@@ -36,7 +37,7 @@
         "type": "text_block",
         "auto_wrap": true,
         "style": "muted",
-        "text": "「重播动画」先缩到 1 点、停 0.6 秒再长回来；收起后按任意键也可以重新展开。"
+        "text": "出现动画只播一次；想看两次就关掉后重新运行。"
       }
     ]
   }
