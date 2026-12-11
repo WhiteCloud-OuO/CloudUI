@@ -479,6 +479,11 @@ impl SettingsDemo {
             "input_scheme_full": self.input_scheme == 0,
             "input_scheme_dual": self.input_scheme == 1,
             "input_scheme_shape": self.input_scheme == 2,
+            "input_scheme_options": [
+                self.input_scheme == 0,
+                self.input_scheme == 1,
+                self.input_scheme == 2,
+            ],
             "use_jian_pin": self.use_jian_pin,
             "fuzzy": self.fuzzy,
             "mixture_input": self.mixture_input,
@@ -500,6 +505,11 @@ impl SettingsDemo {
             "caps_lock_backspace": self.caps_lock_backspace,
             "v_mode_seconds": self.v_mode_seconds,
             "full_half": self.full_half,
+            "input_full_half_options": [
+                self.full_half == 0,
+                self.full_half == 1,
+                self.full_half == 2,
+            ],
             "input_status": self.input_status,
 
             "translate_enabled": self.translate_enabled,
@@ -596,17 +606,6 @@ impl SettingsDemo {
             LayoutEvent::ComboChanged { name, index } => {
                 if name == "theme-select" {
                     self.theme_selected = index;
-                    return;
-                }
-                if name == "full-half" {
-                    self.full_half = index.min(2);
-                }
-                if name == "input-scheme" {
-                    self.input_scheme = index.min(2);
-                    self.input_status = format!(
-                        "已切换到「{}」，输入法服务会自动重读（演示）。",
-                        ["全键拼音", "双键拼音", "形码输入"][self.input_scheme]
-                    );
                 }
             }
             LayoutEvent::SwitchChanged { name, value } => self.set_switch(&name, value),
@@ -624,6 +623,14 @@ impl SettingsDemo {
                         self.simp_trad = index.min(1);
                     } else if name.starts_with("status-tip-") {
                         self.status_tip = index.min(2);
+                    } else if name.starts_with("input-scheme-") {
+                        self.input_scheme = index.min(2);
+                        self.input_status = format!(
+                            "已切换到「{}」，输入法服务会自动重读（演示）。",
+                            ["全键拼音", "双键拼音", "形码输入"][self.input_scheme]
+                        );
+                    } else if name.starts_with("input-full-half-") {
+                        self.full_half = index.min(2);
                     }
                 }
             }

@@ -24,11 +24,28 @@
               },
               { "type": "flex_spacer" },
               {
-                "type": "combo_box",
-                "name": "input-scheme",
-                "items": ["全键拼音", "双键拼音", "形码输入"],
-                "selected": 0,
-                "width": 260
+                "type": "radio_button_with_label",
+                "name": "input-scheme-0",
+                "group": "input-scheme",
+                "index": 0,
+                "value": "{{input_scheme_options.0}}",
+                "text": "全键拼音"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-scheme-1",
+                "group": "input-scheme",
+                "index": 1,
+                "value": "{{input_scheme_options.1}}",
+                "text": "双键拼音"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-scheme-2",
+                "group": "input-scheme",
+                "index": 2,
+                "value": "{{input_scheme_options.2}}",
+                "text": "形码输入"
               }
             ],
             "grow": 1
@@ -592,11 +609,28 @@
               { "type": "label", "text": "全角 / 半角标点符号", "width": 170 },
               { "type": "flex_spacer" },
               {
-                "type": "combo_box",
-                "name": "full-half",
-                "items": ["使用全角标点", "使用半角标点", "跟随程序"],
-                "selected": 0,
-                "width": 200
+                "type": "radio_button_with_label",
+                "name": "input-full-half-0",
+                "group": "input-full-half",
+                "index": 0,
+                "value": "{{input_full_half_options.0}}",
+                "text": "使用全角标点"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-full-half-1",
+                "group": "input-full-half",
+                "index": 1,
+                "value": "{{input_full_half_options.1}}",
+                "text": "使用半角标点"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-full-half-2",
+                "group": "input-full-half",
+                "index": 2,
+                "value": "{{input_full_half_options.2}}",
+                "text": "跟随程序"
               }
             ],
             "grow": 1
