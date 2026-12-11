@@ -21,6 +21,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
@@ -77,6 +78,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -124,6 +126,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -150,6 +153,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -190,6 +194,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -222,6 +227,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -248,6 +254,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -274,6 +281,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -296,6 +304,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -335,6 +344,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -357,6 +367,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -389,6 +400,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -425,6 +437,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "layout": { "direction": "row", "gap": 12 },
                     "children": [
                       { "type": "text_button", "name": "dual-refresh", "text": "刷新方案" },
@@ -454,6 +467,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -486,6 +500,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -512,6 +527,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -534,6 +550,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
@@ -556,6 +573,7 @@
                 "children": [
                   {
                     "type": "stem",
+                    "height": "100%",
                     "layout": { "direction": "row", "gap": 12 },
                     "children": [
                       { "type": "text_button", "name": "shape-refresh", "text": "刷新方案" },
@@ -589,6 +607,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
@@ -633,6 +652,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
@@ -713,6 +733,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
@@ -737,6 +758,7 @@
         "children": [
           {
             "type": "stem",
+            "height": "100%",
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
@@ -761,6 +783,7 @@
         "children": [
           {
             "type": "stem",
+            "height": "100%",
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
@@ -783,6 +806,7 @@
         "children": [
           {
             "type": "stem",
+            "height": "100%",
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
@@ -814,6 +838,7 @@
         "children": [
           {
             "type": "stem",
+            "height": "100%",
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
