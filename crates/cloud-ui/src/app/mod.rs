@@ -2030,12 +2030,17 @@ impl AppWindow {
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
-        let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
-        if let Some(rendered) =
-            self.painter.borrow_mut().as_mut().and_then(|painter| {
-                painter.render_document(&document, dpi, shadow.is_some(), false)
-            })
-        {
+        // 窗口高度动画期间不画阴影：留白照旧（窗口几何不变），动画结束后的那一帧再画。
+        let shadow = (self.shadow && !zoomed).then(|| {
+            if self.height_animation.is_some() {
+                Shadow::invisible()
+            } else {
+                Shadow::panel()
+            }
+        });
+        if let Some(rendered) = self.painter.borrow_mut().as_mut().and_then(|painter| {
+            painter.render_document_with(&document, dpi, shadow.as_ref(), false)
+        }) {
             if self.height_animation.is_some() && !zoomed {
                 self.show_frame = Some(ShowFrame {
                     pixmap: rendered.rendered.pixmap,
