@@ -346,6 +346,8 @@ run_native(options, App { layout, ... })?;
 一次缩进 / 取消缩进是单独的撤销步骤。
 
 样式（颜色、字号、圆角、按钮底色）来自应用当前的 `view::Theme`（目前只有浅色）；JSON 只管结构与内容。
+控件高度也来自 `Theme`：`text_button` 用 `button_height`，`drop_down_button` / `combo_box` 用 `drop_down_height`；
+单行 `text_edit` 用 `input_height`（`None` 时按字体行高 + 上下间隙自动算，多行 `text_box` 仍用显式 `height`）。
 编辑框、文本按钮、SVG 扁平按钮、`list_box`、`text_list`、`scrollable_page`、`panel`、
 `drop_down_button` 的外框圆角当前统一为 `6pt`（`CONTROL_RADIUS`）。
 `value` / `expanded` / `enabled` / `auto_wrap` /
