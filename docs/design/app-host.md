@@ -212,7 +212,7 @@ for event in ctx.take_user_events() {
 
 - 线程本地表是 `WINDOWS`（`HWND` → 窗口状态），窗口过程按 `HWND` 找自己那块，不再假设线程上只有一个窗口；
 - 每块窗口有自己的 `Application`、`Painter`、`Document`、标题栏和窗口命令；
-- `WindowId` 支持 `is_open` / `close` / `focus` / `is_maximized` / `position` / `set_position` /
+- `WindowId` 支持 `is_open` / `close` / `focus` / `show` / `hide` / `is_maximized` / `position` / `set_position` /
   `move_by` / `set_position_relative_to`；
   `position` 返回可见界面左上角（物理像素，不含阴影白边），`set_position` 只移动不改尺寸，
   `move_by` 是相对位移，`set_position_relative_to` 锚定另一个窗口；
@@ -220,6 +220,29 @@ for event in ctx.take_user_events() {
 - `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
 - 新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束后再统一 `ShowWindow`，避免同步焦点消息重入；
 - 最后一个窗口销毁时才退出消息循环。
+
+### 5.2 无初始窗口的宿主线程
+
+`run_native` 先建一块窗口再跑循环；不需要初始窗口的宿主（例如脚本窗口、插件面板）用
+`run_host`：
+
+```rust
+std::thread::spawn(move || {
+    cloud_ui::run_host(
+        |wake| ready.send(wake),          // 消息循环启动前拿到唤醒句柄
+        |host| {                          // 每次唤醒在宿主线程上执行
+            while let Ok(task) = tasks.try_recv() {
+                task(host);
+            }
+        },
+    )
+});
+```
+
+- `HostWake` 可克隆、可跨线程；`wake()` 合并多次唤醒，宿主回调里一次排空队列；
+- `AppHost::open_window(options, app)` 在宿主线程上建窗口并显示，不依赖已有的窗口；
+- `AppHost::quit()` 退出消息循环；关掉所有窗口后循环也会退出；
+- 回调里可以调用 `WindowId::show` / `hide` / `focus` / `close` 操作已经建出来的窗口。
 
 ### 5.1 移动窗口的三种方式
 
