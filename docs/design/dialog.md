@@ -53,6 +53,8 @@ let text = input.show();             // String
 | `button_background_hovered` | 主题按钮悬停填充色 | 悬停时按钮底色 |
 | `button_text_color_hovered` | 主题按钮悬停文字色 | 悬停时按钮文字颜色 |
 | `button_border_hovered` | 主题按钮悬停边框色 | 悬停时按钮边框颜色 |
+| `button_height` | 主题按钮高度 | 对话框按钮高度（点） |
+| `input_height` | 主题单行编辑框高度 | 对话框里单行编辑框的固定高度（点）；`None` 按字体行高 |
 | `use_window_animation` | `false` | 是否启用对话框高度动画：出现 1 → 目标高度，关闭前缩回 1 再销毁 |
 | `window_animation_time` | `220` | 高度动画时长（毫秒），出现与收起共用 |
 
