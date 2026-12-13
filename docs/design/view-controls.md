@@ -336,6 +336,8 @@ pub struct DropDownButtonStyle {
   `reposition(ctx)`、`close()`；`take_changed()` 读取用户是否改过颜色。
 - `QuickFontBox::new(name)`；`selection() -> FontSelection` / `set_selection(FontSelection)`、
   同样的 `view` / `sync` / `handle` / `reposition` / `close` / `take_changed`。
+- `QuickColorBox::view` 主按钮左边固定画一个 30pt 实色预览框：连续曲率圆角 8、1 物理像素黑边，
+  外框吸附到物理像素，内部填充当前颜色；颜色变化由同一份 `Rgba` 状态驱动。
 - 颜色 / 字体的辅助窗口由控件调用 `Context::open_window` 打开；主窗口移动 / 缩放后调
   `reposition`，失焦 / Esc / 关窗时关闭。
 - `AppLayout` 的 JSON 节点是 `color_box` / `font_box`，应用不需要自己注册 `custom`；
