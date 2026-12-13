@@ -95,6 +95,13 @@ pub trait Application {
 - 用户拖拽改变窗口大小后，新高度会作为下次出现动画的目标；最大化时不播动画。
 - 缺省 `false`，行为与之前一致（窗口直接以目标尺寸出现、关闭立即销毁）。
 
+### 2.1.2 关闭透明淡出
+
+不需要高度动画的窗口（例如设置页的「下载其他词典」）可以在 `update` 里调 `ctx.set_close_fade(true)`：
+关闭时窗口壳在 220ms 内把不透明度从当前值线性淡到 0，再销毁窗口。标题栏 `×`、`Context::close()` 与
+Alt+F4 都走同一条路；淡出期间再收到关闭请求不会重新开始。出现时的淡入由应用自己用
+`ctx.set_opacity` 逐帧推进，和 `WindowOptions::opacity = 0.0` 配合；这条路径不改窗口高度。
+
 ### 2.2 `Context`
 
 `Context` 是 `update` / `view` 期间能碰的那点东西：
@@ -107,6 +114,7 @@ pub trait Application {
 - `request_redraw()`、`close()`、`minimize()`、`toggle_maximize()`；
 - `show()` / `hide()`（托盘「显示 / 隐藏」用）；
 - `set_mask(Option<WindowMask>)`；
+- `set_opacity(0.0 - 1.0)`：应用自己逐帧淡入 / 淡出；`set_close_fade(true)`：关闭时由窗口壳做 220ms 透明淡出；
 - `dispatcher()` / `take_user_events()` / `post(value)`：后台任务投递，见 2.2.1；
 - `open_window(WindowOptions, app) -> Option<WindowId>`。
 
