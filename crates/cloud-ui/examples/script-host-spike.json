@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "window": {
+    "title": "Script Host Spike",
+    "size": [640, 420],
+    "minimum_width": 480,
+    "minimum_height": 320,
+    "title_bar": true,
+    "caption_height": 36,
+    "corner_radius": 8,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 12, "padding": 16 },
+    "children": [
+      {
+        "type": "label",
+        "text": "独立线程 Cloud UI 脚本宿主 spike",
+        "style": "muted"
+      },
+      {
+        "type": "text_edit",
+        "name": "title",
+        "text": "spike"
+      },
+      {
+        "type": "list_box",
+        "name": "notes",
+        "height": 180,
+        "items": [
+          "第一项 · 点我",
+          "第二项 · 点我",
+          "第三项 · 点我"
+        ]
+      },
+      { "type": "label", "text": "{{status}}" },
+      {
+        "type": "text_button",
+        "name": "close",
+        "text": "关闭"
+      }
+    ]
+  }
+}
