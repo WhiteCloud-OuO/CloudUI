@@ -740,6 +740,12 @@ LayoutEvent::FontChanged { name, selection }       // selection: FontSelection
 `ButtonClicked` / `CheckBoxChanged` / `SwitchChanged` / `RadioButtonChanged` /
 `NumericSlideRailChanged`。
 
+节点可以写 `events` 表声明处理器名：`"events": { "clicked": "on_save", "text_changed": "on_title" }`。
+`AppLayout` 只负责索引，不直接调用脚本；应用收到 `LayoutEvent` 后用
+`layout.handler(control, "clicked")` 取到对应的处理器名，再决定怎么分发。事件名沿用旧脚本窗口的
+`clicked` / `mouse_clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
+`focused` / `unfocused` / `key_pressed` 等写法。
+
 焦点转移与滚动跳转：
 
 ```rust
