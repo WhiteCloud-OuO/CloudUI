@@ -2991,6 +2991,7 @@ mod tests {
             shape: ButtonShape::RoundRect { radius: 3.0 },
             svg: svg.to_owned(),
             svg_size: (20.0, 20.0),
+            icon_size: None,
             normal: ButtonColors {
                 background: Color::rgb(0, 255, 0),
                 svg: Color::rgb(0, 0, 0),
@@ -3421,6 +3422,7 @@ mod tests {
             shape: ButtonShape::RoundRect { radius: 3.0 },
             svg: String::new(),
             svg_size: (80.0, 40.0),
+            icon_size: None,
             normal: colors,
             hovered: colors,
             pressed: colors,
