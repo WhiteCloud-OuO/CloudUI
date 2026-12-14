@@ -80,6 +80,7 @@ run_native(options, App { layout, ... })?;
 | `title_bar` | `true` | 是否画自绘标题栏 |
 | `caption_height` | 标题栏开启时 36 | 标题栏拖动区高度（点） |
 | `corner_radius` | 8 | 窗口圆角（点） |
+| `background` | 主题 `background` | 整窗背景色（标题栏透明叠在它上面）；`#RRGGBB` / `#AARRGGBB` |
 | `show_close` | **必填** | 是否显示关闭按钮 |
 | `show_maximize` | **必填** | 是否显示最大化 / 还原按钮 |
 | `show_minimize` | **必填** | 是否显示最小化按钮 |
