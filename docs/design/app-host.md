@@ -58,6 +58,7 @@ pub trait Application {
 | `show_minimize` | `true` | 是否显示标题栏最小化按钮 |
 | `allow_resize` | `false` | 是否允许鼠标拖拽窗口边缘改变尺寸 |
 | `top_most` | `false` | 置顶 |
+| `no_activate` | `false` | 创建时不抢焦点（`WS_EX_NOACTIVATE` + 点击不激活）；工具面板可用 `Context::set_no_activate` 临时切换 |
 | `movable` | `true` | 是否允许用户拖动窗口；`false` 时忽略标题栏拖动与系统菜单移动 |
 | `shadow` | `true` | 是否在内容四周画阴影白边 |
 | `corner_radius` | `8.0` | 窗口圆角（点），同时写进主题 |
@@ -112,7 +113,7 @@ Alt+F4 都走同一条路；淡出期间再收到关闭请求不会重新开始�
 - `shadow_margin()`：内容区四周的阴影留白（物理像素）；
 - `region_screen_rect(name)`：上一帧某个区域在屏幕上的矩形（物理像素），辅助窗口定位用；
 - `request_redraw()`、`close()`、`minimize()`、`toggle_maximize()`；
-- `show()` / `hide()`（托盘「显示 / 隐藏」用）；
+- `show()` / `hide()`（托盘「显示 / 隐藏」用）；`set_no_activate(bool)`（临时去掉 / 恢复 `WS_EX_NOACTIVATE`）；
 - `set_mask(Option<WindowMask>)`；
 - `set_opacity(0.0 - 1.0)`：应用自己逐帧淡入 / 淡出；`set_close_fade(true)`：关闭时由窗口壳做 220ms 透明淡出；
 - `dispatcher()` / `take_user_events()` / `post(value)`：后台任务投递，见 2.2.1；

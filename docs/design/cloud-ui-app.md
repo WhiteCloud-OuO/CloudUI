@@ -20,7 +20,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 `run_native(WindowOptions, app)` 在 UI 线程上建窗口并跑消息循环：
 
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`；
-- `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、窗口位置与移动（绝对 / 相对 / 锚定其它窗口）、`region_screen_rect(name)`、`shadow_margin()`；
+- `Context`：事件、客户区尺寸、DPI、`request_redraw`、`close`、`hwnd`、窗口位置与移动（绝对 / 相对 / 锚定其它窗口）、`region_screen_rect(name)`、`shadow_margin()`、`set_no_activate(bool)`；
 - `AppEvent`：尺寸 / 移动 / 鼠标 / 滚轮 / 键盘 / 字符 / 焦点 / 文本编辑 / 托盘 / 各控件事件；
 - `WindowOptions`：尺寸、首帧可见界面位置（`position`，不含阴影白边）、位置记忆文件（`remember_position`）、每一维的最小尺寸（缺省用创建时的宽 / 高）、窗口按钮显示开关、缩放开关、`top_most`、`movable`、阴影、圆角、自绘标题栏高度、托盘、蒙版、`RenderSettings`。
 
