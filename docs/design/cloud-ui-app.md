@@ -69,7 +69,9 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - 文件打开 / 保存对话框当前**不内置**：设置程序暂时使用系统 `IFileOpenDialog` / `IFileSaveDialog`。自绘方案见 [`self-drawn-file-dialog.md`](self-drawn-file-dialog.md)，尚未实现。
 - 对话框 / 辅助窗口共用 `AuxiliaryWindowTemplate`，所有权、焦点、模态、拖拽、蒙版由模板管理；
 - `auxiliary` 资产模型、`independent_window_template` 的资产 / 焦点桥接保留通用部分；本仓库没有 IME 的键位映射 / 候选窗资产；
-- 辅助窗口可以 `Asset::set_document` 换内容，也可以作为下拉式列表的独立列表窗口（见 `view-controls.md`）。
+- 辅助窗口可以 `Asset::set_document` 换内容，也可以 `Asset::set_key_map` / `set_symbol_key_map` 画
+  `cloud_ui_render::KeyMapLayout`（键位映射参考 / 符号窗口；`cloudime-platform` 等方案类型由调用方在
+  自己的仓库里适配，本仓库不依赖平台）；也可以作为下拉式列表的独立列表窗口（见 `view-controls.md`）。
 
 ## 应用布局
 
