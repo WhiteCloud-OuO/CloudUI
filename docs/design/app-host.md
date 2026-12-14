@@ -242,7 +242,7 @@ std::thread::spawn(move || {
 
 - `HostWake` 可克隆、可跨线程；`wake()` 合并多次唤醒，宿主回调里一次排空队列；
 - `AppHost::open_window(options, app)` 在宿主线程上建窗口并显示，不依赖已有的窗口；
-- `AppHost::quit()` 退出消息循环；关掉所有窗口后循环也会退出；
+- `AppHost::quit()` 退出消息循环；关掉所有窗口**不会退出**，之后仍可在回调里 `open_window`（`run_native` 仍是所有窗口关闭后退出）；
 - 回调里可以调用 `WindowId::show` / `hide` / `focus` / `close` 操作已经建出来的窗口。
 
 ### 5.1 移动窗口的三种方式
