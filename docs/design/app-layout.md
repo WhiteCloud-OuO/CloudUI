@@ -260,7 +260,9 @@ run_native(options, App { layout, ... })?;
 { "type": "check_box", "name": "remember", "value": "{{remember}}" }
 { "type": "switch", "name": "enabled", "value": "{{enabled}}" }
 { "type": "numeric_slide_rail", "name": "volume", "width": 160, "minimum": 0, "maximum": 100, "value": "{{volume}}" }
-{ "type": "button_slide_rail", "name": "nav", "list": ["输入", "候选", "词库"], "selected": 0, "width": "100%", "height": 44 }
+{ "type": "text_button", "name": "styled", "text": "花体", "font_size": 15, "background": "surface_alt", "text_color": "text", "selected": "{{style_selected.0}}", "selected_background": "accent", "selected_text_color": "accent_text" }
+{ "type": "button_slide_rail", "name": "nav", "list": ["输入", "候选", "词库"], "selected": 0, "width": "100%", "height": 44, "padding": 3, "gap": 2, "radius": 4 }
+{ "type": "tile_grid", "name": "glyphs", "items": "{{glyphs}}", "grid_width": 456, "grid_height": 403, "tile_size": 28, "padding": 12 }
 { "type": "hint_box", "name": "hint", "hint_text": "字段的详细说明，鼠标悬停时显示", "hint_text_font": { "name": "Microsoft YaHei", "size": 14, "style": "normal" } }
 { "type": "drop_down_button", "name": "menu", "text": "{{menu_text}}", "expanded": "{{menu_open}}" }
 { "type": "image", "src": "preview.png", "width": 240 }
@@ -272,7 +274,7 @@ run_native(options, App { layout, ... })?;
 |---|---|---|
 | `text` / `label` | `text` | 单行文字；`style`：`normal`（缺省）/ `muted` / `title` |
 | `text_block` | `text` | 多行文字；`auto_wrap` 缺省 `true`，`max_lines` 缺省 `0`（不限），`ellipsis` 缺省 `true` |
-| `text_button` / `button` | `name`、`text` | `name` 是 `AppEvent::RegionClicked` 收到的区域名；`enabled` 缺省 true，禁用后转灰且不进入焦点顺序 |
+| `text_button` / `button` | `name`、`text` | 点击派发 `LayoutEvent::ButtonClicked { name }`（同时保留 `RegionClicked`）；`enabled` 缺省 true，禁用后转灰且不进入焦点顺序。还支持 `font_size`（> 0）、`background` / `hover_background` / `text_color` / `hover_text_color`、`selected`（bool 或绑定）、`selected_background` / `selected_text_color`；颜色字段支持主题 token 与 `#RRGGBB` / `#AARRGGBB`，未写的沿用 `Theme::button()`，`selected == true` 时用选中配色 |
 | `text_edit` | `name` | 单行编辑框；`text` 为初始文本，`text_type` 选择文本类型（见下表） |
 | `text_box` | `name` | 多行编辑框；`height` 缺省 80，`auto_wrap` 可绑定，`tab_key_function` 控制 Tab 行为 |
 
@@ -280,11 +282,11 @@ run_native(options, App { layout, ... })?;
 
 | 字段 | 说明 |
 |---|---|
-| `color` | 主题色 token：`text` / `muted` / `accent` / `accent_text` / `background` / `surface` / `surface_alt` / `border` / `danger` / `warning` / `card` / `divider`，或 `#RRGGBB` / `#AARRGGBB` |
-| `size` | 字号（点），必须大于 0 |
+| `color` | 主题色 token：`text` / `muted` / `accent` / `accent_text` / `background` / `surface` / `surface_alt` / `border` / `danger` / `warning` / `card` / `divider`，或 `#RRGGBB` / `#AARRGGBB`，也可写 `{{path}}` 绑定到同样写法的字符串 |
+| `size` | 字号（点），必须大于 0；可写数字或 `{{path}}` 绑定 |
 | `weight` | 字重 100–900；`label` 非 400 时走 `StyledText` 输出 |
 | `italic` | 是否斜体 |
-| `font_family` | 字体名；缺省跟随 `style` / 主题 |
+| `font_family` | 字体名；缺省跟随 `style` / 主题；可写 `{{path}}` 绑定 |
 | `line_spacing` | 仅 `text_block`：行间额外间距（点） |
 
 示例：
@@ -306,6 +308,7 @@ run_native(options, App { layout, ... })?;
 | `placeholder` | 空 | 正文与组合串都为空时显示的提示文字 |
 | `max_length` | 不限 | 按 grapheme 计算的最大长度 |
 | `keep_selection_on_blur` | `false` | 取消焦点时是否保留选中文本；`false` 时取消选中、只留光标 |
+| `background` | 主题内底色 | 仅 `text_edit`：编辑框内部填充色，主题 token 或 `#RRGGBB` / `#AARRGGBB` |
 | `selection_background` | 主题高亮色 | 选中文本的背景色，`#AARRGGBB` 或 `#RRGGBB` |
 | `selection_color` | 白色 | 选中文本的字色，`#AARRGGBB` 或 `#RRGGBB` |
 | `opacity` | `1.0` | 整个编辑框（边框 / 背景 / 文字 / 光标）的不透明度，`0.0` - `1.0` |
@@ -318,7 +321,8 @@ run_native(options, App { layout, ... })?;
 | `radio_button_with_label` | `name`、`text` | 单选按钮 + 静态文字；`group` / `index` / `value` / `enabled` 同 `radio_button`，整行可点击选中；标签同样按可用宽度截断 |
 | `switch_with_label` | `name`、`text` | 开关 + 静态文字；`value` / `enabled` 同 `switch`，整行可点击切换；标签同样按可用宽度截断 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字，`enabled` 可绑定 bool |
-| `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true，`text_size` 可选（大于 0，缺省取主题）；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
+| `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true，`text_size` 可选（数字或绑定，大于 0，缺省取主题），`padding` / `gap` / `radius` / `thumb_inset` 可选（非负，缺省取主题）；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
+| `tile_grid` | `name`、`items`、`grid_width`、`grid_height`、`tile_size` | 数据驱动方格（详见 3.13）；`items` 是项数组或 `{{path}}` 绑定，尺寸字段可写数字或绑定 |
 | `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` 覆盖提示文本颜色；`hint_text_font` 是字体对象 `{ name, size, style }`（`style`：`normal` / `bold` / `italic` / `bold_italic`）；`shape_color` 可选，缺省 `#FF333333` |
 | `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`enabled` / `expanded` 可绑定 bool |
 | `image` | `src` 或 `name` | 静态位图；`src` 是相对当前布局文件的路径或 `{{path}}` 文本绑定，`name` 引用 `AppLayout::set_image` 注册的运行时位图。缺省按像素自然尺寸（按 DPI 折算成点），可用通用 `width` / `height` 覆盖；位图拉伸到节点矩形。支持 PNG / JPEG / BMP / GIF / WebP / TIFF / HEIF 等已接入解码器的格式 |
@@ -751,10 +755,102 @@ LayoutEvent::FontChanged { name, selection }       // selection: FontSelection
 
 ```rust
 layout.focus("theme-name");          // 按名字把焦点移到编辑框 / 控件
+layout.blur();                       // 清掉文本 / 控件焦点并广播失焦事件
 layout.scroll_offset("page-theme");  // 当前垂直偏移
 layout.set_scroll_offset("page-theme", 320.0);
 layout.scroll_by("page-theme", -40.0);
 ```
+
+### 3.12 篮子 `basket`
+
+```json
+{
+  "type": "basket",
+  "name": "drop",
+  "height": 160,
+  "max_capacity": 1,
+  "filter": ["txt", "md"],
+  "border_color": "border",
+  "border_width": 1,
+  "border_dash": true,
+  "fill_color": "surface",
+  "text": "把文件拖到这里",
+  "text_color": "muted",
+  "text_font": { "name": "Microsoft YaHei", "size": 14, "style": "normal" },
+  "events": { "files_dropped": "on_files_dropped" }
+}
+```
+
+`.basket` 控件接收外部拖放的文件：`max_capacity` 缺省 `1`（`0` = 禁用）、`filter` 是扩展名列表
+（缺省空 = 接受所有文件）、`border_dash` 缺省 `true`；`text` 支持 `{{path}}` 绑定。文件占用、唯一
+标识符、三种读写方式、方法（`discard` / `reload` / `clear` / `clone_to_file` / `pick_up` / `read_file` /
+`save_file` / `synchronize`）、异常与警告事件详见 [`basket.md`](basket.md)。`AppLayout` 的便捷接口：
+
+```rust
+layout.basket(name);                    // Option<&Basket>
+layout.basket_mut(name);                // Option<&mut Basket>
+layout.basket_files(name);              // Option<Vec<BasketFileInfo>>
+layout.basket_picked(name);             // Option<String>
+layout.basket_discard(name, id, save)?;
+layout.basket_reload(name, id)?;
+layout.basket_clear(name, save)?;
+layout.basket_clone_to_file(name, id, path)?;
+layout.basket_pick_up(name, id)?;
+layout.basket_read_file(name, mode)?;
+layout.basket_save_file(name, mode, data)?;
+layout.basket_synchronize(name, id)?;
+```
+
+`LayoutEvent::BasketFilesDropped { name, files }` 在文件被收下时发出；
+`LayoutEvent::BasketWarning { name, path, message }` 在文件因被占用等原因忽略时发出。
+
+### 3.13 方格 `tile_grid`
+
+`tile_grid` 是数据驱动的文字方格控件：后端每帧给出每格的文字、逻辑坐标、字体槽与选中态，
+控件按 `grid_width × grid_height` 等比缩放到自身区域（扣除 `padding`）并居中。普通符号格
+的画布底色 / 悬停强调色描边、控制格的次要底色 / 选中强调色配色都取自主题 `Theme::tile_grid()`；
+悬停时背景、文字与边框使用与 `text_button` 相同的 120ms 过渡（由 `Document.animating` 驱动重绘）。
+
+```json
+{
+  "type": "tile_grid",
+  "name": "glyphs",
+  "items": "{{glyphs}}",
+  "grid_width": 456,
+  "grid_height": 403,
+  "tile_size": 28,
+  "padding": 12,
+  "text_size": null
+}
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `name` | 必填 | 控件名，全页唯一 |
+| `items` | 必填 | 项数组或 `{{path}}` 绑定到数组；每项字段见下 |
+| `grid_width` / `grid_height` | 必填 | 逻辑坐标系尺寸（正数或数字绑定） |
+| `tile_size` | 必填 | 每格在逻辑坐标系里的边长（正数或数字绑定） |
+| `padding` | 0 | 控件外圈留白（非负数或数字绑定） |
+| `text_size` | 自动 | 显式字号（正数或数字绑定）；缺省按格宽自动计算 |
+| `hover_background` / `hover_border` / `hover_text` | 主题 | 普通符号格悬停时的填充色、描边色与文字色；支持主题 token 或颜色字符串，未写沿用 `Theme::tile_grid()` |
+
+每个项是对象：
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `text` | 必填 | 格子文字 |
+| `x` / `y` | 必填 | 逻辑坐标左上角（`grid_width × grid_height` 坐标系） |
+| `slot` | `"candidate"` | 字体槽：`"candidate"`（普通符号）或 `"item_number"`（框线等专用字族） |
+| `selected` | `false` | 控制格是否选中 |
+| `kind` | `"glyph"` | `"glyph"` 普通符号格；`"control"` 控制格（选中用强调色） |
+
+每格注册区域 `"{name}.tile_grid.{index}"`，并产生：
+
+- `LayoutEvent::TileGridClicked { name, index }`：左键点击格子；
+- `LayoutEvent::TileGridSecondaryClicked { name, index }`：右键点击格子（先于应用原始 `MouseButton` 事件处理；点在文本编辑框上时仍由编辑框右键菜单优先）；
+- `LayoutEvent::TileGridHovered { name, index }`：悬停格变化，`index: None` 表示指针离开全部格子；同一格不重复发事件。
+
+`tile_grid` 不是可聚焦控件（不进 Tab 顺序），`selected` 完全由后端 data 控制；点击只发事件。
 
 ## 4. 状态归属、生命周期与事件
 
@@ -763,7 +859,7 @@ layout.scroll_by("page-theme", -40.0);
 | 状态 | 归属 | 通道 |
 |---|---|---|
 | 滚动偏移、滚动条拖动、弹出窗、动画 | `AppLayout` | 内部状态，不进 data |
-| `list_box` 单选 / 复选、ComboBox 选中 / 文字、CalendarBox 日期 | `AppLayout` | `LayoutEvent` + getter / setter |
+| `list_box` 单选 / 复选、ComboBox 选中 / 文字、CalendarBox 日期、`basket` 文件占用 / 内存缓冲 | `AppLayout` | `LayoutEvent` + getter / setter |
 | ActivePanel 位置 / 尺寸 / 收缩 / 可见性 / 滚动、子页面实例 | `AppLayout` | `LayoutEvent` + getter / setter / `subpage` |
 | `text_edit` / `text_box` 文本 | 后端 | data 绑定 + `LayoutEvent::TextChanged` |
 | radio / check / switch / slide | 后端 | data 绑定 + `LayoutEvent::{CheckBoxChanged, SwitchChanged, RadioButtonChanged, NumericSlideRailChanged}` |
@@ -794,6 +890,9 @@ fn update(&mut self, ctx: &mut Context) {
             LayoutEvent::ColorChanged { name, color } => { /* ... */ }
             LayoutEvent::FontChanged { name, selection } => { /* ... */ }
             LayoutEvent::ButtonClicked { name } => { /* ... */ }
+            LayoutEvent::TileGridClicked { name, index } => { /* ... */ }
+            LayoutEvent::TileGridSecondaryClicked { name, index } => { /* ... */ }
+            LayoutEvent::TileGridHovered { name, index } => { /* ... */ }
             LayoutEvent::CheckBoxChanged { name, value } => { /* ... */ }
             LayoutEvent::SwitchChanged { name, value } => { /* ... */ }
             LayoutEvent::RadioButtonChanged { name, group, index, value } => { /* ... */ }
@@ -802,6 +901,8 @@ fn update(&mut self, ctx: &mut Context) {
             LayoutEvent::ControlStep { name, delta } => { /* ... */ }
             LayoutEvent::FocusChanged { name, focused } => { /* ... */ }
             LayoutEvent::ActivePanelChanged { name, x, y, width, height, collapsed } => { /* ... */ }
+            LayoutEvent::BasketFilesDropped { name, files } => { /* ... */ }
+            LayoutEvent::BasketWarning { name, path, message } => { /* ... */ }
         }
     }
 }
@@ -840,7 +941,8 @@ self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
 
 绑定**默认严格**：
 
-- 文本绑定要求字符串，bool 绑定要求布尔值，数字绑定要求数字；缺失或类型错误都算错误；
+- 文本绑定要求字符串，bool 绑定要求布尔值，数字绑定要求数字，颜色绑定要求能解析为主题 token / `#RRGGBB` / `#AARRGGBB` 的字符串；
+  缺失或类型错误都算错误；
 - 启动 / 测试可调用：
   ```rust
   layout.validate_data(&data)?;
@@ -848,8 +950,10 @@ self.layout.build(&mut view, &theme, &data, ctx.is_maximized());
   一次返回全部 `BindingError`；
 - `build` 在 debug 构建里会做同样校验并断言；release 记录 `tracing::error!` 后继续绘制；
 - JSON 里未知字段直接报错，不会静默忽略；
-- `list_box` / `scrollable_page` / `combo_box` / `calendar_box` / `active_panel` / `custom`
+- `list_box` / `scrollable_page` / `combo_box` / `calendar_box` / `basket` / `tile_grid` / `active_panel` / `custom`
   的名字必须唯一。
+- 集合绑定：`list_box.items`、`combo_box.items`、`table.header`、`table.rows`、`tile_grid.items`
+  都可以写 `{{path}}` 指向 data 里的数组，每帧读取并按严格校验检查元素形状。
 
 demo 的 data 用 `#[derive(Serialize)]` 结构体生成，再由测试调用 `validate_data`，避免手写
 `json!` 时字段名和 JSON 绑定对不上。
@@ -859,7 +963,7 @@ demo 的 data 用 `#[derive(Serialize)]` 结构体生成，再由测试调用 `v
 ## 6. 与完整页面树的关系
 
 本文件描述的是**应用侧布局子集**：容器 / 基础控件 / 列表盒 / 可滚动页面 / 下拉框 /
-日期框 / 颜色框 / 字体框 / 表格 / 图片 / `active_panel` 浮层，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
+日期框 / 颜色框 / 字体框 / 表格 / 图片 / `basket` 篮子控件 / `tile_grid` 方格 / `active_panel` 浮层，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
 responsive、子页面、数据上下文、状态值等）见 [`ui-layout.md`](ui-layout.md)；
 它目前由脚本侧使用，应用宿主的 JSON 加载器还没有接全部节点类型，遇到不支持的节点会明确报错。
 

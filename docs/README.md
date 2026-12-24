@@ -24,6 +24,7 @@
 | [design/windows.md](design/windows.md) | 自绘窗口模型：独立窗口 / 辅助窗口、所有权、桥接、焦点、资产克隆与窃取、渲染与区域 |
 | [design/app-host.md](design/app-host.md) | 独立应用宿主：`run_native`、窗口选项、标题栏、多窗口、蒙版、托盘、控件层与主题 |
 | [design/app-layout.md](design/app-layout.md) | 应用布局文件：前端 JSON + 后端 Rust 的分离、文件结构、节点、复合控件状态与事件、数据绑定与加载 API |
+| [design/basket.md](design/basket.md) | 篮子（`basket`）动态控件：文件拖放、占用与唯一标识符、三种读写方式、方法、属性、事件与异常 |
 | [design/dialog.md](design/dialog.md) | 内置对话框：类与属性、消息对话框、文本输入对话框、同步模态、拖拽与输入屏蔽 |
 | [design/self-drawn-file-dialog.md](design/self-drawn-file-dialog.md) | 自绘文件打开 / 保存对话框（未来方案）：范围、API、模块、状态、交互、文件系统、异步加载与分阶段实施 |
 | [design/self-drawn-text-edit.md](design/self-drawn-text-edit.md) | 自绘文本编辑框：编辑核心、状态归属、焦点 / 事件、IME 桥、渲染与迁移阶段 |

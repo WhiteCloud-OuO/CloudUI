@@ -14,6 +14,7 @@ members = [
     "apps/text_edit-text_box",
     "apps/settings-demo",
     "apps/hint-box",
+    "apps/basket",
     "apps/picture-box",
     "apps/message-dialogs",
     "apps/window-animation",

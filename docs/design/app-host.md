@@ -171,6 +171,7 @@ for event in ctx.take_user_events() {
 | `Text(String)` | 字符输入 |
 | `Tray(TrayEvent)` | 托盘单击 / 双击 / 右键 / 菜单项 |
 | `Focused(bool)` | 窗口获得 / 失去焦点 |
+| `FilesDropped { x, y, paths }` | 外部文件被拖放进窗口；`(x, y)` 是内容坐标（点），`paths` 是拖入路径 |
 
 ## 3. 无边框分层窗口
 
@@ -181,6 +182,9 @@ for event in ctx.take_user_events() {
 - 阴影复用渲染器的 `Shadow::panel()`；圆角与窗口背景同一套几何；
 - 阴影白边内的 `WM_NCHITTEST` 回 `HTTRANSPARENT`，点到阴影等于点穿；
 - 输入坐标统一减去白边再按 DPI 缩放；
+- 窗口创建时调用 `DragAcceptFiles(hwnd, true)` 接收拖放文件，并为提权场景放行
+  `WM_DROPFILES` / `WM_COPYDATA` / `WM_COPYGLOBALDATA`；`WM_DROPFILES` 取出的客户区坐标同样
+  减去白边并按 DPI 换算成内容点，派发 `AppEvent::FilesDropped`；
 - 最大化时阴影白边按 0 处理，内容贴满工作区；还原后恢复；
 - `allow_resize = true` 时补 `WS_THICKFRAME`，同时 `WM_NCCALCSIZE` 清零非客户区，
   不出现系统边框；`WM_NCHITTEST` 在内容区四边 / 四角（6 点，按 DPI 缩放）返回

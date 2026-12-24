@@ -16,6 +16,8 @@ struct P0Data {
     numeric_text: String,
     page_height: f32,
     canvas_text: String,
+    tiles: Vec<serde_json::Value>,
+    tile_status: String,
 }
 
 pub(crate) struct P0Demo {
@@ -24,6 +26,8 @@ pub(crate) struct P0Demo {
     combo_status: String,
     calendar_status: String,
     canvas_clicks: u32,
+    tile_selected: bool,
+    tile_status: String,
     pointer: Option<(f32, f32)>,
 }
 
@@ -67,6 +71,8 @@ impl P0Demo {
             combo_status: "未选择".to_owned(),
             calendar_status: "2026-11-15".to_owned(),
             canvas_clicks: 0,
+            tile_selected: true,
+            tile_status: "悬停 / 左键 / 右键试试".to_owned(),
             pointer: None,
         })
     }
@@ -117,6 +123,27 @@ impl P0Demo {
             self.calendar_status = date.to_iso();
         }
     }
+
+    fn on_tile_layout_event(&mut self, event: &LayoutEvent) {
+        match event {
+            LayoutEvent::TileGridClicked { name, index } if name == "p0-tiles" => {
+                if *index == 2 {
+                    self.tile_selected = !self.tile_selected;
+                }
+                self.tile_status = format!("左键格子 {index}");
+            }
+            LayoutEvent::TileGridSecondaryClicked { name, index } if name == "p0-tiles" => {
+                self.tile_status = format!("右键格子 {index}");
+            }
+            LayoutEvent::TileGridHovered { name, index } if name == "p0-tiles" => {
+                self.tile_status = match index {
+                    Some(index) => format!("悬停格子 {index}"),
+                    None => "指针离开方格".to_owned(),
+                };
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Application for P0Demo {
@@ -141,6 +168,7 @@ impl Application for P0Demo {
             }
             self.on_combo_layout_event(&event);
             self.on_calendar_layout_event(&event);
+            self.on_tile_layout_event(&event);
         }
     }
 
@@ -154,6 +182,8 @@ impl Application for P0Demo {
             numeric_text: format!("值：{}", self.numeric),
             page_height: (height - 210.0).max(260.0),
             canvas_text: format!("自绘面板点击：{} 次", self.canvas_clicks),
+            tiles: tile_demo_items(self.tile_selected),
+            tile_status: self.tile_status.clone(),
         })
         .expect("序列化 P0 数据失败");
 
@@ -166,6 +196,29 @@ impl Application for P0Demo {
             .build(&mut view, &theme, &data, ctx.is_maximized());
         view.build_with_shaper(ctx)
     }
+}
+
+fn tile_demo_items(selected: bool) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({ "text": "甲", "x": 0, "y": 0 }),
+        serde_json::json!({ "text": "┌", "x": 15, "y": 0, "slot": "item_number" }),
+        serde_json::json!({
+            "text": "无",
+            "x": 70,
+            "y": 0,
+            "kind": "control",
+            "selected": selected
+        }),
+        serde_json::json!({ "text": "✿", "x": 0, "y": 15 }),
+        serde_json::json!({ "text": "♥", "x": 15, "y": 15 }),
+        serde_json::json!({
+            "text": "浊゛",
+            "x": 70,
+            "y": 15,
+            "kind": "control",
+            "selected": false
+        }),
+    ]
 }
 
 #[cfg(test)]
@@ -183,6 +236,8 @@ mod tests {
             numeric_text: "值：42".to_owned(),
             page_height: 990.0,
             canvas_text: "自绘面板点击：0 次".to_owned(),
+            tiles: tile_demo_items(true),
+            tile_status: "悬停 / 左键 / 右键试试".to_owned(),
         })
         .expect("序列化 P0 数据失败");
         p0.layout
@@ -198,6 +253,12 @@ mod tests {
                 .iter()
                 .any(|region| region.name == "p0-canvas/click"),
             "custom 画布应注册命中区域"
+        );
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "p0-tiles.tile_grid.0")
         );
     }
 }

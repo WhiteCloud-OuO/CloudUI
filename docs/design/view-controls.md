@@ -344,6 +344,18 @@ pub struct DropDownButtonStyle {
   读值用 `color_box_color(name)` / `font_box_selection(name)`，变化事件是
   `LayoutEvent::ColorChanged` / `FontChanged`。
 
+## 10.1 `basket`（篮子，动态控件）
+
+`view::BasketStyle` + `View::basket(style, geometry)` 只负责画外观（圆角矩形填充、实线 / 虚线圆角边框、
+居中提示文字），并把控件窗口矩形写入共享的 `Rc<Cell<Rect>>` 供 `AppLayout` 做拖放命中：
+
+- 填充色、边框色 / 宽度 / 是否虚线、文字 / 颜色 / 字体（`BasketFont`）都来自样式；`enabled == false`
+  时整体按亮度转灰并压到一半透明度。
+- 实线边框复用 `ring_path`（连续曲率圆角）；虚线沿圆角矩形周长按约 6 物理像素实线 + 4 物理像素空白
+  切成 `Element::Line` 小段。
+- 文件占用、唯一标识符、读写、方法、属性与事件见 [`basket.md`](basket.md)；`AppLayout` 的 JSON
+  节点是 `basket`，不需要应用注册 `custom`。
+
 ## 11. 主题
 
 `view::Theme` 目前只有 `Theme::default()`；颜色字段包括

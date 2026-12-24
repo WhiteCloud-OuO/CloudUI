@@ -1,0 +1,20 @@
+[package]
+name = "basket-demo"
+description = "cloud-ui 篮子（basket）动态控件 demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "basket-demo"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cloud-ui.workspace = true
+cloud-ui-render.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
