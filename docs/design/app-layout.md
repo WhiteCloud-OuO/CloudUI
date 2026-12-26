@@ -343,6 +343,7 @@ run_native(options, App { layout, ... })?;
 `slider_color` 缺省跟随 `border_color`。
 
 单行 `text_edit` 的总高度由所选字体的行高决定：行高 + 上下各一份「边框宽度 + 圆角半径」；
+编辑框边框线宽按**物理像素**解释（缺省 1px，不随窗口 DPI 缩放），绘制时四边吸附到整像素，150% / 200% 下也保持同样粗细；
 `text_box` 仍用 `height` 指定总高度，文本类型固定为富文本（接受 emoji）。
 
 `text_box` 的 `tab_key_function` 控制 Tab 键：
