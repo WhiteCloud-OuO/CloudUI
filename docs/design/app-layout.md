@@ -324,7 +324,7 @@ run_native(options, App { layout, ... })?;
 | `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true，`text_size` 可选（数字或绑定，大于 0，缺省取主题），`padding` / `gap` / `radius` / `thumb_inset` 可选（非负，缺省取主题）；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
 | `tile_grid` | `name`、`items`、`grid_width`、`grid_height`、`tile_size` | 数据驱动方格（详见 3.13）；`items` 是项数组或 `{{path}}` 绑定，尺寸字段可写数字或绑定 |
 | `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` 覆盖提示文本颜色；`hint_text_font` 是字体对象 `{ name, size, style }`（`style`：`normal` / `bold` / `italic` / `bold_italic`）；`shape_color` 可选，缺省 `#FF333333` |
-| `drop_down_button` | `name`、`text` | 下拉按钮；`width`、`editable`，`enabled` / `expanded` 可绑定 bool |
+| `drop_down_button` | `name`、`text` | 下拉按钮；`width`（点，缺省 180）、`editable`，`enabled` / `expanded` 可绑定 bool |
 | `image` | `src` 或 `name` | 静态位图；`src` 是相对当前布局文件的路径或 `{{path}}` 文本绑定，`name` 引用 `AppLayout::set_image` 注册的运行时位图。缺省按像素自然尺寸（按 DPI 折算成点），可用通用 `width` / `height` 覆盖；位图拉伸到节点矩形。支持 PNG / JPEG / BMP / GIF / WebP / TIFF / HEIF 等已接入解码器的格式 |
 | `flex_spacer` | — | 把同一行后续控件推到右侧 |
 | `spacer` | — | `width` / `height` 缺省 0 |

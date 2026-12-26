@@ -8,8 +8,10 @@
 
 ## 1. 共同约定
 
-- **物理像素**：控件的边框、直径、圆角、线宽等尺寸都按物理像素写；`View::set_dpi(ctx.dpi())`
-  把它们换算成点。不调用时按系统 DPI（`GetDpiForSystem`）。
+- **物理像素与点**：单选、复选、开关、滑轨的直径 / 边长 / 轨道等尺寸按**物理像素**写，
+  `View::set_dpi(ctx.dpi())` 把它们换算成点；`drop_down_button` 的宽高、圆角、文字内边距与箭头尺寸按**点**写，
+  随窗口 DPI 自动缩放（和普通按钮 / 编辑框一致），只有描边线宽固定 1 物理像素。
+  不调 `set_dpi` 时按系统 DPI（`GetDpiForSystem`）。
 - **尺寸吸附**：复选框、开关、滑轨、下拉按钮在绘制前把坐标与长度吸附到设备像素网格，
   1px 边框不会被抗锯齿摊成两列。
 - **禁用态**：`enabled == false` 时整体按亮度转灰阶并压到一半不透明度。滑轨的圆形滑块例外，
@@ -168,9 +170,9 @@ pub struct DropDownButtonStyle {
     pub text: String,
     pub editable: bool,
     pub expanded: bool,
-    pub width: f32,  // 物理像素，缺省 220
-    pub height: f32, // 物理像素，缺省 32
-    pub radius: f32, // 物理像素，缺省 6
+    pub width: f32,  // 点，缺省 220
+    pub height: f32, // 点，缺省 32
+    pub radius: f32, // 点，缺省 6
     pub background: Color,
     pub text_color: Color,
     pub chevron_color: Color,
@@ -178,10 +180,12 @@ pub struct DropDownButtonStyle {
 }
 ```
 
-`View::drop_down_button(name, style)` 是叶子控件（`NodeKind::Control`，尺寸 `width × height`）。
+`View::drop_down_button(name, style)` 是叶子控件（`NodeKind::Control`，尺寸 `width × height`，单位点）。
+宽高、圆角、文字左右内边距（12 点）、箭头留白（右 12 点 / 文字间隔 8 点）与箭头线长（7.5 点）
+都按点参与布局和绘制，所以 150% / 200% DPI 下整体等比放大，移动窗口到另一块显示器后也会自动跟随 `ctx.dpi()` 重新计算。
 
 - 结构：圆角矩形底色；中间的文字区或标签；右侧两条**等长、互相垂直、端点相接**的
-  1 物理像素直线，单条长 7.5 物理像素。
+  1 物理像素直线，单条长 7.5 点。
 - `editable == true`：`AppLayout` 会为 `name/edit` 登记自绘编辑器（`cloud-ui-text::Editor`），
   文字、选区、光标和组合串都画在文字区里；焦点 / 键鼠 / IME 由布局统一路由，文字变化走
   `LayoutEvent::TextChanged { name: "name/edit", text }`。
