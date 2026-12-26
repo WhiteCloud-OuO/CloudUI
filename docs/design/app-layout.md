@@ -132,7 +132,7 @@ run_native(options, App { layout, ... })?;
 | `page` / `stem` | 无外观的布局分组；`layout.type` 为 `flex` / `responsive` / `grid` |
 | `panel` | 有底色 / 圆角 / 可选边框的面板；`padding`、`background`、`radius`、`border_width`、`border_color` 可覆盖主题缺省，子节点按纵向排列（间距 8） |
 
-`panel` 的颜色字段支持主题 token（`surface` / `card` / `divider` / `border` 等）或 `#RRGGBB` / `#AARRGGBB`；`border_width` 缺省 `0`（不画边框），边框只包围这一层面板，不影响子控件。
+`panel` 的颜色字段支持主题 token（`surface` / `card` / `divider` / `border` 等）或 `#RRGGBB` / `#AARRGGBB`；`border_width` 缺省 `0`（不画边框），按物理像素解释（正数至少 1px，不随 DPI 缩放），边框只包围这一层面板，不影响子控件。
 
 `page` 本身就是根 `stem`，必须有 `children`。`panel` 本身固定纵向布局；需要自定义方向 / 网格时在 `panel` 里放一个 `stem`。
 
