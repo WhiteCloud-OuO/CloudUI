@@ -265,8 +265,9 @@ pub struct DropDownButtonStyle {
   内容区顶部与按钮底部间隔 **8 物理像素**。若下方放不下（窗口底部超出工作区），改为按钮正上方，
   内容区底部与按钮顶部间隔 **8 物理像素**。位置按按钮的屏幕矩形和辅助窗口自己的阴影留白计算，
   不使用 owner 窗口的留白。
-- **禁止拖动 / 缩放**：列表窗口 `movable = false`、`allow_resize = false`。窗口壳的 `WM_NCHITTEST` 不返回
-  `HTCAPTION`，并在 `WM_SYSCOMMAND` 里吞掉 `SC_MOVE` / `SC_SIZE`。
+- **禁止拖动 / 缩放**：列表窗口的辅助窗口部分 `allow_mouse_drag` 始终为 `false`，对应实现
+  `movable = false`、`allow_resize = false`。窗口壳的 `WM_NCHITTEST` 不返回 `HTCAPTION`，并在
+  `WM_SYSCOMMAND` 里吞掉 `SC_MOVE` / `SC_SIZE`。
 - **无标题 / 无列表边框**：`caption_height: None`（所有窗口统一无边框分层窗口），
   列表盒 `border_width = 0`，窗口圆角和阴影负责外轮廓。
 - **topmost**：列表窗口 `top_most: true`，确保盖在按钮所在窗口上方。
@@ -317,7 +318,9 @@ pub struct DropDownButtonStyle {
 - 失焦收起同样先看 `GetForegroundWindow()`：前台是主窗口或日历窗口时不收起；
   与 ComboBox 同处一个宿主时，打开一个前先 `close()` 另一个；
 - 位置：内容区右侧与按钮右侧对齐，宽度取 `CalendarStyle::width()`；下方放不下时翻到按钮上方，
-  上下间隔都是 **8 物理像素**。
+  上下间隔都是 **8 物理像素**；
+- 日历辅助窗口的 `allow_mouse_drag` 始终为 `false`：窗口创建时 `movable = false`，不能用鼠标拖拽
+  改变位置。
 
 ## 9. self_drawing_panel（自绘面板）
 
@@ -344,7 +347,8 @@ pub struct DropDownButtonStyle {
 - `QuickColorBox::view` 主按钮左边固定画一个 30pt 实色预览框：连续曲率圆角 8、1 物理像素黑边，
   外框吸附到物理像素，内部填充当前颜色；颜色变化由同一份 `Rgba` 状态驱动。
 - 颜色 / 字体的辅助窗口由控件调用 `Context::open_window` 打开；主窗口移动 / 缩放后调
-  `reposition`，失焦 / Esc / 关窗时关闭。
+  `reposition`，失焦 / Esc / 关窗时关闭；辅助窗口的 `allow_mouse_drag` 始终为 `false`
+  （`movable = false`），不能用鼠标拖拽改变位置。
 - `AppLayout` 的 JSON 节点是 `color_box` / `font_box`，应用不需要自己注册 `custom`；
   读值用 `color_box_color(name)` / `font_box_selection(name)`，变化事件是
   `LayoutEvent::ColorChanged` / `FontChanged`。

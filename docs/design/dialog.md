@@ -127,10 +127,12 @@ TextInputDialog::new(title, text, allow_multiline, default_text) -> TextInputDia
 
 ## 5. 拖拽
 
-对话框面板可以拖动：在非按钮区域按下左键，超过 4 像素后开始拖拽；`SetCapture` 保证拖出窗口仍连续。
+内置对话框模板的 `allow_mouse_drag` **始终为 `true`**：在非按钮 / 非区域处按下左键，超过 4 像素后
+开始拖拽；`SetCapture` 保证拖出窗口仍连续。普通辅助窗口默认 `allow_mouse_drag = false`，需要显式
+打开才能拖拽（见 [`windows.md`](windows.md) §4.1）。
 
-- 对话框和**所有者**按相同位移一起移动；
-- 所有者仍是模态状态：`EnableWindow` 保持禁用，拖拽只改窗口位置，不恢复鼠标 / 键盘输入；
+- 对话框是模态辅助窗口，拖拽时自身和**所有者**按相同位移一起移动；
+- 模态拖拽期间所有者仍是模态状态：`EnableWindow` 保持禁用，拖拽只改窗口位置，不恢复鼠标 / 键盘输入；
 - 拖拽后的左键抬起**不再派发点击**，避免从空白处拖到按钮上误触；
 - `WM_CAPTURECHANGED` 清掉旧起点。
 
@@ -149,7 +151,8 @@ TextInputDialog::new(title, text, allow_multiline, default_text) -> TextInputDia
 - 创建即模态：`Assets::add` 看到 `AssetKind::Dialog` 就压到模态栈顶，调用方不需要、也不允许再
   `set_modal(true)`；
 - 栈顶原来有普通模态（或外层 dialog）时先临时挂起，dialog 销毁后恢复下一个；嵌套 dialog 同理；
-- dialog 位于最顶层，并且是所有者的 owned window；每次显示 / 开蒙版后再 `HWND_TOP`；
+- dialog 位于最顶层，并且是所有者的 owned window；无论所有者是否置顶都置顶；若所有者原本置顶，
+  显示期间暂时取消所有者置顶、销毁后恢复（见 [`windows.md`](windows.md) §4.1）；每次显示 / 开蒙版后再提到最前；
 - 创建时如果焦点在别的资产上，先经桥接交还所有者，再由所有者指定给 dialog；
 - 生命周期内 `set_modal(false)` 与 `hide` 都不允许；非法调用直接异常终止；
 - 可选蒙版：`DialogOptions::mask = true` 时 dialog 记录所有者原来的蒙版并切到半透明遮罩，
