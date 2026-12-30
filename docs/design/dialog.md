@@ -81,7 +81,7 @@ let text = input.show();             // String
 
 `show` 是**同步阻塞**的：
 
-1. 取线程本地「当前窗口」（`crate::current`）作为所有者、渲染器与主题来源；没有当前窗口时异常终止；
+1. 取线程本地“当前窗口”（`crate::current`）作为所有者、渲染器与主题来源；没有当前窗口时异常终止；
 2. 生成 `Document`，用 `AuxiliaryWindowTemplate::dialog` 建 owned window；
 3. 禁用所有者窗口（`EnableWindow(FALSE)`）；
 4. 记录当前焦点，居中显示对话框；

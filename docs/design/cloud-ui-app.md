@@ -41,7 +41,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `drop_down_button`（下拉式按钮，标签 / 自绘编辑文字区、展开箭头）；
 - `self_drawing_panel`（自绘面板，按实际尺寸生成元素与局部命中区域）。
 
-属性、绘制、事件、`self_drawing_panel` 与「下拉式列表」/「日期选择」复合控件的实现原理见
+属性、绘制、事件、`self_drawing_panel` 与“下拉式列表”/“日期选择”复合控件的实现原理见
 [view-controls.md](view-controls.md)。
 
 `View::build` 返回的 `Document.animating` 为 true 时，窗口壳用 16ms `SetTimer` 持续重绘，动画结束自动停。
@@ -102,7 +102,7 @@ cargo run --release -p cloud-ui-demo
 `src/demo.json`、P0 窗口在 `src/p0.json`、子窗口在 `src/child.json`，对应后端是同名 `.rs`，
 `main.rs` 只做入口与托盘选项。后端按控件拆成独立的事件处理函数，`src/macros.rs` 是示例级宏，
 不是库 API。示例使用本地宏减少路由样板，宏不是 `cloud-ui` 公共 API，可按同样结构自行实现。
-主窗口顶部「P0 控件」打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、text_type 数值输入、
+主窗口顶部“P0 控件”打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、text_type 数值输入、
 CalendarBox 与自绘面板；`apps/cloud-ui-demo/installer/` 是 Inno Setup 打包参考，和任何输入法安装包完全分开。
 
 `apps/quickfontbox` 是 `font_box` JSON 节点 demo：主页面在 `app.json`，后端在 `app.rs`；

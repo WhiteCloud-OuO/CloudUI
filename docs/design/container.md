@@ -134,7 +134,7 @@ v1 子页面容器**没有自己的视觉外观**：
 在实例内部唯一；`src` 相对当前布局文件；内容超出面板时在面板内滚动，不撑开面板。
 
 完整 JSON 契约、拖动 / 缩放 / 收缩交互和公开 API 见
-[`app-layout.md`](app-layout.md) 的「窗口内浮层 `active_panel`」一节。
+[`app-layout.md`](app-layout.md) 的“窗口内浮层 `active_panel`”一节。
 
 ## 5. 允许的子节点矩阵
 

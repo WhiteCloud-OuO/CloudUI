@@ -85,7 +85,7 @@ pub trait Application {
 - **帧率**：动画由消息循环里的可等待定时器驱动，每 14ms 推进一帧（约 71fps）。不用
   `WM_TIMER`：它按 15.6ms 对齐、还会被系统合并，实测只有 45–64fps；可等待定时器把容差传 0
   不参与合并，动画期间再用 `timeBeginPeriod(1)` 把系统时钟精度提到 1ms。
-- 动画期间不重新排版：第一帧按目标高度渲染好，之后只按时间插值裁剪贴图（见下面「动画帧预渲染」）。
+- 动画期间不重新排版：第一帧按目标高度渲染好，之后只按时间插值裁剪贴图（见下面“动画帧预渲染”）。
 - **动画期间不画阴影**：阴影留白照旧（窗口几何不变），但用全透明阴影（`Shadow::invisible()`）出图；
   动画结束后的那一帧恢复 `Shadow::panel()`，阴影才出现。三类对话框与四类下拉复合控件的辅助窗口同样处理。
 - **动画期间屏蔽输入**：鼠标 / 键盘 / IME / 光标消息全部吞掉，标题栏按钮与页面控件都点不到；
@@ -98,7 +98,7 @@ pub trait Application {
 
 ### 2.1.2 关闭透明淡出
 
-不需要高度动画的窗口（例如设置页的「下载其他词典」）可以在 `update` 里调 `ctx.set_close_fade(true)`：
+不需要高度动画的窗口（例如设置页的“下载其他词典”）可以在 `update` 里调 `ctx.set_close_fade(true)`：
 关闭时窗口壳在 220ms 内把不透明度从当前值线性淡到 0，再销毁窗口。标题栏 `×`、`Context::close()` 与
 Alt+F4 都走同一条路；淡出期间再收到关闭请求不会重新开始。出现时的淡入由应用自己用
 `ctx.set_opacity` 逐帧推进，和 `WindowOptions::opacity = 0.0` 配合；这条路径不改窗口高度。
@@ -113,7 +113,7 @@ Alt+F4 都走同一条路；淡出期间再收到关闭请求不会重新开始�
 - `shadow_margin()`：内容区四周的阴影留白（物理像素）；
 - `region_screen_rect(name)`：上一帧某个区域在屏幕上的矩形（物理像素），辅助窗口定位用；
 - `request_redraw()`、`close()`、`minimize()`、`toggle_maximize()`；
-- `show()` / `hide()`（托盘「显示 / 隐藏」用）；`set_no_activate(bool)`（临时去掉 / 恢复 `WS_EX_NOACTIVATE`）；
+- `show()` / `hide()`（托盘“显示 / 隐藏”用）；`set_no_activate(bool)`（临时去掉 / 恢复 `WS_EX_NOACTIVATE`）；
 - `set_mask(Option<WindowMask>)`；
 - `set_opacity(0.0 - 1.0)`：应用自己逐帧淡入 / 淡出；`set_close_fade(true)`：关闭时由窗口壳做 220ms 透明淡出；
 - `dispatcher()` / `take_user_events()` / `post(value)`：后台任务投递，见 2.2.1；
@@ -200,7 +200,7 @@ for event in ctx.take_user_events() {
   窗口壳拦截这些保留名字并自动执行最小化 / 最大化切换 / 关闭，应用**不需要**再写
   `RegionClicked` 分支；独立窗口和辅助窗口共用同一窗口壳；
 - 最小化 / 最大化 / 还原缺省使用**设备像素字形**：线宽统一为 `round(1.2 × DPI/96)` 个像素，
-  不经过 SVG 等比缩放，避免「最小化 2px、最大化 1px」；
+  不经过 SVG 等比缩放，避免“最小化 2px、最大化 1px”；
 - 关闭按钮始终使用 SVG；`currentColor` 跟随主题，其它填充色保持源色；
 - 三个按钮各自有独立的悬停背景 / 前景色（`TitleBarStyle` 的
   `minimize_hover_*` / `maximize_hover_*` / `close_hover_*`）；`AppLayout` 的
@@ -303,7 +303,7 @@ ctx.set_position_relative_to(&target, AnchorPoint::TopLeft, (16, 16));
 - 左键单击 / 双击 / 右键 / 菜单项都以 `AppEvent::Tray(TrayEvent)` 交回应用；
 - 显示 / 隐藏窗口由应用决定：`Context::show()` / `hide()` 先排队，借用结束后执行；
 - 窗口隐藏或最小化时没有 `WM_PAINT`，托盘消息里会当场跑一遍 `Application::update`
-  （只跑 update，不渲染），否则菜单里的「显示窗口 / 退出」不会生效；
+  （只跑 update，不渲染），否则菜单里的“显示窗口 / 退出”不会生效；
 - 主窗口不在前台时不能作为弹出菜单的 owner（菜单会一弹就收），这时改用离屏 `WS_POPUP` 小窗做 owner，
   弹完把前台还给原窗口；
 - 监听 `TaskbarCreated` 广播，Explorer 重启后自动重新注册。

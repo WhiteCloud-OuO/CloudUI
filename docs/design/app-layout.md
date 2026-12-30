@@ -231,7 +231,7 @@ run_native(options, App { layout, ... })?;
 ```
 
 - `columns`（含 `"auto"`）与 `min_item_width` 只能给一个：显式轨道按轨道排，自动列按最小列宽算；
-- 带标签的复选框 / 单选框 / 开关放进这种网格时，标签会按单元格剩余宽度截断成「…」，不会顶到下一列；
+- 带标签的复选框 / 单选框 / 开关放进这种网格时，标签会按单元格剩余宽度截断成“…”，不会顶到下一列；
 - 单元格宽度足够时标签按原样显示，不额外留省略号。
 
 **断点**：每个 `layout` 可带 `breakpoints` 数组，按当前布局的可用内容宽度选择并覆盖布局参数（根页面即窗口内容宽度，子页面为面板内容宽度）：
@@ -317,7 +317,7 @@ run_native(options, App { layout, ... })?;
 | `radio_button` | `name` | 单选按钮；`group` / `index` 分组，`value` / `enabled` 是 bool 或 bool 绑定 |
 | `check_box` | `name` | 复选框；`value` / `enabled` 是 bool 或 bool 绑定 |
 | `switch` | `name` | 开关；`value` / `enabled` 是 bool 或 bool 绑定 |
-| `check_box_with_label` | `name`、`text` | 复选框 + 静态文字；`text` 是标签，样式字段与 `label` 相同；整行可点击切换，标签本身不产生事件。`value` / `enabled` 是 bool 或 bool 绑定；`gap` 缺省 8。行宽不够时标签截断成「…」，不会压到旁边的控件 |
+| `check_box_with_label` | `name`、`text` | 复选框 + 静态文字；`text` 是标签，样式字段与 `label` 相同；整行可点击切换，标签本身不产生事件。`value` / `enabled` 是 bool 或 bool 绑定；`gap` 缺省 8。行宽不够时标签截断成“…”，不会压到旁边的控件 |
 | `radio_button_with_label` | `name`、`text` | 单选按钮 + 静态文字；`group` / `index` / `value` / `enabled` 同 `radio_button`，整行可点击选中；标签同样按可用宽度截断 |
 | `switch_with_label` | `name`、`text` | 开关 + 静态文字；`value` / `enabled` 同 `switch`，整行可点击切换；标签同样按可用宽度截断 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字，`enabled` 可绑定 bool |
@@ -342,7 +342,7 @@ run_native(options, App { layout, ... })?;
 `selected_item_color`、`normal_item_color`；值支持 `#RRGGBB` / `#AARRGGBB`。
 `slider_color` 缺省跟随 `border_color`。
 
-单行 `text_edit` 的总高度由所选字体的行高决定：行高 + 上下各一份「边框宽度 + 圆角半径」；
+单行 `text_edit` 的总高度由所选字体的行高决定：行高 + 上下各一份“边框宽度 + 圆角半径”；
 编辑框边框线宽按**物理像素**解释（缺省 1px，不随窗口 DPI 缩放），绘制时四边吸附到整像素，150% / 200% 下也保持同样粗细；
 `text_box` 仍用 `height` 指定总高度，文本类型固定为富文本（接受 emoji）。
 

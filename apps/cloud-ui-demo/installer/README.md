@@ -1,6 +1,6 @@
 # Cloud UI Demo 独立应用安装包
 
-`apps/cloud-ui-demo` 的参考安装包，用来验证「独立应用打包」这条路线：
+`apps/cloud-ui-demo` 的参考安装包，用来验证“独立应用打包”这条路线：
 一个普通 exe + 图标 + manifest + Inno Setup 安装 / 卸载，不需要额外运行时或管理员权限。
 
 ## 产物

@@ -413,13 +413,23 @@ impl Renderer {
     }
 
     fn tip_segments_width(&self, segments: &[TipSegment], m: &Metrics) -> f32 {
-        segments
-            .iter()
-            .map(|segment| {
-                let style = m.translate_style(m.tone_color(segment.tone), segment.italic);
-                self.measure(&segment.text, &style).width
-            })
-            .sum()
+        let mut width = 0.0;
+        let mut has_content = false;
+        for segment in segments {
+            if segment.badge && has_content {
+                width += m.px(super::BADGE_GAP);
+            }
+            let style = if segment.badge {
+                m.badge_style()
+            } else {
+                m.translate_style(m.tone_color(segment.tone), segment.italic)
+            };
+            width += self.measure(&segment.text, &style).width;
+            if !segment.text.is_empty() {
+                has_content = true;
+            }
+        }
+        width
     }
 
     /// 横排底部信息区的高度：紧凑时只剩额外内容，Tip / 页码已经挪到上面两行。
@@ -763,22 +773,44 @@ impl Renderer {
         y: f32,
         budget: f32,
     ) {
+        let line_height = m.px(m.theme.translate_font.line_height);
         let mut x = x;
         let mut budget = budget;
+        let mut has_content = false;
         for segment in segments {
             if budget <= 0.0 {
                 break;
             }
-            let style = m.translate_style(m.tone_color(segment.tone), segment.italic);
+            if segment.badge && has_content {
+                let gap = m.px(super::BADGE_GAP);
+                x += gap;
+                budget -= gap;
+                if budget <= 0.0 {
+                    break;
+                }
+            }
+            let style = if segment.badge {
+                m.badge_style()
+            } else {
+                m.translate_style(m.tone_color(segment.tone), segment.italic)
+            };
+            let top = if segment.badge {
+                y + m.index_offset(line_height)
+            } else {
+                y
+            };
             let (shown, _) = truncate_with(
                 |text, style| render.measure(text, style),
                 &segment.text,
                 &style,
                 budget,
             );
-            let used = render.text(&shown, &style, x, y);
+            let used = render.text(&shown, &style, x, top);
             x += used;
             budget -= used;
+            if !segment.text.is_empty() {
+                has_content = true;
+            }
         }
     }
 }

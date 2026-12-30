@@ -3,7 +3,7 @@
 状态：已实现。
 
 本文描述 `View` 里 5 个带物理像素尺寸 / 动画的控件，以及由 `drop_down_button` 搭出的复合控件
-「下拉式列表」「日期选择」，最后是应用自由绘制的 `self_drawing_panel`。容器、列表盒与布局本身见
+“下拉式列表”“日期选择”，最后是应用自由绘制的 `self_drawing_panel`。容器、列表盒与布局本身见
 [`container.md`](container.md)、[`list-box.md`](list-box.md)、[`ui-layout.md`](ui-layout.md)。
 
 ## 1. 共同约定
@@ -19,7 +19,7 @@
   固定为 `0xff888888`。命中区域带 `disabled` 处理器，窗口壳命中后吞掉这次点击，
   不派 `RegionClicked` / `*Changed`，也不透传给下层区域。
 - **按下即切换**：单选按钮、复选框、开关、下拉按钮在 `WM_LBUTTONDOWN` 就派事件；
-  普通按钮仍是「按下 + 在同一点松开」才派 `RegionClicked`。
+  普通按钮仍是“按下 + 在同一点松开”才派 `RegionClicked`。
 - **动画帧**：`View::build` 把这一帧是否还有动画写进 `Document.animating`；
   `cloud-ui` 窗口壳为 true 时每 16ms 重绘一帧，动画结束自动停。
   动画状态按控件名存在 UI 线程的 `thread_local!` 表里，跨帧接续。
@@ -128,7 +128,7 @@ pub struct SwitchStyle {
 “基础控件 + 静态 `label` + 整行命中层”组成：
 
 - 基础控件的样式、动画、命中区域和事件与原来的 `check_box` / `radio_button` / `switch` 完全一致；
-- 文字是普通 `LabelStyle`，不响应任何事件；行宽不够时按剩余宽度截断成「…」（`Widget::Label` +
+- 文字是普通 `LabelStyle`，不响应任何事件；行宽不够时按剩余宽度截断成“…”（`Widget::Label` +
   `Node::truncate`），不会盖到旁边的控件；放进自动列网格（`grid` + `min_item_width`）时随单元格宽度自适应；
 - 额外加一层整行透明的 `hit_surface`，带同样的 `check_box_value` / `switch_value` /
   `radio_changed` + `radio_value` 处理器；鼠标点文字或行内空白都会切换；
@@ -297,7 +297,7 @@ pub struct DropDownButtonStyle {
 
 `view::CalendarBox` 与下拉式列表同源：`drop_down_button`（强制 `editable = false`）+
 一个 `no_activate` 辅助窗口。窗口内容是一块自绘面板，完整绘制与交互在
-[`app-host.md`](app-host.md) 的「8.2 日期选择」里描述。要点：
+[`app-host.md`](app-host.md) 的“8.2 日期选择”里描述。要点：
 
 > 通过 `AppLayout` 的 `calendar_box` 节点使用时，日历辅助窗口的布局与尺寸由控件内置，
 > 页面 JSON 不描述弹窗布局。下面列的是控件实现要点。
