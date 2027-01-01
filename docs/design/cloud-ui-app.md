@@ -38,6 +38,7 @@ apps/cloud-ui-demo 独立应用示例 + Inno Setup 安装包
 - `check_box`（复选框，连续曲率圆角、对勾、80ms 填充 / 对勾动画）；
 - `switch`（开关，240ms 填充淡入淡出 + ease-out 滑块平移）；
 - `numeric_slide_rail`（数值滑轨，i64 值域、只有滑块有命中区域）；
+- `loading_bar`（静态加载条，`progress` / `bounce` 两种滑块外观，无命中区域与焦点）；
 - `drop_down_button`（下拉式按钮，标签 / 自绘编辑文字区、展开箭头）；
 - `self_drawing_panel`（自绘面板，按实际尺寸生成元素与局部命中区域）。
 

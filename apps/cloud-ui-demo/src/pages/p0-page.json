@@ -52,6 +52,16 @@
       { "type": "custom", "name": "p0-canvas" },
       { "type": "label", "text": "{{canvas_text}}", "style": "muted" },
       { "type": "spacer", "height": 8 },
+      { "type": "label", "text": "loading_bar：progress（50）与 bounce（未满持续往返）", "style": "muted" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 16 },
+        "children": [
+          { "type": "loading_bar", "value": 50, "width": 180 },
+          { "type": "loading_bar", "style": "bounce", "value": 40, "width": 180 }
+        ]
+      },
+      { "type": "spacer", "height": 8 },
       { "type": "label", "text": "tile_grid：数据绑定、字体槽、悬停 / 左键 / 右键", "style": "muted" },
       {
         "type": "tile_grid",

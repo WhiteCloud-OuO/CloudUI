@@ -260,6 +260,8 @@ run_native(options, App { layout, ... })?;
 { "type": "check_box", "name": "remember", "value": "{{remember}}" }
 { "type": "switch", "name": "enabled", "value": "{{enabled}}" }
 { "type": "numeric_slide_rail", "name": "volume", "width": 160, "minimum": 0, "maximum": 100, "value": "{{volume}}" }
+{ "type": "loading_bar", "value": "{{progress}}", "width": 200 }
+{ "type": "loading_bar", "style": "bounce", "value": "{{progress}}", "width": 200 }
 { "type": "text_button", "name": "styled", "text": "花体", "font_size": 15, "background": "surface_alt", "text_color": "text", "selected": "{{style_selected.0}}", "selected_background": "accent", "selected_text_color": "accent_text" }
 { "type": "button_slide_rail", "name": "nav", "list": ["输入", "候选", "词库"], "selected": 0, "width": "100%", "height": 44, "padding": 3, "gap": 2, "radius": 4 }
 { "type": "tile_grid", "name": "glyphs", "items": "{{glyphs}}", "grid_width": 456, "grid_height": 403, "tile_size": 28, "padding": 12 }
@@ -321,6 +323,7 @@ run_native(options, App { layout, ... })?;
 | `radio_button_with_label` | `name`、`text` | 单选按钮 + 静态文字；`group` / `index` / `value` / `enabled` 同 `radio_button`，整行可点击选中；标签同样按可用宽度截断 |
 | `switch_with_label` | `name`、`text` | 开关 + 静态文字；`value` / `enabled` 同 `switch`，整行可点击切换；标签同样按可用宽度截断 |
 | `numeric_slide_rail` | `name` | 数值滑轨；`minimum` / `maximum` / `value`，`value` 可绑定数字，`enabled` 可绑定 bool |
+| `loading_bar` | — | 静态加载条（详见 3.14）；`style`：`progress`（缺省，滑块左对齐随 `value` 变宽）/ `bounce`（固定宽度滑块左右往返，`value == 100` 停成满条）；`value` 为 0–255 的整数（超过 100 自动按 100），可写 `{{path}}` 绑定；无命中区域、不进焦点顺序 |
 | `button_slide_rail` | `name`、`list` | 横向文字按钮滑轨；`list` 是非空字符串数组，`selected` 缺省 0，`enabled` 缺省 true，`text_size` 可选（数字或绑定，大于 0，缺省取主题），`padding` / `gap` / `radius` / `thumb_inset` 可选（非负，缺省取主题）；点击派发 `LayoutEvent::ButtonSlideRailSelectedIndexChanged` |
 | `tile_grid` | `name`、`items`、`grid_width`、`grid_height`、`tile_size` | 数据驱动方格（详见 3.13）；`items` 是项数组或 `{{path}}` 绑定，尺寸字段可写数字或绑定 |
 | `hint_box` | `name`、`hint_text` | 17 物理像素圆形提示图标；鼠标悬停时在图标旁显示 `hint_text` 的提示小窗（220ms 淡入 / 淡出）。`hint_text_color` 覆盖提示文本颜色；`hint_text_font` 是字体对象 `{ name, size, style }`（`style`：`normal` / `bold` / `italic` / `bold_italic`）；`shape_color` 可选，缺省 `#FF333333` |
@@ -853,6 +856,26 @@ layout.basket_synchronize(name, id)?;
 
 `tile_grid` 不是可聚焦控件（不进 Tab 顺序），`selected` 完全由后端 data 控制；点击只发事件。
 
+### 3.14 加载条 `loading_bar`
+
+`loading_bar` 是静态控件：没有 `name`、命中区域、焦点顺序或事件，外观与进度只由 `style` / `value` 决定。
+形状与颜色参考水平滚动条：两条胶囊圆角矩形（背景轨道 + 前景滑块），缺省高 6 点、圆角 3 点，
+轨道 `rgba(120,120,130,60)`、滑块 `rgba(160,160,175,160)`，不占用滚动条区域。
+
+```json
+{ "type": "loading_bar", "value": "{{progress}}", "width": 200 }
+{ "type": "loading_bar", "style": "bounce", "value": "{{progress}}", "width": 200, "height": 8 }
+```
+
+| 字段 | 缺省 | 说明 |
+|---|---|---|
+| `style` | `"progress"` | 滑块外观：`progress` 滑块左侧始终贴齐轨道左侧并随 `value` 变宽（`value == 0` 只画轨道）；`bounce` 滑块固定为轨道宽的 1/4（最短 = 轨道高 × 1.5），`value < 100` 时单程 1 秒从左到右、再从右到左循环，`value == 100` 停成铺满轨道。可写 `{{path}}` 绑定到 `"progress"` / `"bounce"` |
+| `value` | `0` | 0–255 的整数，超过 100 自动按 100 处理；可写数字或 `{{path}}` 绑定（绑定值四舍五入并夹到 0–100） |
+
+`width` / `height` 走通用布局字段，缺省 180 × 6 点；`height` 改变时圆角自动取高度的一半。
+`bounce` 未完成时窗口壳按 16ms 帧持续重绘；同线程内多根 `bounce` 加载条共享往返相位。
+`loading_bar` 属于静态节点，可以放进 `list_box` 行模板。
+
 ## 4. 状态归属、生命周期与事件
 
 ### 4.1 状态归属
@@ -964,7 +987,7 @@ demo 的 data 用 `#[derive(Serialize)]` 结构体生成，再由测试调用 `v
 ## 6. 与完整页面树的关系
 
 本文件描述的是**应用侧布局子集**：容器 / 基础控件 / 列表盒 / 可滚动页面 / 下拉框 /
-日期框 / 颜色框 / 字体框 / 表格 / 图片 / `basket` 篮子控件 / `tile_grid` 方格 / `active_panel` 浮层，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
+日期框 / 颜色框 / 字体框 / 表格 / 图片 / `basket` 篮子控件 / `tile_grid` 方格 / `loading_bar` 加载条 / `active_panel` 浮层，足够搭普通设置页、表单和工具面板。完整 v2 页面树（flex / linear / grid /
 responsive、子页面、数据上下文、状态值等）见 [`ui-layout.md`](ui-layout.md)；
 它目前由脚本侧使用，应用宿主的 JSON 加载器还没有接全部节点类型，遇到不支持的节点会明确报错。
 

@@ -365,6 +365,22 @@ pub struct DropDownButtonStyle {
 - 文件占用、唯一标识符、读写、方法、属性与事件见 [`basket.md`](basket.md)；`AppLayout` 的 JSON
   节点是 `basket`，不需要应用注册 `custom`。
 
+## 10.2 `loading_bar`（加载条，静态控件）
+
+`View::loading_bar(style: LoadingBarStyle, value: u8)` 是静态叶子控件（`NodeKind::Control`，缺省
+180 × 6 点，可用 `set_width` / `set_height` 覆盖），只用两个胶囊圆角矩形画轨道与滑块，外观沿用水平
+滚动条规格（`SCROLLBAR_THICKNESS` / `SCROLLBAR_TRACK_COLOR` / `SCROLLBAR_THUMB_COLOR`，圆角为高度一半）。
+不写命中区域，不进入焦点顺序，也不响应鼠标与键盘。
+
+- `LoadingBarStyle::Progress`（缺省）：滑块左端与轨道左端对齐，宽度 = 轨道宽 × `value / 100`；
+  `value == 0` 时只画轨道，`value >= 100` 时铺满整条轨道。
+- `LoadingBarStyle::Bounce`：固定滑块宽 = `max(轨道宽 × 0.25, 高度 × 1.5)` 且不超过轨道宽；
+  `value < 100` 时按 1 秒单程做 0 → 1 → 0 的线性往返，`Document.animating` 为 true；
+  `value == 100` 时停成铺满轨道，不再请求重绘。
+- 外观与进度由调用方每帧传入，不保存控件状态；同一线程的往返加载条共享相位。
+  `AppLayout` 里对应 JSON 节点 `loading_bar`（字段 `style` / `value`，均可绑定，`value` 超过 100 夹到 100），
+  详见 [`app-layout.md`](app-layout.md) §3.14。
+
 ## 11. 主题
 
 `view::Theme` 目前只有 `Theme::default()`；颜色字段包括
